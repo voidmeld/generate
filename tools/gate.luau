@@ -53,7 +53,6 @@ local function check(id: string, argv: { string }, tier: string): Gate.ProducerD
 end
 
 local format: { string } = { "stylua", "--check", "lint.config.luau" }
-local lint: { string } = { "lute", "lint", "--verbose", "-c", "lint.config.luau" }
 local types: { string } = {
 	"luau-lsp",
 	"analyze",
@@ -66,7 +65,6 @@ local types: { string } = {
 }
 for _, source in SOURCES do
 	table.insert(format, source)
-	table.insert(lint, source)
 	table.insert(types, source)
 end
 
@@ -95,7 +93,7 @@ local producers: { Gate.ProducerDraft } = {
 	check("type-policy", { "lute", "run", "tools/check-no-any.luau" }, "fast"),
 	check("spec-style", { "lute", "run", "tools/check-spec-style.luau" }, "fast"),
 	check("format", format, "fast"),
-	check("lint", lint, "fast"),
+	check("lint", { "lute", "run", "tools/run-lint.luau" }, "fast"),
 	check("types", types, "fast"),
 	{
 		id = "tests",
