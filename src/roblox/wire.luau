@@ -45,12 +45,12 @@ local function field(value: unknown, name: string): unknown
 end
 
 local function sameIds(left: unknown, right: { string }): boolean
-	if type(left) ~= "table" then
+	if type(left) ~= "table" or #left ~= #right then
 		return false
 	end
 	local count = 0
 	for index, assetId in left do
-		if type(index) ~= "number" or index < 1 or index % 1 ~= 0 or right[index] ~= assetId then
+		if type(index) ~= "number" or index < 1 or index > #right or index % 1 ~= 0 or right[index] ~= assetId then
 			return false
 		end
 		count += 1

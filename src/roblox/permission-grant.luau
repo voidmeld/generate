@@ -63,6 +63,8 @@ export type Patch = {
 }
 
 export type ChunkOutcome = {
+	terminalPath: string?,
+	terminalSha256: string?,
 	index: number,
 	attempt: number,
 	assetIds: { string },

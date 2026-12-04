@@ -509,3 +509,39 @@ An empty slot is distinct from an omitted property; neither proves rendering or 
 | Read the instance tree | `Roblox.rbxm.instances(bytes)` |
 | Get the path of one instance | `Roblox.rbxm.instancePath(tree, referent)` |
 
+
+### Retained grant proofs
+
+To resume a partially proven permission batch, supply the wanted asset IDs and a reader that checks each retained receipt's digest and destination. The result preserves request order and rejects overlapping, missing or out-of-scope evidence.
+
+```luau
+local Proofs = require("@generate/src/roblox/grant-proofs")
+local pending, reason = Proofs.pending(receipts, wantedIds, readVerifiedReceipt)
+assert(pending, reason)
+```
+
+### Enumerate project inputs for an asset audit
+
+Resolve a project against a frozen file map before scanning for asset references. Directory mounts include descendants, duplicate references collapse and missing mounts produce diagnostics. The caller supplies its path exclusion rule.
+
+```luau
+local Mounts = require("@generate/src/roblox/project-mounts")
+local paths, problems = Mounts.reachable(projectPath, project, files, directories, excluded)
+```
+
+Use `Proofs.select(wantedIds, paths, open, onVisit, onError)` to choose disjoint receipts in path order.
+Each opened candidate supplies claimed IDs, its digest and a reader that verifies the underlying receipt.
+An optional witness callback can end a search once all outstanding IDs have observations. Witness-only IDs stay in the pending grant list.
+
+### Run a journaled permission batch
+
+Prepare the grant chunks, bind the host to one authorized destination, and supply the project's immutable receipt store. The runner inspects every prior chunk before sending anything. For each new chunk it checks the exact prepared request, rechecks source policy, records intent and attempts one PATCH. A missing terminal record or incomplete response stops the batch.
+
+```luau
+local Batch = require("@generate/src/roblox/permission-batch")
+local outcomes = {}
+local ok, terminal, reason = Batch.run(chunks, outcomes, host)
+if not ok then
+	reportHold(terminal, reason)
+end
+```
