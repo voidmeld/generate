@@ -25,3 +25,39 @@ local problem = Journal.problem(scope, { outputDirectory, retainedDirectory }, {
 assert(problem == nil, problem)
 local firstChunk = Journal.chunk(scope, grantSetDigest, 1)
 ```
+
+### Compare projects with different destination bindings
+
+Two exports can share product files while mounting different destination metadata. Compare the sorted product paths and normalize each decoded tree before comparing its structure.
+
+```luau
+local Mounts = require("@generate/src/roblox/project-mounts")
+local paths = Mounts.productPaths(reachablePaths, projectPath, destinationModule)
+local tree, count = Mounts.replaceMount(project.tree, destinationModule, "shared-binding")
+assert(count > 0)
+```
+
+Choose a replacement reserved by the consumer. The rewrite returns a fresh tree. The returned count lets a caller refuse a project missing its expected binding.
+
+For a process-local analysis cache, derive a key from the captured paths, their bytes, empty directories and the consumer inputs that affect the result.
+
+```luau
+local key = Snapshot.digest(snapshot.files, snapshot.directories, { rulesVersion }, sha256, {})
+```
+
+Reuse the final hash map within a batch to hash identical file contents once. Supply fixed-format, newline-free binding values or encode compound inputs first.
+
+### Render ordered manifest fields
+
+Use pre-encoded values to preserve the author's field order and nested indentation in a reviewable generated document.
+
+```luau
+local Json = require("@generate/src/core/ordered-json")
+local document = Json.object({
+	{ "label", Json.string(label) },
+	{ "sources", Json.strings(sourceNames) },
+	{ "count", Json.number(#sourceNames) },
+}, 0)
+```
+
+Pass depth one to a nested block inside the root object. Supply pre-encoded values from trusted builders and unique object keys. This renderer uses fourteen significant digits for non-integral numbers.

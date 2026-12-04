@@ -62,4 +62,36 @@ describe("frozen asset inputs", function()
 		expect(load "p/cycle.luau"):toEqual "done"
 	end)
 end)
+
+describe("project comparison", function()
+	it("separates destination inputs and rewrites only matching mount nodes", function()
+		local Mounts = require "../src/roblox/project-mounts"
+		local paths = { "z", "identity", "project", "a" }
+		expect(Mounts.productPaths(paths, "project", "identity")):toEqual { "a", "z" }
+		expect(paths):toEqual { "z", "identity", "project", "a" }
+		local tree = { A = { ["$path"] = "identity" }, B = { Child = { ["$path"] = "identity" } }, note = "identity" }
+		local _, absent = Mounts.replaceMount(tree, "missing", "binding")
+		expect(absent):toEqual(0)
+		local normalized, count = Mounts.replaceMount(tree, "identity", "binding")
+		expect(count):toEqual(2)
+		expect(normalized):toEqual {
+			A = { ["$path"] = "binding" },
+			B = { Child = { ["$path"] = "binding" } },
+			note = "identity",
+		}
+	end)
+end)
+
+describe("snapshot digests", function()
+	it("binds sorted paths, empty directories and ordered consumer inputs", function()
+		local hashes = {}
+		local calls = 0
+		local function hash(bytes: string): string
+			calls += 1
+			return "[" .. bytes .. "]"
+		end
+		expect(Snapshot.digest({ b = "x", a = "x" }, { empty = true }, { "rules", "version" }, hash, hashes)):toEqual "[directory\0empty\nfile\0a\0[x]\nfile\0b\0[x]\nrules\nversion]"
+		expect(calls):toEqual(2)
+	end)
+end)
 return nil

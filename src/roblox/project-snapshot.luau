@@ -83,4 +83,31 @@ local function capture(project: string, extra: { string }, root: string?, host: 
 	end
 	return result
 end
-return { capture = capture }
+
+local function digest(
+	files: { [string]: string },
+	directories: { [string]: boolean },
+	bindings: { string },
+	hash: (string) -> string,
+	hashes: { [string]: string }?
+): string
+	local lines: { string } = {}
+	for path, bytes in files do
+		local held = if hashes then hashes[bytes] else nil
+		local fingerprint = held or hash(bytes)
+		if hashes then
+			hashes[bytes] = fingerprint
+		end
+		table.insert(lines, "file\0" .. path .. "\0" .. fingerprint)
+	end
+	for path in directories do
+		table.insert(lines, "directory\0" .. path)
+	end
+	table.sort(lines)
+	for _, value in bindings do
+		table.insert(lines, value)
+	end
+	return hash(table.concat(lines, "\n"))
+end
+
+return { capture = capture, digest = digest }
