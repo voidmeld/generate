@@ -1,6 +1,6 @@
 ---
 name: generate
-description: Use this skill to execute or review a declared Generate brief for images, 3D, audio, voice, animation, or structured content. Do not use it for ordinary source changes or publication without a bound external-change grant.
+description: Use when executing or reviewing a declared Generate brief for images, 3D, audio, voice, animation or structured content. Excludes ordinary source changes and publication without a bound external-change grant.
 ---
 
 # Generate production
@@ -36,3 +36,7 @@ Read one reference for the route that you use:
 - [Adapters and Studio transport](references/adapters.md)
 - [Review and provenance](references/review.md)
 - [Delivery](references/delivery.md)
+
+## Never
+
+- Do not expand the delivery scope or retry an ambiguous publication.

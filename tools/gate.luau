@@ -93,6 +93,7 @@ local producers: { Gate.ProducerDraft } = {
 	check("type-policy", { "lute", "run", "tools/check-no-any.luau" }, "fast"),
 	check("spec-style", { "lute", "run", "tools/check-spec-style.luau" }, "fast"),
 	check("format", format, "fast"),
+	check("agentic", { "lute", "run", "tools/check-agentic.luau" }, "fast"),
 	check("lint", { "lute", "run", "tools/run-lint.luau" }, "fast"),
 	check("types", types, "fast"),
 	{
