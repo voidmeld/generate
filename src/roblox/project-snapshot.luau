@@ -1,0 +1,86 @@
+--!strict
+local Mounts = require "./project-mounts"
+
+export type Files = { files: { [string]: string }, directories: { [string]: boolean } }
+export type Memo = { read: { [string]: string | false }, mounted: { [string]: Files } }
+type Entry = { read name: string, read type: string }
+export type Host = {
+	read: (string) -> string?,
+	exists: (string) -> boolean,
+	list: (string) -> { Entry },
+	decode: (string) -> unknown,
+}
+
+local function capture(project: string, extra: { string }, root: string?, host: Host, memo: Memo?): Files
+	local result: Files = { files = {}, directories = {} }
+	local prefix = (root or "") .. "\0"
+	local function read(path: string): string?
+		if not memo then
+			return host.read(path)
+		end
+		local key = prefix .. path
+		local held = memo.read[key]
+		if held == nil then
+			local value = host.read(path)
+			memo.read[key] = value or false
+			return value
+		end
+		return if held == false then nil else held
+	end
+	local function addFile(path: string, target: Files)
+		target.files[path] = assert(read(path), "project closure source is unreadable: " .. path)
+	end
+	local function collect(path: string, target: Files)
+		local absolute = if root and root ~= "" then root .. "/" .. path else path
+		if not host.exists(absolute) then
+			return
+		end
+		local listed, entries = pcall(host.list, absolute)
+		if not listed then
+			addFile(path, target)
+			return
+		end
+		target.directories[path] = true
+		for _, entry in entries do
+			local child = path .. "/" .. entry.name
+			if entry.type == "dir" then
+				collect(child, target)
+			elseif entry.type == "file" then
+				addFile(child, target)
+			end
+		end
+	end
+	for _, path in extra do
+		result.files[path] = read(path)
+	end
+	local manifest = read(project)
+	result.files[project] = manifest
+	if not manifest then
+		return result
+	end
+	local ok, value = pcall(host.decode, manifest)
+	if not ok then
+		return result
+	end
+	local paths = {}
+	Mounts.mounts(value, paths)
+	for _, mount in paths do
+		local key = prefix .. mount
+		local held = if memo then memo.mounted[key] else nil
+		local mounted: Files = held or { files = {}, directories = {} }
+		if not held then
+			collect(mount, mounted)
+			if memo then
+				memo.mounted[key] = mounted
+			end
+		end
+		for path, bytes in mounted.files do
+			result.files[path] = bytes
+		end
+		for path in mounted.directories do
+			result.directories[path] = true
+		end
+	end
+	return result
+end
+return { capture = capture }
