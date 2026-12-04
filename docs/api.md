@@ -532,3 +532,16 @@ local paths, problems = Mounts.reachable(projectPath, project, files, directorie
 Use `Proofs.select(wantedIds, paths, open, onVisit, onError)` to choose disjoint receipts in path order.
 Each opened candidate supplies claimed IDs, its digest and a reader that verifies the underlying receipt.
 An optional witness callback can end a search once all outstanding IDs have observations. Witness-only IDs stay in the pending grant list.
+
+### Run a journaled permission batch
+
+Prepare the grant chunks, bind the host to one authorized destination, and supply the project's immutable receipt store. The runner inspects every prior chunk before sending anything. For each new chunk it checks the exact prepared request, rechecks source policy, records intent and attempts one PATCH. A missing terminal record or incomplete response stops the batch.
+
+```luau
+local Batch = require("@generate/src/roblox/permission-batch")
+local outcomes = {}
+local ok, terminal, reason = Batch.run(chunks, outcomes, host)
+if not ok then
+	reportHold(terminal, reason)
+end
+```
