@@ -135,4 +135,4 @@ local function select(
 	return proofs, pendingIds(wanted, granted), rejected
 end
 
-return { pending = pending, select = select }
+return { pending = pending, select = select, idSet = idSet, pendingIds = pendingIds }
