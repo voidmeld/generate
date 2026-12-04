@@ -4,17 +4,12 @@ local describe, it, expect = Test.describe, Test.it, Test.expect
 local Batch = require "../src/roblox/permission-batch"
 local Request = require "../src/roblox/permission-request"
 local Grant = require "../src/roblox/permission-grant"
+local Lute = require "../src/lute"
+local FIXTURE_UNIVERSE = 123
 
 local function host(trace: { string }): Batch.Host<string>
 	local function prepare(ids: { string }): Request.Request
-		return {
-			endpoint = Request.ENDPOINT,
-			method = "PATCH",
-			headerNames = { "Accept", "Content-Type", "x-api-key" },
-			body = table.concat(ids, ","),
-			universeId = 1,
-			requestedAssetIds = ids,
-		}
+		return Request.prepare(Lute.encode, FIXTURE_UNIVERSE, ids)
 	end
 	return {
 		read = function(index)
@@ -22,7 +17,8 @@ local function host(trace: { string }): Batch.Host<string>
 			return nil, "chunk unattempted"
 		end,
 		prepare = prepare,
-		expected = prepare,
+		universeId = FIXTURE_UNIVERSE,
+		encode = Lute.encode,
 		check = function()
 			return nil
 		end,
@@ -35,7 +31,13 @@ local function host(trace: { string }): Batch.Host<string>
 		end,
 		send = function(request)
 			table.insert(trace, "send")
-			return { granted = true, status = 200, diagnostic = "", responseBody = "ok", successAssetIds = request.requestedAssetIds }
+			return {
+				granted = true,
+				status = 200,
+				diagnostic = "",
+				responseBody = "ok",
+				successAssetIds = request.requestedAssetIds,
+			}
 		end,
 		terminal = function(_, item, path)
 			table.insert(trace, path .. item.status)
@@ -50,7 +52,16 @@ describe("permission batch journal", function()
 		local outcomes: { Grant.ChunkOutcome } = {}
 		local ok = Batch.run({ { "1" }, { "2" } }, outcomes, host(trace))
 		expect(ok):toEqual(true)
-		expect(trace):toEqual { "read1", "read2", "ahead1", "send", "terminal1GRANTED", "ahead2", "send", "terminal2GRANTED" }
+		expect(trace):toEqual {
+			"read1",
+			"read2",
+			"ahead1",
+			"send",
+			"terminal1GRANTED",
+			"ahead2",
+			"send",
+			"terminal2GRANTED",
+		}
 		expect(outcomes[2].writeAheadSha256):toEqual "bound"
 		expect(outcomes[2].terminalSha256):toEqual "recorded"
 	end)

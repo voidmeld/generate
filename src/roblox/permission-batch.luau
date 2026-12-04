@@ -7,7 +7,8 @@ export type Chunk = { index: number, count: number, attempt: number, assetIds: {
 export type Host<T> = {
 	read: (number, { string }) -> (Grant.ChunkOutcome?, string),
 	prepare: ({ string }) -> Request.Request,
-	expected: ({ string }) -> Request.Request,
+	universeId: number,
+	encode: Wire.Encode,
 	check: () -> string?,
 	paths: (number) -> (string, string),
 	intent: (Chunk, Request.Request, string) -> (boolean, string),
@@ -82,7 +83,7 @@ local function run<T>(chunks: { { string } }, outcomes: { Grant.ChunkOutcome }, 
 			or prepared.body == ""
 			or not Wire.sameIds(prepared.headerNames, { "Accept", "Content-Type", "x-api-key" })
 			or not Wire.sameIds(prepared.requestedAssetIds, ids)
-			or prepared.body ~= host.expected(ids).body
+			or prepared.body ~= Request.prepare(host.encode, host.universeId, ids).body
 		then
 			return false, nil, "outbound request preparation refused for chunk " .. tostring(index)
 		end
