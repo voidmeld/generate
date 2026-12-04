@@ -553,3 +553,5 @@ Grant proof consumers can index verified IDs with `grant-proofs.idSet(ids)` and 
 The project mount module also exposes `productPaths(paths, project, binding)`, which returns a sorted copy excluding those two paths, and `replaceMount(tree, path, replacement)`, which returns a fresh tree with every matching `$path` rewritten and the number of matches. See [project comparison](quickstart.md#compare-projects-with-different-destination-bindings).
 
 `project-snapshot.digest(files, directories, bindings, hash, hashes?)` derives an analysis cache key. The optional memo maps file bytes to their digest and must be scoped to one hash function.
+
+The [ordered JSON quickstart](quickstart.md#render-ordered-manifest-fields) shows how to render deterministic manifest text. `string` escapes text, `number` renders a finite number, `strings` renders inline string arrays, and `object(entries, depth)` and `array(values, depth)` compose already encoded fragments.

@@ -46,3 +46,18 @@ local key = Snapshot.digest(snapshot.files, snapshot.directories, { rulesVersion
 ```
 
 Reuse the final hash map within a batch to hash identical file contents once. Supply fixed-format, newline-free binding values or encode compound inputs first.
+
+### Render ordered manifest fields
+
+Use pre-encoded values to preserve the author's field order and nested indentation in a reviewable generated document.
+
+```luau
+local Json = require("@generate/src/core/ordered-json")
+local document = Json.object({
+	{ "label", Json.string(label) },
+	{ "sources", Json.strings(sourceNames) },
+	{ "count", Json.number(#sourceNames) },
+}, 0)
+```
+
+Pass depth one to a nested block inside the root object. Supply pre-encoded values from trusted builders and unique object keys. This renderer uses fourteen significant digits for non-integral numbers.
