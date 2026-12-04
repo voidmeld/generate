@@ -47,7 +47,7 @@ local function boundedBody(value: string): string
 	return if #sanitized <= BODY_LIMIT then sanitized else string.sub(sanitized, 1, BODY_LIMIT) .. "[truncated]"
 end
 
-local function orderedAssetIds(assetIds: { string }, level: number): { string }
+local function orderedAssetIds(assetIds: unknown, level: number): { string }
 	if type(assetIds) ~= "table" then
 		error("Generate universe-use grant requires an array of asset ids", level)
 	end
@@ -57,7 +57,7 @@ local function orderedAssetIds(assetIds: { string }, level: number): { string }
 		if type(index) ~= "number" or index < 1 or index ~= math.floor(index) then
 			error("Generate universe-use grant requires a dense array of asset ids", level)
 		end
-		if not validAssetId(assetId) then
+		if type(assetId) ~= "string" or not validAssetId(assetId) then
 			error("Generate universe-use grant requires positive numeric asset ids", level)
 		end
 		if seen[assetId] then
@@ -73,7 +73,7 @@ local function orderedAssetIds(assetIds: { string }, level: number): { string }
 	return ordered
 end
 
-local function chunks(assetIds: { string }, size: number): { { string } }
+local function chunks(assetIds: unknown, size: number): { { string } }
 	if type(size) ~= "number" or size < 1 or size ~= math.floor(size) or size > MAX_ASSETS_PER_REQUEST then
 		error("Generate universe-use grant chunks require a size within one request's asset bound", 2)
 	end
