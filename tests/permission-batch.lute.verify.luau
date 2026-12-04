@@ -4,7 +4,7 @@ local describe, it, expect = Test.describe, Test.it, Test.expect
 local Batch = require "../src/roblox/permission-batch"
 local Request = require "../src/roblox/permission-request"
 local Grant = require "../src/roblox/permission-grant"
-local Lute = require "../src/lute"
+local Lute = require "@verify/src/lute"
 local FIXTURE_UNIVERSE = 123
 
 local function host(trace: { string }): Batch.Host<string>
