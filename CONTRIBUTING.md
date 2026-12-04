@@ -52,7 +52,9 @@ Changes to this library use a pull request to `main` and the required `Gate` che
 
 Use author and committer `voidmeld <158495725+voidmeld@users.noreply.github.com>`. Add no attribution trailers.
 Keep history append-only unless the repository owner authorizes a rewrite.
-Keep each pull request to one coherent change and describe what it changes and how you checked it.
+Keep each pull request to one coherent change.
+Follow the [pull request template](.github/pull_request_template.md).
+A list of changed files is not a description.
 
 ## Reporting issues
 
