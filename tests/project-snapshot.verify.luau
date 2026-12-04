@@ -93,5 +93,21 @@ describe("snapshot digests", function()
 		expect(Snapshot.digest({ b = "x", a = "x" }, { empty = true }, { "rules", "version" }, hash, hashes)):toEqual "[directory\0empty\nfile\0a\0[x]\nfile\0b\0[x]\nrules\nversion]"
 		expect(calls):toEqual(2)
 	end)
+	it("rechecks consumed input bytes and preserves the first observed value", function()
+		local files: { [string]: string } = {}
+		local inputs = Snapshot.track(function(path): string?
+			return files[path]
+		end)
+		expect(inputs.read "receipt"):toEqual(nil)
+		files.receipt = ""
+		expect(inputs.read "receipt"):toEqual ""
+		files.receipt = "changed"
+		expect(inputs.read "receipt"):toEqual(nil)
+		expect(inputs.changed()):toEqual "receipt"
+		files.receipt = ""
+		expect(inputs.changed()):toEqual(nil)
+		files.receipt = nil
+		expect(inputs.changed()):toEqual "receipt"
+	end)
 end)
 return nil

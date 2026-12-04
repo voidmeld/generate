@@ -555,3 +555,9 @@ The project mount module also exposes `productPaths(paths, project, binding)`, w
 `project-snapshot.digest(files, directories, bindings, hash, hashes?)` derives an analysis cache key. The optional memo maps file bytes to their digest and must be scoped to one hash function.
 
 The [ordered JSON quickstart](quickstart.md#render-ordered-manifest-fields) shows how to render deterministic manifest text. `string` escapes text, `number` renders a finite number, `strings` renders inline string arrays, and `object(entries, depth)` and `array(values, depth)` compose already encoded fragments.
+
+`project-snapshot.track(read)` wraps a live reader for a delivery operation.
+Its `read(path)` remembers the first available bytes for each path and refuses
+a subsequent conflicting value. Missing optional inputs can become available.
+Call `changed()` before or after delivery to re-read every consumed input. It
+returns a changed or missing path, or nil when the consumed bytes still match.

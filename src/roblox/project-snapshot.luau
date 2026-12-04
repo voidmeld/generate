@@ -110,4 +110,27 @@ local function digest(
 	return hash(table.concat(lines, "\n"))
 end
 
-return { capture = capture, digest = digest }
+local function track(read: (string) -> string?)
+	local inputs: { [string]: string } = {}
+	local function sample(path: string): string?
+		local bytes = read(path)
+		if bytes ~= nil then
+			if inputs[path] ~= nil and inputs[path] ~= bytes then
+				return nil
+			end
+			inputs[path] = bytes
+		end
+		return bytes
+	end
+	local function changed(): string?
+		for path, bytes in inputs do
+			if read(path) ~= bytes then
+				return path
+			end
+		end
+		return nil
+	end
+	return { read = sample, changed = changed }
+end
+
+return { capture = capture, digest = digest, track = track }
