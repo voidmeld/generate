@@ -509,3 +509,13 @@ An empty slot is distinct from an omitted property; neither proves rendering or 
 | Read the instance tree | `Roblox.rbxm.instances(bytes)` |
 | Get the path of one instance | `Roblox.rbxm.instancePath(tree, referent)` |
 
+
+### Retained grant proofs
+
+To resume a partially proven permission batch, supply the wanted asset IDs and a reader that checks each retained receipt's digest and destination. The result preserves request order and rejects overlapping, missing or out-of-scope evidence.
+
+```luau
+local Proofs = require("@generate/src/roblox/grant-proofs")
+local pending, reason = Proofs.pending(receipts, wantedIds, readVerifiedReceipt)
+assert(pending, reason)
+```
