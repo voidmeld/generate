@@ -545,3 +545,7 @@ if not ok then
 	reportHold(terminal, reason)
 end
 ```
+
+The permission journal discovers terminal and chunk attempt files and checks prior attempts across retained roots before a new batch. Its [quickstart](quickstart.md#inspect-retained-permission-attempts) shows the injected reads, snapshot bindings and reconciliation check.
+
+Grant proof consumers can index verified IDs with `grant-proofs.idSet(ids)` and obtain the ordered remainder with `grant-proofs.pendingIds(wanted, verifiedSet)`. Both operations are shared with the retained-proof selector.

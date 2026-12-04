@@ -7,3 +7,21 @@ In a clone of this repository, after `rokit install`, `lute setup` and `lute pkg
 Run `lute run examples/image-tools.luau` to measure an artifact and stage a byte-bound review packet, including an unblinding refusal. [Candidate revisions](../examples/candidate-revision.luau) demonstrate review-bound revision history.
 
 The [API](api.md) owns public calls and record contracts. Run `lute run tools/gate.luau --file tests/core.verify.luau` for focused record checks. Keep originals and delivery recovery records under the [retention rules](native-codegen.md).
+
+### Inspect retained permission attempts
+
+Use the permission journal before starting a batch. A source can have receipts in several retention directories. The scan checks their canonical paths, dispositions and write-ahead partners. Supply both binding checks to also verify the recorded ordered chunks.
+
+```luau
+local Journal = require("@generate/src/roblox/permission-journal")
+local scope = { root = outputDirectory, source = commit, closure = closureDigest }
+local problem = Journal.problem(scope, { outputDirectory, retainedDirectory }, {
+	contract = "grants.v1", completed = "COMPLETE", chunkSize = 50,
+}, {
+	list = listPaths, read = readBytes, decode = decodeReceipt,
+	sourceMatches = matchesFrozenSource, grantMatches = matchesGrantSet,
+	reconciled = hasVerifiedReconciliation,
+})
+assert(problem == nil, problem)
+local firstChunk = Journal.chunk(scope, grantSetDigest, 1)
+```
