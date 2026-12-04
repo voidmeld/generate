@@ -545,3 +545,5 @@ if not ok then
 	reportHold(terminal, reason)
 end
 ```
+
+The permission journal discovers terminal and chunk attempt files and checks prior attempts across retained roots before a new batch. Its [quickstart](quickstart.md#inspect-retained-permission-attempts) shows the injected reads, snapshot bindings and reconciliation check.
