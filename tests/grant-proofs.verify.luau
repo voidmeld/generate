@@ -22,7 +22,9 @@ describe("retained grant proofs", function()
 		local proofs, pending, rejected = Proofs.select({ "1", "2" }, paths, function(path)
 			table.insert(visited, path)
 			return {
-				digest = path,
+				digest = function()
+					return path
+				end,
 				claimed = { "1" },
 				readVerified = function()
 					return if path == "a" then nil else { "1" }

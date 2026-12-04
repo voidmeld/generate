@@ -59,7 +59,7 @@ local function pending(
 end
 
 export type Candidate = {
-	digest: string,
+	digest: () -> string,
 	claimed: { string },
 	readVerified: (GrantProof) -> { string }?,
 	witnessed: (() -> { string })?,
@@ -102,7 +102,7 @@ local function select(
 		if not relevant then
 			continue
 		end
-		local proof: GrantProof = { path = path, sha256 = candidate.digest, assetIds = {} }
+		local proof: GrantProof = { path = path, sha256 = candidate.digest(), assetIds = {} }
 		local ok, ids = pcall(candidate.readVerified, proof)
 		if not ok or ids == nil then
 			rejected[path] = if ok
