@@ -79,7 +79,7 @@ local function reachable(
 end
 
 local function productPaths(paths: { string }, project: string, binding: string): { string }
-	local result = {}
+	local result: { [unknown]: unknown } = {}
 	for _, path in paths do
 		if path ~= project and path ~= binding then
 			table.insert(result, path)
@@ -94,14 +94,14 @@ local function replaceMount(node: unknown, path: string, replacement: string): (
 		return node, 0
 	end
 	local count = 0
-	local result = {}
+	local result: { [unknown]: unknown } = {}
 	for key, child in node do
 		if key == "$path" and child == path then
-			rawset(result, key, replacement)
+			result[key] = replacement
 			count += 1
 		else
 			local nested, changed = replaceMount(child, path, replacement)
-			rawset(result, key, nested)
+			result[key] = nested
 			count += changed
 		end
 	end
