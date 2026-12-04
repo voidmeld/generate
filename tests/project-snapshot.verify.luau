@@ -70,9 +70,11 @@ describe("project comparison", function()
 		expect(Mounts.productPaths(paths, "project", "identity")):toEqual { "a", "z" }
 		expect(paths):toEqual { "z", "identity", "project", "a" }
 		local tree = { A = { ["$path"] = "identity" }, B = { Child = { ["$path"] = "identity" } }, note = "identity" }
-		expect(Mounts.replaceMount(tree, "missing", "binding")):toEqual(0)
-		expect(Mounts.replaceMount(tree, "identity", "binding")):toEqual(2)
-		expect(tree):toEqual {
+		local _, absent = Mounts.replaceMount(tree, "missing", "binding")
+		expect(absent):toEqual(0)
+		local normalized, count = Mounts.replaceMount(tree, "identity", "binding")
+		expect(count):toEqual(2)
+		expect(normalized):toEqual {
 			A = { ["$path"] = "binding" },
 			B = { Child = { ["$path"] = "binding" } },
 			note = "identity",

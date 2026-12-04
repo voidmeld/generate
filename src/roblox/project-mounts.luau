@@ -89,20 +89,23 @@ local function productPaths(paths: { string }, project: string, binding: string)
 	return result
 end
 
-local function replaceMount(node: unknown, path: string, replacement: string): number
+local function replaceMount(node: unknown, path: string, replacement: string): (unknown, number)
 	if type(node) ~= "table" then
-		return 0
+		return node, 0
 	end
 	local count = 0
+	local result = {}
 	for key, child in node do
 		if key == "$path" and child == path then
-			rawset(node, key, replacement)
+			rawset(result, key, replacement)
 			count += 1
 		else
-			count += replaceMount(child, path, replacement)
+			local nested, changed = replaceMount(child, path, replacement)
+			rawset(result, key, nested)
+			count += changed
 		end
 	end
-	return count
+	return result, count
 end
 
 return { mounts = projectMounts, reachable = reachable, productPaths = productPaths, replaceMount = replaceMount }

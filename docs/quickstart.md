@@ -33,7 +33,8 @@ Two exports can share product files while mounting different destination metadat
 ```luau
 local Mounts = require("@generate/src/roblox/project-mounts")
 local paths = Mounts.productPaths(reachablePaths, projectPath, destinationModule)
-assert(Mounts.replaceMount(project.tree, destinationModule, "shared-binding") > 0)
+local tree, count = Mounts.replaceMount(project.tree, destinationModule, "shared-binding")
+assert(count > 0)
 ```
 
-Choose a replacement reserved by the consumer. The rewrite changes the supplied tree in place. The returned count lets a caller refuse a project missing its expected binding.
+Choose a replacement reserved by the consumer. The rewrite returns a fresh tree. The returned count lets a caller refuse a project missing its expected binding.
