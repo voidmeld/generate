@@ -21,3 +21,6 @@ target src/image/init.luau
 target tests/image-lane.lute.verify.luau
 target src/roblox/init.luau
 target tests/roblox-destination.verify.luau
+doc .agents/skills/generate/references/adapters.md
+doc .agents/skills/generate/references/delivery.md
+doc .agents/skills/generate/references/review.md

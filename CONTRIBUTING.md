@@ -8,9 +8,16 @@ Install [Rokit](https://github.com/rojo-rbx/rokit), then install the pinned tool
 
 ```console
 rokit install
+lute setup
+lute pkg install --vendor
 ```
 
+Verify is pinned in `pkg.luau` and `pkg.lock.luau`. Its alias in `.config.luau` and its lint-rule path in `lint.config.luau` name the same revision.
+
 ## Rules
+
+Consumers own art direction, tools, rights, credentials, destinations, acceptance and deployment.
+Each fact has one owning document.
 
 Find the affected area in [the API](docs/api.md), then read its linked test and current consumers.
 Read only the next required contract. Read [architecture](docs/architecture.md) for a boundary change.
@@ -32,7 +39,6 @@ For a first use, follow the [quickstart](docs/quickstart.md).
 - Change the owning contract together with the implementation.
 - Test public consumers and meaningful refusal and recovery paths. Report the [evidence limits](docs/evidence.md).
 - For record hot-path changes, follow [benchmarks](docs/benchmarks.md).
-- Setup: `rokit install`, `lute setup`, then `lute pkg install --vendor`. Verify is pinned in `pkg.luau` and `pkg.lock.luau`; its alias in `.config.luau` and its lint-rule path in `lint.config.luau` name the same revision.
 - During edits, use `lute run tools/gate.luau --file tests/core.verify.luau` or `--tier fast`. The gate owns all selectors.
 - After adding or removing a specification, run `lute run tools/check-test-manifest.luau --write`.
 - Commit the candidate. Run `lute run tools/gate.luau` on the clean HEAD, including its fresh-clone check.
