@@ -77,4 +77,32 @@ local function reachable(
 	table.sort(diagnostics)
 	return paths, diagnostics
 end
-return { mounts = projectMounts, reachable = reachable }
+
+local function productPaths(paths: { string }, project: string, binding: string): { string }
+	local result = {}
+	for _, path in paths do
+		if path ~= project and path ~= binding then
+			table.insert(result, path)
+		end
+	end
+	table.sort(result)
+	return result
+end
+
+local function replaceMount(node: unknown, path: string, replacement: string): number
+	if type(node) ~= "table" then
+		return 0
+	end
+	local count = 0
+	for key, child in node do
+		if key == "$path" and child == path then
+			node[key] = replacement
+			count += 1
+		else
+			count += replaceMount(child, path, replacement)
+		end
+	end
+	return count
+end
+
+return { mounts = projectMounts, reachable = reachable, productPaths = productPaths, replaceMount = replaceMount }

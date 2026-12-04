@@ -62,4 +62,21 @@ describe("frozen asset inputs", function()
 		expect(load "p/cycle.luau"):toEqual "done"
 	end)
 end)
+
+describe("project comparison", function()
+	it("separates destination inputs and rewrites only matching mount nodes", function()
+		local Mounts = require "../src/roblox/project-mounts"
+		local paths = { "z", "identity", "project", "a" }
+		expect(Mounts.productPaths(paths, "project", "identity")):toEqual { "a", "z" }
+		expect(paths):toEqual { "z", "identity", "project", "a" }
+		local tree = { A = { ["$path"] = "identity" }, B = { Child = { ["$path"] = "identity" } }, note = "identity" }
+		expect(Mounts.replaceMount(tree, "missing", "binding")):toEqual(0)
+		expect(Mounts.replaceMount(tree, "identity", "binding")):toEqual(2)
+		expect(tree):toEqual {
+			A = { ["$path"] = "binding" },
+			B = { Child = { ["$path"] = "binding" } },
+			note = "identity",
+		}
+	end)
+end)
 return nil

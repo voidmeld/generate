@@ -25,3 +25,15 @@ local problem = Journal.problem(scope, { outputDirectory, retainedDirectory }, {
 assert(problem == nil, problem)
 local firstChunk = Journal.chunk(scope, grantSetDigest, 1)
 ```
+
+### Compare projects with different destination bindings
+
+Two exports can share product files while mounting different destination metadata. Compare the sorted product paths and normalize each decoded tree before comparing its structure.
+
+```luau
+local Mounts = require("@generate/src/roblox/project-mounts")
+local paths = Mounts.productPaths(reachablePaths, projectPath, destinationModule)
+assert(Mounts.replaceMount(project.tree, destinationModule, "shared-binding") > 0)
+```
+
+Choose a replacement reserved by the consumer. The rewrite changes the supplied tree in place. The returned count lets a caller refuse a project missing its expected binding.

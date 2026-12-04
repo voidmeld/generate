@@ -549,3 +549,5 @@ end
 The permission journal discovers terminal and chunk attempt files and checks prior attempts across retained roots before a new batch. Its [quickstart](quickstart.md#inspect-retained-permission-attempts) shows the injected reads, snapshot bindings and reconciliation check.
 
 Grant proof consumers can index verified IDs with `grant-proofs.idSet(ids)` and obtain the ordered remainder with `grant-proofs.pendingIds(wanted, verifiedSet)`. Both operations are shared with the retained-proof selector.
+
+The project mount module also exposes `productPaths(paths, project, binding)`, which returns a sorted copy excluding those two paths, and `replaceMount(tree, path, replacement)`, which rewrites every matching `$path` in place and returns its count. See [project comparison](quickstart.md#compare-projects-with-different-destination-bindings).
