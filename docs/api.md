@@ -528,3 +528,7 @@ Resolve a project against a frozen file map before scanning for asset references
 local Mounts = require("@generate/src/roblox/project-mounts")
 local paths, problems = Mounts.reachable(projectPath, project, files, directories, excluded)
 ```
+
+Use `Proofs.select(wantedIds, paths, open, onVisit, onError)` to choose disjoint receipts in path order.
+Each opened candidate supplies claimed IDs, its digest and a reader that verifies the underlying receipt.
+An optional witness callback can end a search once all outstanding IDs have observations. Witness-only IDs stay in the pending grant list.

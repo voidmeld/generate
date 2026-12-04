@@ -16,5 +16,26 @@ describe("retained grant proofs", function()
 			error "changed receipt"
 		end)) == nil):toEqual(true)
 	end)
+	it("selects disjoint grants in path order and keeps witnesses pending", function()
+		local paths = { "c", "b", "a" }
+		local visited = {}
+		local proofs, pending, rejected = Proofs.select({ "1", "2" }, paths, function(path)
+			table.insert(visited, path)
+			return {
+				digest = path,
+				claimed = { "1" },
+				readVerified = function()
+					return if path == "a" then nil else { "1" }
+				end,
+				witnessed = function()
+					return { "2" }
+				end,
+			}
+		end, nil, nil)
+		expect(visited):toEqual { "a", "b" }
+		expect(rejected.a):toEqual "scope, binding or digest checks refused it"
+		expect(proofs):toEqual { { path = "b", sha256 = "b", assetIds = { "1" } } }
+		expect(pending):toEqual { "2" }
+	end)
 end)
 return nil
