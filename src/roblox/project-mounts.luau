@@ -96,7 +96,7 @@ local function replaceMount(node: unknown, path: string, replacement: string): n
 	local count = 0
 	for key, child in node do
 		if key == "$path" and child == path then
-			node[key] = replacement
+			rawset(node, key, replacement)
 			count += 1
 		else
 			count += replaceMount(child, path, replacement)
