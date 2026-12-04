@@ -519,3 +519,12 @@ local Proofs = require("@generate/src/roblox/grant-proofs")
 local pending, reason = Proofs.pending(receipts, wantedIds, readVerifiedReceipt)
 assert(pending, reason)
 ```
+
+### Enumerate project inputs for an asset audit
+
+Resolve a project against a frozen file map before scanning for asset references. Directory mounts include descendants, duplicate references collapse and missing mounts produce diagnostics. The caller supplies its path exclusion rule.
+
+```luau
+local Mounts = require("@generate/src/roblox/project-mounts")
+local paths, problems = Mounts.reachable(projectPath, project, files, directories, excluded)
+```

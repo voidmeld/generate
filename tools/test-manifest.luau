@@ -9,5 +9,6 @@ return table.freeze {
 	"tests/image-lane.lute.verify.luau",
 	"tests/image-png.lute.verify.luau",
 	"tests/image-transforms.lute.verify.luau",
+	"tests/project-mounts.verify.luau",
 	"tests/roblox-destination.verify.luau",
 }

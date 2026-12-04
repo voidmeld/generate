@@ -1,0 +1,80 @@
+--!strict
+local Wire = require "./wire"
+local function collectMounts(value: unknown, out: { string })
+	if type(value) ~= "table" then
+		return
+	end
+	for key, child in value do
+		if key == "$path" and type(child) == "string" then
+			table.insert(out, child)
+		else
+			collectMounts(child, out)
+		end
+	end
+end
+
+local function projectMounts(project: unknown, out: { string })
+	local tree = Wire.field(project, "tree")
+	local ignores = Wire.field(project, "globIgnorePaths")
+	local excludesRoot, includesChildren = false, false
+	if type(ignores) == "table" then
+		for key, pattern in ignores do
+			if key == 1 then
+				excludesRoot = pattern == "*"
+			end
+			if key == 2 then
+				includesChildren = pattern == "!*/*"
+			end
+		end
+	end
+	if type(tree) == "table" and excludesRoot and includesChildren and Wire.field(tree, "$path") == "." then
+		for key, child in tree do
+			if key ~= "$path" then
+				collectMounts(child, out)
+			end
+		end
+		return
+	end
+	collectMounts(tree, out)
+end
+local function reachable(
+	projectPath: string,
+	project: unknown,
+	files: { [string]: string },
+	directories: { [string]: boolean }?,
+	excluded: (string) -> boolean
+): ({ string }, { string })
+	local paths: { string } = { projectPath }
+	local diagnostics: { string } = {}
+	local seen: { [string]: boolean } = { [projectPath] = true }
+	local mounts: { string } = {}
+	projectMounts(project, mounts)
+	table.sort(mounts)
+	local function include(path: string)
+		if not seen[path] and not excluded(path) then
+			seen[path] = true
+			table.insert(paths, path)
+		end
+	end
+	for _, mount in mounts do
+		if files[mount] ~= nil then
+			include(mount)
+			continue
+		end
+		local found = directories ~= nil and directories[mount] == true
+		local prefix = mount .. "/"
+		for path in files do
+			if string.sub(path, 1, #prefix) == prefix then
+				found = true
+				include(path)
+			end
+		end
+		if not found then
+			table.insert(diagnostics, ("missing project mount: %s"):format(mount))
+		end
+	end
+	table.sort(paths)
+	table.sort(diagnostics)
+	return paths, diagnostics
+end
+return { mounts = projectMounts, reachable = reachable }
