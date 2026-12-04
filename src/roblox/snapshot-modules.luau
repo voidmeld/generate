@@ -34,7 +34,7 @@ local function loader(files: { [string]: string }, sourceRoot: string, evaluate:
 			if init and not self then
 				base = base:match "^(.*)/[^/]+$" or ""
 			end
-			local parts = base:split "/"
+			local parts = if base == "" then {} else base:split "/"
 			for _, part in (self or alias):split "/" do
 				if part == ".." then
 					table.remove(parts)

@@ -54,6 +54,9 @@ describe("frozen asset inputs", function()
 		expect(load "p/dir/init.luau"):toEqual "done"
 		expect(load "p/top.luau"):toEqual "done"
 		expect(calls):toEqual(4)
+		files["root.luau"] = "./sibling"
+		files["sibling.luau"] = "done"
+		expect(load "root.luau"):toEqual "done"
 		expect((pcall(load, "p/cycle.luau"))):toEqual(false)
 		files["p/cycle.luau"] = "done"
 		expect(load "p/cycle.luau"):toEqual "done"
