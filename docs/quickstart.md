@@ -38,3 +38,11 @@ assert(count > 0)
 ```
 
 Choose a replacement reserved by the consumer. The rewrite returns a fresh tree. The returned count lets a caller refuse a project missing its expected binding.
+
+For a process-local analysis cache, derive a key from the captured paths, their bytes, empty directories and the consumer inputs that affect the result.
+
+```luau
+local key = Snapshot.digest(snapshot.files, snapshot.directories, { rulesVersion }, sha256, {})
+```
+
+Reuse the final hash map within a batch to hash identical file contents once. Supply fixed-format, newline-free binding values or encode compound inputs first.

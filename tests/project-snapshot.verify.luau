@@ -81,4 +81,17 @@ describe("project comparison", function()
 		}
 	end)
 end)
+
+describe("snapshot digests", function()
+	it("binds sorted paths, empty directories and ordered consumer inputs", function()
+		local hashes = {}
+		local calls = 0
+		local function hash(bytes: string): string
+			calls += 1
+			return "[" .. bytes .. "]"
+		end
+		expect(Snapshot.digest({ b = "x", a = "x" }, { empty = true }, { "rules", "version" }, hash, hashes)):toEqual "[directory\0empty\nfile\0a\0[x]\nfile\0b\0[x]\nrules\nversion]"
+		expect(calls):toEqual(2)
+	end)
+end)
 return nil
