@@ -79,7 +79,7 @@ local function reachable(
 end
 
 local function productPaths(paths: { string }, project: string, binding: string): { string }
-	local result: { [unknown]: unknown } = {}
+	local result: { string } = {}
 	for _, path in paths do
 		if path ~= project and path ~= binding then
 			table.insert(result, path)
