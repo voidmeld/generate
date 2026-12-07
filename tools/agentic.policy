@@ -1,6 +1,21 @@
 root AGENTS.md
 budget 4096
 skill .agents/skills/generate/SKILL.md
+doc CONTRIBUTING.md
+doc README.md
+doc PROVENANCE.md
+doc docs/adapters.md
+doc docs/api.md
+doc docs/architecture.md
+doc docs/benchmarks.md
+doc docs/evidence.md
+doc docs/lint.md
+doc docs/native-codegen.md
+doc docs/quickstart.md
+doc docs/terms.md
+doc .agents/skills/generate/references/adapters.md
+doc .agents/skills/generate/references/delivery.md
+doc .agents/skills/generate/references/review.md
 target CONTRIBUTING.md
 target docs/adapters.md
 target docs/api.md
@@ -13,7 +28,6 @@ target docs/quickstart.md
 target docs/terms.md
 target tools/check-agentic.luau
 target tools/gate.luau
-doc CONTRIBUTING.md
 target src/core/init.luau
 target tests/core.verify.luau
 target tools/agentic.policy
@@ -21,6 +35,3 @@ target src/image/init.luau
 target tests/image-lane.lute.verify.luau
 target src/roblox/init.luau
 target tests/roblox-destination.verify.luau
-doc .agents/skills/generate/references/adapters.md
-doc .agents/skills/generate/references/delivery.md
-doc .agents/skills/generate/references/review.md

@@ -16,6 +16,8 @@ Verify is pinned in `pkg.luau` and `pkg.lock.luau`. Its alias in `.config.luau` 
 
 ## Rules
 
+Apply the [agentic standard](https://github.com/voidmeld/execute/blob/main/docs/AGENTIC-STANDARD.md) to every instruction file, and run `lute run tools/check-agentic.luau` after editing one.
+
 Consumers own art direction, tools, rights, credentials, destinations, acceptance and deployment.
 Each fact has one owning document.
 
