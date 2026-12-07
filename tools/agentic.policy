@@ -35,3 +35,5 @@ target src/image/init.luau
 target tests/image-lane.lute.verify.luau
 target src/roblox/init.luau
 target tests/roblox-destination.verify.luau
+doc .github/pull_request_template.md
+exclude CHANGELOG.md
