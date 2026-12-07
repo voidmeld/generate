@@ -6,12 +6,12 @@ Generate is a content generation library for Luau. It owns production plans, can
 
 | Task and owner | Search from the repository root |
 | --- | --- |
-| Produce and review candidates · [API](docs/api.md), [implementation](src/core/init.luau), [specification](tests/core.verify.luau) | `git ls-files 'src/core/init.luau' 'tests/core.verify.luau'` |
-| [Prepare image assets](docs/adapters.md) · [source](src/image/init.luau), [check](tests/image-lane.lute.verify.luau) | `git ls-files 'src/image/init.luau' 'tests/image-lane.lute.verify.luau'` |
-| [Deliver engine assets](docs/native-codegen.md) · [source](src/roblox/init.luau), [check](tests/roblox-destination.verify.luau) | `git ls-files 'src/roblox/init.luau' 'tests/roblox-destination.verify.luau'` |
-| Adopt the library · [quickstart](docs/quickstart.md), [consumer skill](.agents/skills/generate/SKILL.md), [task index](README.md) | `git ls-files 'examples/*.luau'` |
-| Change contributor instructions · [policy](tools/agentic.policy), [checker](tools/check-agentic.luau) | `rg -n 'missing-route' tools/check-agentic.luau` |
-| Validate a change · [Gate](tools/gate.luau) | `rg -n 'agentic' tools/gate.luau` |
+| Produce and review candidates · [API](docs/api.md), [implementation](src/core/init.luau), [specification](tests/core.verify.luau) | `rg -n "briefFingerprint" src/core` |
+| [Prepare image assets](docs/adapters.md) · [source](src/image/init.luau), [check](tests/image-lane.lute.verify.luau) | `rg -n "deliver" src/image/init.luau` |
+| [Deliver engine assets](docs/native-codegen.md) · [source](src/roblox/init.luau), [check](tests/roblox-destination.verify.luau) | `rg -n "assetReadback" src/roblox` |
+| Adopt the library · [quickstart](docs/quickstart.md), [consumer skill](.agents/skills/generate/SKILL.md), [task index](README.md) | `ls examples` |
+| Change contributor instructions · [policy](tools/agentic.policy), [checker](tools/check-agentic.luau) | `lute run tools/check-agentic.luau tools/agentic.policy` |
+| Validate a change · [Gate](tools/gate.luau) | `lute run tools/gate.luau` |
 
 ## Rules
 
