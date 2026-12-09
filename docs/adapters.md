@@ -2,7 +2,7 @@
 
 Consumers supply provider tools, execution, credentials, destinations, rights policy and final acceptance. Generate binds exact artifact bytes, invocations, provenance and review records.
 
-The [Roblox adapter](api.md#roblox) owns reviewed file/native delivery, one granted attempt, durable recovery and authenticated readback. The [image package](api.md#image) supplies measurement and deterministic preparation. The [core package](api.md#generate) binds records without host effects.
+The [Roblox adapter](api.md#roblox) owns reviewed file/native delivery, one granted attempt, durable recovery and authenticated readback. The [image package](api.md#image) supplies measurement, deterministic preparation and review sheets. An image generator plugs in through the [image provider contract](api.md#image-providers), which binds its output to a derivation and rights record. The [core package](api.md#generate) binds records without host effects.
 
 Keep native originals under the [retention rules](native-codegen.md). A technical check or retained record does not grant acceptance.
 

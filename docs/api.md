@@ -106,6 +106,9 @@ Public types (definitions in [package source](../src/core/init.luau)):
 | `Image.review.DEFAULT_CONFIG` | Stable record constants; see the package source. |
 | `Image.review.runStage` | Public record value; see the package source. |
 | `Image.review.stage` | Public record value; see the package source. |
+| Call a consumer image provider once and bind its PNG to a measured artifact and a derivation | `Image.provider.run(config, job)` returns a `ProviderResult`. See [image providers](#image-providers). |
+| Match the media type that a provider reply must carry | `Image.provider.MEDIA_TYPE` is `image/png`. |
+| Compose PNG panels into one row for review and digest the result | `Image.sheet(config, panels)` returns a `SheetResult`. See [review sheets](#review-sheets). |
 Public types (definitions in [package source](../src/image/init.luau)):
 - `Image.Codec`
 - `Image.Digest`
@@ -124,6 +127,21 @@ Public types (definitions in [package source](../src/image/init.luau)):
 - `Image.ReviewConfig`
 - `Image.ReviewOutcome`
 - `Image.ReviewRequest`
+- `Image.ProviderConfig`
+- `Image.ProviderFailure`
+- `Image.ProviderInput`
+- `Image.ProviderInputRecord`
+- `Image.ProviderJob`
+- `Image.ProviderParameters`
+- `Image.ProviderReply`
+- `Image.ProviderRequest`
+- `Image.ProviderResult`
+- `Image.ProviderSuccess`
+- `Image.SheetConfig`
+- `Image.SheetPanel`
+- `Image.SheetPlacement`
+- `Image.SheetResult`
+- `Image.SheetSuccess`
 ## Roblox
 | Public call or value | Contract |
 | --- | --- |
@@ -304,6 +322,63 @@ Derivations and rights do not invent rights facts.
 
 `Generate.manifest` lists the approved artifacts for delivery. It selects the exact approved semantic delivery with the required provenance. Its entries name `reviewId` and `reviewFingerprint`.
 The consumer owns registry adoption and runtime acceptance.
+
+## Image providers and review sheets
+
+### Image providers
+
+`Image.provider.run(config, job)` is the contract between Generate and an image generator that the consumer supplies. Generate has no provider, vendor, transport or credential of its own.
+
+The consumer supplies `config`:
+
+- `generate(request)`: the adapter. It receives a copy of the request and returns `{ bytes, mediaType, provider, model, seed?, costMicros? }`. It owns its transport, credentials and retries.
+- `digest`: a function that returns the lowercase hex SHA-256 of bytes. Derivations accept only SHA-256.
+- `bounds`: the `MeasureBounds` that the returned PNG must fit.
+- `tool` and `toolVersion`: the identity of the adapter, recorded in the invocation.
+
+The `job` names `artifactId`, the `locator` where the consumer keeps the bytes, an optional `semanticId`, the `request`, optional `parents`, optional `rights` facts and an optional `attempt` ordinal.
+The `request` carries `provider`, `model`, `prompt`, whole `width` and `height`, an optional `seed`, optional `inputs` (`{ role, bytes }` input images with unique roles) and optional string `parameters`.
+
+The call runs these steps:
+
+1. It checks the request and refuses secret-shaped parameter keys. Credentials belong in the adapter, never in the request.
+2. It fingerprints the request parameters, with each input image reduced to its role, SHA-256 and size.
+3. It calls `generate` once. It never retries. A throw ends the call.
+4. It requires PNG bytes, the requested provider and a named model. The reply may name a more exact model; the record keeps the requested one as `requestedModel`.
+5. It measures the PNG against `bounds` and builds the artifact.
+6. It builds a `Generate.derivation` with the reply's provider, model, seed and cost, the parameter fingerprint, the input image digests and the given rights. Origin is `derived` when `parents` are given and `original` otherwise. Rights that the job does not state stay unknown.
+
+A success returns `bytes`, `parameters`, `measurement`, `artifact` and `derivation`.
+A failure returns `stage` (`request`, `provider`, `reply`, `measure` or `record`) and `reason`. After the provider returned bytes, a failure also returns them, so the consumer can keep what it paid for.
+
+Pass the artifact to `Image.review.stage` for blind review. The derivation names the provider and the prompt fingerprint, so keep it out of the reviewer's packet.
+
+```luau
+local result = Image.provider.run({
+	generate = consumerAdapter,
+	digest = sha256,
+	bounds = { minShortSide = 896, maxLongSide = 2048 },
+	tool = "consumer-image-adapter",
+	toolVersion = "1.0.0",
+}, {
+	artifactId = "crate.reference.v1",
+	locator = "art/crate-reference.png",
+	request = { provider = "provider-name", model = "model-name", prompt = prompt, width = 1024, height = 1024 },
+})
+```
+
+### Review sheets
+
+`Image.sheet(config, panels)` composes PNG panels into one row, so that a reviewer sees them together in one frame. It returns the sheet bytes and their digest, ready for a review record.
+
+- `config` has `codec`, `digest` and optional `height`, `gap` (default `8` pixels) and `background` (default opaque black).
+- `panels` is an ordered list of `{ role, bytes? }`. Roles are unique and not empty. A panel without `bytes` is an empty square, for example when no current asset exists.
+- Without `height`, panels keep their size and centre vertically in a row as tall as the tallest panel. With `height`, every panel is resampled to that height with the `Image.deliver` filters, keeping its aspect ratio.
+- Translucent pixels are composited over the background.
+- A success returns `bytes`, `sha256`, `width`, `height` and `panels`. Each placement has its `role`, position, size, `empty`, source size and the `sha256` of its source bytes.
+- A refusal returns `reason`. It covers an empty panel list, a missing or repeated role, empty or undecodable bytes, a sheet with no image and no height, and an invalid height, gap or background.
+
+The consumer decides which roles a review needs. For example, a gate can refuse a decision unless the sheet's placements include a candidate, the current asset and a reference, each bound by its `sha256`.
 
 ---
 

@@ -209,4 +209,5 @@ end
 
 return {
 	run = run,
+	resize = resize,
 }
