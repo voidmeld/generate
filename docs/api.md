@@ -134,8 +134,10 @@ Public types (definitions in [package source](../src/image/init.luau)):
 | Read one asset | `Roblox.assetReadback.readback(options, assetId)` returns a `Record`. |
 | Record an operation or asset ID after an ambiguous upload | `Roblox.delivery.attach(config, key, reference)` |
 | Get the store key of an upload | `Roblox.delivery.key(format, sha256, assetType)` |
+| Record an asset that was published outside `save`, after a readback confirms it | `Roblox.delivery.native.adopt(config, host, key, assetId, review, kind)` |
 | Record an asset ID after an ambiguous native save | `Roblox.delivery.native.attach(config, key, assetId)` |
 | Keep native records on a Studio Instance | `Roblox.delivery.native.attributeStore(instance, httpService)` |
+| Export the native records that you name as plain data | `Roblox.delivery.native.records(store, keys)` returns a `DeliveryNativeExport`. |
 | Save one native object | `Roblox.delivery.native.save(config, host, request)` |
 | Upload several files, stopping at the first refusal | `Roblox.delivery.queue(config, items, options)` |
 | Read an operation or an asset | `Roblox.delivery.status(config, reference, assetType)` |
@@ -182,6 +184,8 @@ Public types (definitions in [package source](../src/roblox/init.luau)):
 - `Roblox.DeliveryQueueResult`
 - `Roblox.DeliveryNativeHost`
 - `Roblox.DeliveryNativeRequest`
+- `Roblox.DeliveryNativeEntry`
+- `Roblox.DeliveryNativeExport`
 - `Roblox.PermissionAuthorityOptions`
 - `Roblox.PermissionCredential`
 - `Roblox.PermissionAssignedRole`
@@ -420,7 +424,7 @@ Nothing is sent again before that.
 
 Use `Roblox.delivery.native.save` to save one native object once.
 
-`Roblox.delivery.native.save(config, host, request)` saves one native object once (EditableMesh, EditableImage or Model).
+`Roblox.delivery.native.save(config, host, request)` saves one native object once.
 It uses `AssetService:CreateAssetAsync` through `host.create`.
 
 - `request` carries `key`, `object`, `kind`, `name`, `review` and an optional `identity`.
@@ -432,6 +436,42 @@ It uses `AssetService:CreateAssetAsync` through `host.create`.
 - `Roblox.delivery.native.attributeStore(instance, httpService)` keeps the records as JSON attributes on a Studio Instance, so that a session can resume. Keep that Instance durably.
 - Native approval does not require a version. It does not require the readback ID to match the requested ID. The host must supply a trustworthy readback.
 
+The `kind` is the `Enum.AssetType` name that `host.create` passes to the engine. The adapter passes any kind through, and the readback must report the same type.
+
+| Object | `kind` | Source |
+| --- | --- | --- |
+| EditableMesh | `Mesh` | [CreateAssetAsync](https://create.roblox.com/docs/reference/engine/classes/AssetService#CreateAssetAsync) |
+| EditableImage | `Image` | CreateAssetAsync |
+| Instance root, such as a Model | `Model` | CreateAssetAsync |
+| KeyframeSequence | `Animation` | Not in the CreateAssetAsync list. Prove each save by its readback before you rely on it. |
+
+A clip saved as `Animation` is a native object like any other: the readback must report `Animation`, and a readback of another type stops as `identity`.
+
+##### Moderation readback
+
+`approved` is only as true as the moderation state that `host.readback` returns.
+Read that state from the service, for example with `Roblox.delivery.status(config, assetId, kind)`, which reads the asset through Open Cloud.
+Never return a moderation state that an operator typed or set by hand. A typed state turns `approved` into a claim nobody checked.
+If the host cannot read moderation, return `moderation = nil`. The result then holds as `pending`.
+
+##### Adopt an asset published by hand
+
+`Roblox.delivery.native.adopt(config, host, key, assetId, review, kind)` records an asset that was created outside `save`, for example by a manual `CreateAssetAsync` call.
+Use it when no record exists, so `attach` cannot help.
+
+- It refuses an unreviewed adoption, an empty key or kind and an ID that is not numeric before any readback.
+- It reads the asset back first. The readback must name the same asset ID, the configured creator and `kind`. Otherwise it stops as `identity` and writes no record.
+- A readback that throws holds as `remote_unreachable` and writes no record.
+- Otherwise it creates the record with `attempt = "adopted"`, the review, the version and the moderation state, and returns the readback result. A rejected asset is recorded as rejected.
+- A later `save` or `adopt` with the same key, asset ID, kind and creator reads the asset back again. It never creates. Any other asset ID, kind or creator under that key stops as `identity`.
+
+##### Export native records
+
+`Roblox.delivery.native.records(store, keys)` returns `{ records, missing }`.
+`records` lists `{ key, record }` for each named key that has a record, in the order of `keys`. `missing` lists the named keys that have none. A repeated key appears once.
+Each record is a copy that holds only data, so the host can encode it to a file before the store goes away. The store has no listing, so name every key that you saved.
+An exported record is recovery data. It proves moderation only when the host read moderation from the service.
+
 | Task | Call |
 | --- | --- |
 | Upload one reviewed file | `Roblox.delivery.upload(config, request)` |
@@ -440,7 +480,9 @@ It uses `AssetService:CreateAssetAsync` through `host.create`.
 | Get the store key of an upload | `Roblox.delivery.key(format, sha256, assetType)` |
 | Record an operation or asset ID after an ambiguous upload | `Roblox.delivery.attach(config, key, reference)` |
 | Save one native object | `Roblox.delivery.native.save(config, host, request)` |
+| Record an asset that was published outside `save`, after a readback confirms it | `Roblox.delivery.native.adopt(config, host, key, assetId, review, kind)` |
 | Record an asset ID after an ambiguous native save | `Roblox.delivery.native.attach(config, key, assetId)` |
+| Export the native records that you name as plain data | `Roblox.delivery.native.records(store, keys)` returns a `DeliveryNativeExport`. |
 | Keep native records on a Studio Instance | `Roblox.delivery.native.attributeStore(instance, httpService)` |
 
 

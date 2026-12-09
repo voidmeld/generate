@@ -6,7 +6,7 @@ Run the consumer procedures after a public boundary changes. Record commits, com
 | --- | --- | --- |
 | Briefs, plans, provenance, revisions and exact review bindings | [Core](../tests/core.verify.luau) | Records cannot prove rights, actor independence or provider output. |
 | Roblox destination validation | [Destinations](../tests/roblox-destination.verify.luau) | No uploads or native loading. |
-| One attempt, refusal, recovery, readback and native resume | [Delivery](../tests/delivery.lute.verify.luau) | Scripted transports do not prove live moderation or ownership. |
+| One attempt, refusal, recovery, readback, native resume, adoption and record export | [Delivery](../tests/delivery.lute.verify.luau) | Scripted transports and hosts do not prove live moderation, ownership or that the engine accepts a kind. |
 | Asset census, creator authority and binary readback | [Asset lane](../tests/asset-lane.lute.verify.luau) | Metadata does not prove effective native loading. |
 | Bounded retries, permission IDs and malformed replies | [Cloud contracts](../tests/cloud-contracts.lute.verify.luau) | No remote mutation. |
 | PNG measurement and blind review staging | [Image records](../tests/image-lane.lute.verify.luau) | Byte facts do not establish perceptual quality. |
