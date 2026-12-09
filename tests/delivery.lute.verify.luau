@@ -652,19 +652,21 @@ describe("native save", function()
 		moderation: string?,
 		creator: Roblox.DeliveryCreator?,
 		inspect: boolean?,
+		assetType: string?,
 	}
 
 	local function native(options: NativeOptions?)
 		local opts: NativeOptions = options or {}
-		local calls = { create = 0, readback = 0 }
+		local calls: { create: number, readback: number, kinds: { string } } = { create = 0, readback = 0, kinds = {} }
 		local host: Host = {
 			inspect = if opts.inspect == false
 				then function()
 					return false, "contains a script"
 				end
 				else nil,
-			create = function(_, _, parameters)
+			create = function(_, kind, parameters)
 				calls.create += 1
+				table.insert(calls.kinds, kind)
 				expect(parameters.creator):toEqual(GROUP)
 				if opts.throws then
 					error "service timeout"
@@ -676,7 +678,7 @@ describe("native save", function()
 				return {
 					assetId = assetId,
 					creator = opts.creator or GROUP,
-					assetType = "Model",
+					assetType = opts.assetType or "Model",
 					version = "9",
 					moderation = opts.moderation,
 				}
@@ -796,6 +798,167 @@ describe("native save", function()
 		expect(Delivery.native.save(r.config, host, unreviewed).reason):toBe "unreviewed"
 		expect(calls.create):toBe(0)
 		expect(r.records["model-1"]):toBeNil()
+	end)
+
+	it("saves a keyframe sequence as an Animation and stops a readback of another type", function()
+		local r = rig()
+		local clip = nativeRequest()
+		clip.key = "clip-1"
+		clip.kind = "Animation"
+		clip.name = "fixture_clip"
+		local host, calls = native { moderation = "Approved", assetType = "Animation" }
+		local outcome = Delivery.native.save(r.config, host, clip)
+		expect(outcome.verdict):toBe "approved"
+		expect(calls.kinds):toEqual { "Animation" }
+		expect(assert(outcome.record).kind):toBe "Animation"
+		local other = rig()
+		local modelHost = native { moderation = "Approved", assetType = "Model" }
+		local mismatch = Delivery.native.save(other.config, modelHost, clip)
+		expect(mismatch.reason):toBe "identity"
+		expect(assert(other.records["clip-1"]).assetId):toBe "555"
+	end)
+end)
+
+describe("native adopt", function()
+	type Host = Roblox.DeliveryNativeHost
+
+	type Reading = {
+		creator: Roblox.DeliveryCreator?,
+		assetType: string?,
+		moderation: string?,
+		id: string?,
+		throws: boolean?,
+	}
+
+	local function reader(info: Reading)
+		local calls = { create = 0, readback = 0 }
+		local host: Host = {
+			create = function()
+				calls.create += 1
+				return { result = "Success", assetId = 1 }
+			end,
+			readback = function(assetId)
+				calls.readback += 1
+				if info.throws then
+					error "asset read timed out"
+				end
+				return {
+					assetId = info.id or assetId,
+					creator = info.creator or GROUP,
+					assetType = info.assetType or "Mesh",
+					version = "3",
+					moderation = info.moderation,
+				}
+			end,
+		}
+		return host, calls
+	end
+
+	local function adoption(): Roblox.DeliveryReview
+		return { by = "reviewer", verdict = "complies", shows = "a mesh saved by hand before recovery" }
+	end
+
+	it("records a hand-published asset after its readback confirms the creator and kind", function()
+		local r = rig()
+		local host, calls = reader { moderation = "Approved" }
+		local outcome = Delivery.native.adopt(r.config, host, "mesh-1", "777", adoption(), "Mesh")
+		expect(outcome.verdict):toBe "approved"
+		expect(outcome.assetId):toBe "777"
+		expect(calls.create):toBe(0)
+		local record = assert(r.records["mesh-1"])
+		expect(record.attempt):toBe "adopted"
+		expect(record.kind):toBe "Mesh"
+		expect(record.assetId):toBe "777"
+		expect(record.moderation):toBe "Approved"
+		expect(assert(record.review).by):toBe "reviewer"
+		expect(assert(record.creator).id):toBe(GROUP.id)
+	end)
+
+	it("lets save resume an adopted record by readback without creating", function()
+		local r = rig()
+		local pendingHost = reader { moderation = "Reviewing" }
+		local pending = Delivery.native.adopt(r.config, pendingHost, "mesh-1", "777", adoption(), "Mesh")
+		expect(pending.verdict):toBe "hold"
+		expect(pending.reason):toBe "pending"
+		expect(assert(r.records["mesh-1"]).assetId):toBe "777"
+		local approvedHost, calls = reader { moderation = "Approved" }
+		local resumed = Delivery.native.save(r.config, approvedHost, {
+			key = "mesh-1",
+			object = nil,
+			kind = "Mesh",
+			name = "fixture_mesh",
+			review = review(),
+		})
+		expect(resumed.verdict):toBe "approved"
+		expect(calls.create):toBe(0)
+		local again = Delivery.native.adopt(r.config, approvedHost, "mesh-1", "777", adoption(), "Mesh")
+		expect(again.verdict):toBe "approved"
+		expect(calls.create):toBe(0)
+	end)
+
+	it("writes no record when the readback names another creator, kind or asset", function()
+		local cases: { Reading } = {
+			{ creator = { kind = "user", id = "42" }, moderation = "Approved" },
+			{ assetType = "Image", moderation = "Approved" },
+			{ id = "778", moderation = "Approved" },
+		}
+		for _, case in cases do
+			local r = rig()
+			local host = reader(case)
+			local outcome = Delivery.native.adopt(r.config, host, "mesh-1", "777", adoption(), "Mesh")
+			expect(outcome.verdict):toBe "stop"
+			expect(outcome.reason):toBe "identity"
+			expect(r.records["mesh-1"]):toBeNil()
+		end
+	end)
+
+	it("holds an unreadable asset without a record and records a rejection", function()
+		local r = rig()
+		local host = reader { throws = true }
+		local unreachable = Delivery.native.adopt(r.config, host, "mesh-1", "777", adoption(), "Mesh")
+		expect(unreachable.verdict):toBe "hold"
+		expect(unreachable.reason):toBe "remote_unreachable"
+		expect(r.records["mesh-1"]):toBeNil()
+		local rejected =
+			Delivery.native.adopt(r.config, reader { moderation = "Rejected" }, "mesh-1", "777", adoption(), "Mesh")
+		expect(rejected.reason):toBe "rejected"
+		expect(assert(r.records["mesh-1"]).moderation):toBe "Rejected"
+	end)
+
+	it("refuses an unreviewed adoption, a malformed id and a key that names another asset", function()
+		local r = rig()
+		local host, calls = reader { moderation = "Approved" }
+		local unsure = adoption()
+		unsure.verdict = "unsure"
+		expect(Delivery.native.adopt(r.config, host, "mesh-1", "777", unsure, "Mesh").reason):toBe "unreviewed"
+		expect(Delivery.native.adopt(r.config, host, "mesh-1", "rbx-777", adoption(), "Mesh").reason):toBe "invalid"
+		expect(Delivery.native.adopt(r.config, host, "mesh-1", "777", adoption(), "").reason):toBe "invalid"
+		expect(calls.readback):toBe(0)
+		expect(Delivery.native.adopt(r.config, host, "mesh-1", "777", adoption(), "Mesh").verdict):toBe "approved"
+		local other = Delivery.native.adopt(r.config, host, "mesh-1", "900", adoption(), "Mesh")
+		expect(other.reason):toBe "identity"
+		expect(assert(r.records["mesh-1"]).assetId):toBe "777"
+	end)
+end)
+
+describe("native records", function()
+	it("exports the named records in order as plain copies and lists missing keys", function()
+		local r = rig()
+		r.records.texture = { attempt = "saved", kind = "Image", assetId = "2", creator = GROUP }
+		r.records.mesh = { attempt = "adopted", kind = "Mesh", assetId = "1", creator = GROUP }
+		local exported = Delivery.native.records(r.config.store, { "mesh", "texture", "model", "mesh" })
+		expect(#exported.records):toBe(2)
+		expect(exported.records[1].key):toBe "mesh"
+		expect(exported.records[2].key):toBe "texture"
+		expect(exported.records[1].record.assetId):toBe "1"
+		expect(exported.missing):toEqual { "model" }
+		assert(exported.records[1].record.creator).id = "changed"
+		expect(assert(r.records.mesh.creator).id):toBe(GROUP.id)
+		local encoded = Lute.encode(exported)
+		local meshAt = string.find(encoded, '"key":"mesh"', 1, true)
+		local textureAt = string.find(encoded, '"key":"texture"', 1, true)
+		expect(meshAt ~= nil and textureAt ~= nil and meshAt < textureAt):toBe(true)
+		expect(field(json.deserialize(encoded), "missing")):toEqual { "model" }
 	end)
 end)
 

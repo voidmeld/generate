@@ -8,5 +8,7 @@ The consumer supplies the creator, destination, transport and authorization.
 - An `ambiguous` result needs a reconciled operation or asset identity, and then attach.
 - Status alone does not update the stored record.
 - For a native attach, resume with save. It reads back the recorded ID without a create.
+- For a native asset that was published outside save, use adopt. It reads the asset back before it writes a record.
+- Approve a native asset only on a moderation state that the host read from the service.
 
 The consuming product promotes the delivered asset after its own runtime check.
