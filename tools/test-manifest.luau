@@ -8,6 +8,7 @@ return table.freeze {
 	"tests/grant-proofs.verify.luau",
 	"tests/image-lane.lute.verify.luau",
 	"tests/image-png.lute.verify.luau",
+	"tests/image-provider.lute.verify.luau",
 	"tests/image-transforms.lute.verify.luau",
 	"tests/ordered-json.verify.luau",
 	"tests/permission-batch.lute.verify.luau",

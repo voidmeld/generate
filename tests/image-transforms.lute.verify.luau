@@ -102,4 +102,128 @@ describe("Image.deliver", function()
 	end)
 end)
 
+describe("Image.sheet", function()
+	local SHEET: Image.SheetConfig = { codec = Codec, digest = Fixture.digest }
+
+	local function solid(width: number, height: number, color: Image.Rgba): string
+		return Codec.encodeRgba(width, height, function(): Image.Rgba
+			return color
+		end)
+	end
+
+	local RED: Image.Rgba = { r = 200, g = 10, b = 10, a = 255 }
+	local BLUE: Image.Rgba = { r = 10, g = 10, b = 200, a = 255 }
+
+	local function pixel(image: Image.Image, x: number, y: number): { number }
+		local base = (y * image.width + x) * 4
+		return {
+			buffer.readu8(image.pixels, base),
+			buffer.readu8(image.pixels, base + 1),
+			buffer.readu8(image.pixels, base + 2),
+			buffer.readu8(image.pixels, base + 3),
+		}
+	end
+
+	local function composed(result: Image.SheetResult): Image.SheetSuccess
+		expect(result.ok):toBe(true)
+		assert(result.ok == true)
+		return result
+	end
+
+	it("lays candidate, an empty current panel and reference in one row and binds every digest", function()
+		local candidate, reference = solid(4, 4, RED), solid(6, 3, BLUE)
+		local result = composed(Image.sheet(SHEET, {
+			{ role = "candidate", bytes = candidate },
+			{ role = "current" },
+			{ role = "reference", bytes = reference },
+		}))
+		expect(result.width):toBe(30)
+		expect(result.height):toBe(4)
+		expect(result.sha256):toBe(Fixture.digest(result.bytes))
+		expect(result.panels[1].sha256):toBe(Fixture.digest(candidate))
+		expect(result.panels[2].empty):toBe(true)
+		expect(result.panels[2].sha256):toBeNil()
+		expect(result.panels[2].x):toBe(12)
+		expect(result.panels[3].x):toBe(24)
+		expect(result.panels[3].sha256):toBe(Fixture.digest(reference))
+		local image = decoded(result.bytes)
+		expect(pixel(image, 0, 0)):toEqual { 200, 10, 10, 255 }
+		expect(pixel(image, 5, 0)):toEqual { 0, 0, 0, 255 }
+		expect(pixel(image, 13, 2)):toEqual { 0, 0, 0, 255 }
+		expect(pixel(image, 29, 1)):toEqual { 10, 10, 200, 255 }
+		expect(pixel(image, 29, 3)):toEqual { 0, 0, 0, 255 }
+		local again = composed(Image.sheet(SHEET, {
+			{ role = "candidate", bytes = candidate },
+			{ role = "current" },
+			{ role = "reference", bytes = reference },
+		}))
+		expect(again.bytes):toBe(result.bytes)
+	end)
+
+	it("scales every panel to a declared height and keeps each source size", function()
+		local result = composed(Image.sheet({ codec = Codec, digest = Fixture.digest, height = 8, gap = 0 }, {
+			{ role = "candidate", bytes = solid(4, 4, RED) },
+			{ role = "current" },
+			{ role = "reference", bytes = solid(6, 3, BLUE) },
+		}))
+		expect(result.width):toBe(32)
+		expect(result.panels[1].width):toBe(8)
+		expect(result.panels[1].sourceWidth):toBe(4)
+		expect(result.panels[2].width):toBe(8)
+		expect(result.panels[3].width):toBe(16)
+		expect(result.panels[3].height):toBe(8)
+		expect(result.panels[3].sourceHeight):toBe(3)
+		expect(pixel(decoded(result.bytes), 31, 7)):toEqual { 10, 10, 200, 255 }
+	end)
+
+	it("composites translucent panel pixels over the background", function()
+		local white: Image.SheetConfig =
+			{ codec = Codec, digest = Fixture.digest, background = { r = 255, g = 255, b = 255, a = 255 } }
+		local result = composed(Image.sheet(white, {
+			{ role = "clear", bytes = solid(1, 1, { r = 0, g = 0, b = 0, a = 0 }) },
+			{ role = "half", bytes = solid(1, 1, { r = 0, g = 0, b = 0, a = 128 }) },
+		}))
+		local image = decoded(result.bytes)
+		expect(pixel(image, 0, 0)):toEqual { 255, 255, 255, 255 }
+		expect(pixel(image, 9, 0)):toEqual { 127, 127, 127, 255 }
+	end)
+
+	it("refuses a sheet it cannot lay out before encoding anything", function()
+		local panel = solid(2, 2, RED)
+		local cases: { { config: Image.SheetConfig, panels: { Image.SheetPanel }, says: string } } = {
+			{ config = SHEET, panels = {}, says = "at least one panel" },
+			{ config = SHEET, panels = { { role = "", bytes = panel } }, says = "names no role" },
+			{
+				config = SHEET,
+				panels = { { role = "candidate", bytes = panel }, { role = "candidate", bytes = panel } },
+				says = "appears twice",
+			},
+			{ config = SHEET, panels = { { role = "candidate", bytes = "" } }, says = "carries no image bytes" },
+			{ config = SHEET, panels = { { role = "candidate", bytes = "not a png" } }, says = "candidate" },
+			{ config = SHEET, panels = { { role = "current" } }, says = "declares no height" },
+			{
+				config = { codec = Codec, digest = Fixture.digest, gap = 1.5 },
+				panels = { { role = "candidate", bytes = panel } },
+				says = "gap",
+			},
+			{
+				config = { codec = Codec, digest = Fixture.digest, height = 0 },
+				panels = { { role = "candidate", bytes = panel } },
+				says = "height",
+			},
+			{
+				config = { codec = Codec, digest = Fixture.digest, background = { r = 0, g = 0, b = 0, a = 300 } },
+				panels = { { role = "candidate", bytes = panel } },
+				says = "background",
+			},
+		}
+		for _, case in cases do
+			local result = Image.sheet(case.config, case.panels)
+			expect(result.ok):toBe(false)
+			assert(result.ok == false)
+			expect(result.reason):toContain(case.says)
+		end
+	end)
+end)
+
 return nil
