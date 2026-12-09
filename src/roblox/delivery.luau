@@ -141,6 +141,10 @@ export type NativeRequest = {
 	identity: { [string]: string }?,
 }
 
+export type NativeEntry = { key: string, record: Record }
+
+export type NativeExport = { records: { NativeEntry }, missing: { string } }
+
 type Extra = {
 	assetId: string?,
 	version: string?,
@@ -972,11 +976,107 @@ local function nativeSave(config: Config, host: NativeHost, request: NativeReque
 	return state
 end
 
+local function nativeAdopt(
+	config: Config,
+	host: NativeHost,
+	key: string,
+	assetId: string,
+	review: Review,
+	kind: string
+): Result
+	local invalid = validateConfig(config)
+	if invalid then
+		return stop("invalid", invalid)
+	end
+	local unreviewed = reviewRefusal(review, nil)
+	if unreviewed then
+		return stop("unreviewed", unreviewed)
+	end
+	if type(key) ~= "string" or key == "" then
+		return stop("invalid", "a record key is required")
+	end
+	if type(kind) ~= "string" or kind == "" then
+		return stop("invalid", "the expected asset kind is required")
+	end
+	if type(assetId) ~= "string" or string.match(assetId, "^[1-9]%d*$") == nil then
+		return stop("invalid", "a numeric asset id is required")
+	end
+	local existing = config.store.read(key)
+	if existing then
+		if
+			existing.assetId ~= assetId
+			or existing.kind ~= kind
+			or not creatorMatches(config.creator, existing.creator)
+		then
+			return stop("identity", "the stored record names a different asset, kind or creator", { record = existing })
+		end
+		local record = copyRecord(existing)
+		local state = nativeReadback(host, assetId, kind, config.creator)
+		record.moderation = state.moderation or record.moderation
+		record.version = state.version or record.version
+		config.store.write(key, copyRecord(record))
+		state.record = copyRecord(record)
+		return state
+	end
+	local ok, info = pcall(host.readback, assetId)
+	if not ok then
+		return hold("remote_unreachable", "poll", tostring(info), { assetId = assetId })
+	end
+	if info.assetId == nil or tostring(info.assetId) ~= assetId then
+		return stop("identity", "the readback names a different asset", { assetId = assetId })
+	end
+	local state = moderationVerdict(info, kind, config.creator, {}, false)
+	if state.reason == "identity" then
+		return state
+	end
+	local record: Record = {
+		kind = kind,
+		creator = copyCreator(config.creator),
+		review = { by = review.by, verdict = review.verdict, shows = review.shows },
+		startedAt = now(config),
+		attempt = "adopted",
+		assetId = assetId,
+		version = state.version,
+		moderation = state.moderation,
+		verdict = state.verdict,
+		reason = state.reason,
+	}
+	if not config.store.create(key, copyRecord(record)) then
+		return stop("concurrent", "another invocation owns this key")
+	end
+	state.record = copyRecord(record)
+	return state
+end
+
+local function nativeRecords(store: Store, keys: { string }): NativeExport
+	local records: { NativeEntry } = {}
+	local missing: { string } = {}
+	local seen: { [string]: boolean } = {}
+	for _, key in keys do
+		if not seen[key] then
+			seen[key] = true
+			local record = store.read(key)
+			if record then
+				table.insert(records, { key = key, record = copyRecord(record) })
+			else
+				table.insert(missing, key)
+			end
+		end
+	end
+	return { records = records, missing = missing }
+end
+
 return table.freeze {
 	upload = upload,
 	key = storeKey,
 	status = status,
 	attach = attach,
 	queue = queue,
-	native = table.freeze { save = nativeSave, attach = nativeAttach, attributeStore = attributeStore },
+	native = table.freeze {
+		save = nativeSave,
+		adopt = nativeAdopt,
+		attach = nativeAttach,
+		records = nativeRecords,
+		attributeStore = attributeStore,
+	},
 }
