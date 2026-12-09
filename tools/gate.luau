@@ -4,18 +4,11 @@ local fs = require "@std/fs"
 local process = require "@lute/process"
 
 local Lock = require "../pkg.lock"
-local missing = false
-for _, id in Lock.devDependencies do
-	missing = missing or not fs.exists(".lpm/" .. id)
-end
-for _, id in Lock.dependencies do
-	missing = missing or not fs.exists(".lpm/" .. id)
-end
-if missing then
+local VERIFY_ROOT = ".lpm/" .. Lock.devDependencies.verify
+if not fs.exists(VERIFY_ROOT) then
 	local installed = process.run { "lute", "pkg", "install", "--vendor", "--locked" }
 	assert(installed.ok, "gate: lute pkg install --vendor --locked failed:\n" .. installed.stdout .. installed.stderr)
 end
-local VERIFY_ROOT = ".lpm/" .. Lock.devDependencies.verify
 
 local Gate = require "@verify/src/gate"
 local Lute = require "@verify/src/lute"
