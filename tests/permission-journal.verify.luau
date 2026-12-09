@@ -69,5 +69,40 @@ describe("retained permission journal", function()
 		end
 		expect(problem()):toEqual "chunk has a write-ahead without a terminal outcome; retry refused"
 	end)
+	it("accepts a valid receipt kept in a secondary retention root", function()
+		local retained = "retained/test.v1"
+		local moved = { root = retained, source = scope.source, closure = scope.closure }
+		local term = Journal.chunk(moved, hash, 1) .. ".attempt-1.terminal.json"
+		local ids = { "10", "20" }
+		local row = {
+			contract = policy.contract,
+			status = "CHUNK_GRANTED",
+			grantSetSha256 = hash,
+			grantAssetIds = ids,
+			chunk = { index = 1, count = 1, attempt = 1, assetIds = ids },
+			patch = { attempted = true },
+		}
+		local host: Journal.Host = {
+			list = function(root)
+				return if root == retained then { term } else {}
+			end,
+			read = function(path)
+				return if path == term then "receipt" else nil
+			end,
+			decode = function()
+				return row
+			end,
+			sourceMatches = function()
+				return true
+			end,
+			grantMatches = function()
+				return true
+			end,
+			reconciled = function()
+				return false
+			end,
+		}
+		expect(Journal.problem(scope, { scope.root, retained }, policy, host) == nil):toEqual(true)
+	end)
 end)
 return nil

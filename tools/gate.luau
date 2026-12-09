@@ -3,10 +3,18 @@
 local fs = require "@std/fs"
 local process = require "@lute/process"
 
-local installed = process.run { "lute", "pkg", "install", "--vendor", "--locked" }
-assert(installed.ok, "gate: lute pkg install --vendor --locked failed:\n" .. installed.stdout .. installed.stderr)
-
 local Lock = require "../pkg.lock"
+local missing = false
+for _, id in Lock.devDependencies do
+	missing = missing or not fs.exists(".lpm/" .. id)
+end
+for _, id in Lock.dependencies do
+	missing = missing or not fs.exists(".lpm/" .. id)
+end
+if missing then
+	local installed = process.run { "lute", "pkg", "install", "--vendor", "--locked" }
+	assert(installed.ok, "gate: lute pkg install --vendor --locked failed:\n" .. installed.stdout .. installed.stderr)
+end
 local VERIFY_ROOT = ".lpm/" .. Lock.devDependencies.verify
 
 local Gate = require "@verify/src/gate"
@@ -127,7 +135,13 @@ end
 local exitCode = Lute.gate.cli({
 	id = "generate-gate",
 	producers = producers,
-	policy = { commandDeadlineSeconds = 900, deadlineSeconds = 3600 },
+	policy = {
+		commandDeadlineSeconds = 900,
+		deadlineSeconds = 3600,
+		deferrals = if process.env.CI == "true"
+			then { ["clean-clone"] = "CI already runs the gate in a fresh checkout of HEAD" }
+			else nil,
+	},
 }, flags, { usage = USAGE, options = { directory = DIRECTORY } })
 if exitCode ~= 0 then
 	process.exit(exitCode)

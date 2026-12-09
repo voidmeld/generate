@@ -131,6 +131,7 @@ end
 
 function Journal.problem(scope: Scope, roots: { string }, policy: Policy, host: Host): string?
 	for _, root in roots do
+		local rooted: Scope = { root = root, source = scope.source, closure = scope.closure }
 		local prefix = root .. "/" .. scope.source .. "."
 		for _, path in host.list(root) do
 			if path:sub(1, #prefix) ~= prefix then
@@ -138,7 +139,7 @@ function Journal.problem(scope: Scope, roots: { string }, policy: Policy, host: 
 			end
 			local ahead = path:match "%.write%-ahead%.json$" ~= nil
 			if ahead or path:match "%.terminal%.json$" then
-				local problem = check(scope, policy, host, path, ahead)
+				local problem = check(rooted, policy, host, path, ahead)
 				if problem then
 					return problem
 				end
