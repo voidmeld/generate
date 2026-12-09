@@ -350,10 +350,11 @@ local function highFrequencyScreen(image: Codec.Image): { [string]: number }
 	for _, power in powers do
 		peak = math.max(peak, power)
 	end
+	local middle = median(powers)
 	return {
 		hfScreenPatternPeak = rounded(peak),
-		hfScreenPatternMedian = rounded(median(powers)),
-		hfScreenPatternPeakRatio = rounded(peak / math.max(median(powers), 0.0001)),
+		hfScreenPatternMedian = rounded(middle),
+		hfScreenPatternPeakRatio = rounded(peak / math.max(middle, 0.0001)),
 	}
 end
 
