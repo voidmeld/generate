@@ -1,5 +1,6 @@
 --!strict
 
+local fs = require "@std/fs"
 local crypto = require "@lute/crypto"
 local json = require "@std/json"
 local Lute = require "@verify/src/lute"
@@ -147,6 +148,32 @@ local function request(): Roblox.DeliveryUpload
 end
 
 describe("file upload", function()
+	it("loads the standalone delivery source with no package dependencies", function()
+		local source = fs.readFileToString "src/roblox/delivery.luau"
+		expect(source:match "%f[%w_]require%f[^%w_]%s*[\"'(]" == nil):toBe(true)
+	end)
+
+	it("validates the creator before attaching a reference", function()
+		local r = rig { creator = { kind = "user", id = "" } }
+		r.records.key = { attempt = "sending" }
+		local outcome = Delivery.attach(r.config, "key", { assetId = "12345" })
+		expect(outcome.reason):toBe "invalid"
+		expect(r.records.key.attempt):toBe "sending"
+	end)
+
+	it("attaches file and native outcomes without changing the records returned by read", function()
+		local r = rig()
+		local file: Roblox.DeliveryRecord = { attempt = "sending", assetType = "Image" }
+		local native: Roblox.DeliveryRecord = { attempt = "sending" }
+		r.records.file = file
+		r.records.native = native
+		r.push(approvedAsset())
+		Delivery.attach(r.config, "file", { assetId = "12345" })
+		Delivery.native.attach(r.config, "native", "12345")
+		expect({ file.attempt, native.attempt }):toEqual { "sending", "sending" }
+		expect({ r.records.file.assetId, r.records.native.assetId }):toEqual { "12345", "12345" }
+	end)
+
 	local modelFormats: { [string]: string } =
 		{ fbx = "model/fbx", gltf = "model/gltf+json", glb = "model/gltf-binary" }
 	for format, contentType in modelFormats do
@@ -590,6 +617,15 @@ describe("queue", function()
 			r.push(operationDone())
 			r.push(approvedAsset())
 		end
+		local hashes, reads = 0, 0
+		r.config.sha256 = function(bytes)
+			hashes += 1
+			return sha256(bytes)
+		end
+		r.config.store.read = function(key)
+			reads += 1
+			return r.records[key]
+		end
 		local rows: { Roblox.DeliveryRow } = {}
 		local outcome = Delivery.queue(r.config, { item("a", "one", prepared), item("b", "two", prepared) }, {
 			spacing = 75,
@@ -598,6 +634,7 @@ describe("queue", function()
 			end,
 		})
 		expect(outcome.verdict):toBe "approved"
+		expect({ hashes, reads }):toEqual { 2, 2 }
 		expect(r.waits):toEqual { 75 }
 		expect(#rows):toBe(2)
 		expect(rows[1].assetId):toBe "12345"

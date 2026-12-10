@@ -1,6 +1,11 @@
 --!strict
 
-local Wire = require "./wire"
+local function field(value: unknown, name: string): unknown
+	if type(value) == "table" then
+		return rawget(value, name)
+	end
+	return nil
+end
 
 export type Creator = { kind: "group" | "user", id: string }
 
@@ -261,14 +266,6 @@ local function copyRecord(value: Record): Record
 	return result
 end
 
-local function copyCreator(value: Creator): Creator
-	return table.clone(value)
-end
-
-local function copyIdentity(value: { [string]: string }?): { [string]: string }?
-	return if value then table.clone(value) else nil
-end
-
 local function redact(text: string, secrets: { [string]: string }?): string
 	if secrets then
 		for _, secret in secrets do
@@ -426,9 +423,6 @@ end
 
 local function readAsset(config: Config, assetId: string, expectedType: string?, extra: Extra): Result
 	local reply = exchange(config, "read", "GET", "assets/" .. assetId, nil, nil)
-	if reply.failure then
-		return hold("remote_unreachable", "poll", reply.detail, extra)
-	end
 	local failed = statusFailure(reply)
 	if failed then
 		applyExtra(failed, extra)
@@ -442,15 +436,14 @@ local function readAsset(config: Config, assetId: string, expectedType: string?,
 	if context ~= nil and type(context) ~= "table" then
 		return hold("malformed", "poll", "the asset readback carries an invalid creation context", extra)
 	end
-	local creator = Wire.field(context, "creator")
+	local creator = field(context, "creator")
 	local actual: Creator? = nil
 	if creator ~= nil then
 		if type(creator) ~= "table" then
 			return hold("malformed", "poll", "the asset readback carries an invalid creator", extra)
 		end
-		local groupId, userId = Wire.field(creator, "groupId"), Wire.field(creator, "userId")
-		for _, name in { "groupId", "userId" } do
-			local id = Wire.field(creator, name)
+		local groupId, userId = field(creator, "groupId"), field(creator, "userId")
+		for _, id in { groupId, userId } do
 			if id ~= nil and type(id) ~= "string" and type(id) ~= "number" then
 				return hold("malformed", "poll", "the asset readback carries an invalid creator id", extra)
 			end
@@ -470,7 +463,7 @@ local function readAsset(config: Config, assetId: string, expectedType: string?,
 		if type(body.moderationResult) ~= "table" then
 			return hold("malformed", "poll", "the asset readback carries an invalid moderation result", extra)
 		end
-		local state = Wire.field(body.moderationResult, "moderationState")
+		local state = field(body.moderationResult, "moderationState")
 		if state ~= nil and type(state) ~= "string" then
 			return hold("malformed", "poll", "the asset readback carries an invalid moderation state", extra)
 		end
@@ -488,9 +481,6 @@ end
 
 local function readOperation(config: Config, operation: string, extra: Extra): (string?, Result?)
 	local reply = exchange(config, "read", "GET", operation, nil, nil)
-	if reply.failure then
-		return nil, hold("remote_unreachable", "poll", reply.detail, extra)
-	end
 	local failed = statusFailure(reply)
 	if failed then
 		applyExtra(failed, extra)
@@ -511,7 +501,7 @@ local function readOperation(config: Config, operation: string, extra: Extra): (
 		return nil, hold("pending", "poll", "operation is not done", extra)
 	end
 	local response = body.response
-	local assetId = Wire.field(response, "assetId")
+	local assetId = field(response, "assetId")
 	if type(response) ~= "table" or assetId == nil then
 		return nil, stop("failed", "the finished operation returned no asset", extra)
 	end
@@ -613,7 +603,7 @@ local function validateConfig(config: Config): string?
 	return nil
 end
 
-local function upload(config: Config, request: UploadRequest): Result
+local function deliver(config: Config, request: UploadRequest, beforePost: (() -> ())?): Result
 	local invalid = validateConfig(config)
 	if invalid then
 		return stop("invalid", invalid)
@@ -668,6 +658,9 @@ local function upload(config: Config, request: UploadRequest): Result
 			)
 		end
 	end
+	if beforePost then
+		beforePost()
+	end
 	local evidence: Authority? = nil
 	if config.authorize then
 		local granted, reason = config.authorize(key)
@@ -683,7 +676,7 @@ local function upload(config: Config, request: UploadRequest): Result
 		assetType = assetType,
 		displayName = request.name,
 		description = request.description or "",
-		creator = copyCreator(config.creator),
+		creator = table.clone(config.creator),
 		privacy = config.privacy or "restricted",
 		review = { by = request.review.by, verdict = request.review.verdict, shows = request.review.shows },
 		authority = evidence,
@@ -742,11 +735,20 @@ local function upload(config: Config, request: UploadRequest): Result
 	return refused
 end
 
+local function upload(config: Config, request: UploadRequest): Result
+	return deliver(config, request, nil)
+end
+
 local function attach(config: Config, key: string, reference: { operation: string?, assetId: string? }): Result
-	local record = config.store.read(key)
-	if record == nil then
+	local invalid = validateConfig(config)
+	if invalid then
+		return stop("invalid", invalid)
+	end
+	local stored = config.store.read(key)
+	if stored == nil then
 		return stop("invalid", "no record exists for this key")
 	end
+	local record = copyRecord(stored)
 	if record.assetId ~= nil or record.operation ~= nil then
 		return stop("invalid", "the record already has an outcome")
 	end
@@ -767,13 +769,14 @@ local function nativeAttach(config: Config, key: string, assetId: string): Resul
 	if invalid then
 		return stop("invalid", invalid)
 	end
-	local record = config.store.read(key)
-	if record == nil or record.assetId ~= nil then
+	local stored = config.store.read(key)
+	if stored == nil or stored.assetId ~= nil then
 		return stop("invalid", "an unresolved record is required")
 	end
 	if string.match(assetId, "^[1-9]%d*$") == nil then
 		return stop("invalid", "a numeric asset id is required")
 	end
+	local record = copyRecord(stored)
 	record.assetId = assetId
 	record.attempt = "resolved"
 	config.store.write(key, copyRecord(record))
@@ -826,25 +829,22 @@ local function queue(config: Config, items: { Item }, options: QueueOptions?): Q
 			opts.log(row)
 		end
 	end
+	local function beforePost()
+		if lastPost ~= nil and opts.spacing and config.wait then
+			local remaining = opts.spacing - (now(config) - lastPost)
+			if remaining > 0 then
+				config.wait(remaining)
+			end
+		end
+		lastPost = now(config)
+	end
 	for _, item in items do
 		local request, reason, detail = item.prepare()
 		if request == nil then
 			record(item.name, nil, reason or "invalid", "stop")
 			return { verdict = "stop", reason = reason or "invalid", name = item.name, detail = detail, rows = rows }
 		end
-		local digest = if config.sha256 then config.sha256(request.bytes) else ""
-		local stored = storeKey(request.format, digest, request.assetType)
-		local fresh = stored == nil or config.store.read(stored) == nil
-		if fresh and lastPost ~= nil and opts.spacing and config.wait then
-			local remaining = opts.spacing - (now(config) - lastPost)
-			if remaining > 0 then
-				config.wait(remaining)
-			end
-		end
-		if fresh then
-			lastPost = now(config)
-		end
-		local outcome = upload(config, request)
+		local outcome = deliver(config, request, beforePost)
 		record(item.name, outcome, outcome.reason, outcome.verdict)
 		if outcome.verdict ~= "approved" then
 			return {
@@ -935,9 +935,9 @@ local function nativeSave(config: Config, host: NativeHost, request: NativeReque
 	local record: Record = {
 		kind = request.kind,
 		displayName = request.name,
-		creator = copyCreator(config.creator),
+		creator = table.clone(config.creator),
 		review = { by = request.review.by, verdict = request.review.verdict, shows = request.review.shows },
-		identity = copyIdentity(request.identity),
+		identity = if request.identity then table.clone(request.identity) else nil,
 		startedAt = now(config),
 		attempt = "started",
 	}
@@ -945,7 +945,7 @@ local function nativeSave(config: Config, host: NativeHost, request: NativeReque
 		return stop("concurrent", "another invocation owns this key")
 	end
 	local ok, created =
-		pcall(host.create, request.object, request.kind, { creator = copyCreator(config.creator), name = request.name })
+		pcall(host.create, request.object, request.kind, { creator = table.clone(config.creator), name = request.name })
 	if not ok then
 		return stop("ambiguous", tostring(created), { record = copyRecord(record) })
 	end
@@ -1031,7 +1031,7 @@ local function nativeAdopt(
 	end
 	local record: Record = {
 		kind = kind,
-		creator = copyCreator(config.creator),
+		creator = table.clone(config.creator),
 		review = { by = review.by, verdict = review.verdict, shows = review.shows },
 		startedAt = now(config),
 		attempt = "adopted",
