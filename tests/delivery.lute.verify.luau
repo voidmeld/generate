@@ -618,11 +618,11 @@ describe("queue", function()
 			r.push(approvedAsset())
 		end
 		local hashes, reads = 0, 0
-		r.config.sha256 = function(bytes)
+		r.config.sha256 = function(bytes: string)
 			hashes += 1
 			return sha256(bytes)
 		end
-		r.config.store.read = function(key)
+		r.config.store.read = function(key: string)
 			reads += 1
 			return r.records[key]
 		end

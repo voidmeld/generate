@@ -2,7 +2,11 @@
 
 local function field(value: unknown, name: string): unknown
 	if type(value) == "table" then
-		return rawget(value, name)
+		for key, item in value do
+			if key == name then
+				return item
+			end
+		end
 	end
 	return nil
 end
@@ -428,7 +432,7 @@ local function readAsset(config: Config, assetId: string, expectedType: string?,
 		applyExtra(failed, extra)
 		return failed
 	end
-	local body = decodeBody(config, reply.body)
+	local body = decodeBody(config, assert(reply.body))
 	if body == nil or tostring(body.assetId) ~= assetId then
 		return hold("malformed", "poll", "the asset readback is not a matching document", extra)
 	end
@@ -486,7 +490,7 @@ local function readOperation(config: Config, operation: string, extra: Extra): (
 		applyExtra(failed, extra)
 		return nil, failed
 	end
-	local body = decodeBody(config, reply.body)
+	local body = decodeBody(config, assert(reply.body))
 	if body == nil then
 		return nil, hold("malformed", "poll", "the operation readback is not a document", extra)
 	end
@@ -706,7 +710,7 @@ local function deliver(config: Config, request: UploadRequest, beforePost: (() -
 		return stop("ambiguous", "the create call returned no readable response", { record = copyRecord(record) })
 	end
 	if status >= 200 and status < 300 then
-		local decoded = decodeBody(config, reply.body)
+		local decoded = decodeBody(config, assert(reply.body))
 		local operation = decoded and decoded.path
 		if type(operation) ~= "string" or string.match(operation, "^operations/[%x%-]+$") == nil then
 			return stop("ambiguous", "the create call returned no operation", { record = copyRecord(record) })
