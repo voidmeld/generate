@@ -1,4 +1,7 @@
 .lute/
+!/.claude/
+/.claude/*
+!/.claude/skills/
 build/
 *.rbxm
 *.rbxmx
