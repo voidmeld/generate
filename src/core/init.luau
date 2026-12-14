@@ -3,6 +3,7 @@
 local Brief = require "./core/brief"
 local Canonical = require "./core/canonical"
 local Manifest = require "./core/manifest"
+local Needs = require "./core/needs"
 local Plan = require "./core/plan"
 local Provenance = require "./core/provenance"
 local Review = require "./core/review"
@@ -67,7 +68,12 @@ export type StageDraft = Types.StageDraft
 export type StageOutcome = Types.StageOutcome
 export type StageRecord = Types.StageRecord
 
+export type Need = Needs.Need
+export type NeedStyle = Needs.Style
+export type NeedCoverage = Needs.Coverage
+
 return {
+	needs = Needs,
 	RIGHTS_FACT_NAMES = Provenance.FACT_NAMES,
 	brief = Brief.create,
 	briefFingerprint = Brief.fingerprint,

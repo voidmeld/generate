@@ -16,6 +16,7 @@ Image delivery is deterministic: identity at the declared size, area reduction a
 | Normalize and validate where a candidate came from | `Generate.derivation(draft)` |
 | `Generate.fingerprint` | Public record value; see the package source. |
 | `Generate.manifest` | Public record value; see the package source. |
+| Turn content needs into briefs and map deliveries back to semantic IDs | [`Generate.needs`](#generateneeds) |
 | `Generate.plan` | Public record value; see the package source. |
 | List the lineage and rights faults that block delivery | `Generate.provenanceFaults(derivation, contract, byArtifactId)` |
 | `Generate.receiptFingerprint` | Public record value; see the package source. |
@@ -28,6 +29,9 @@ Image delivery is deterministic: identity at the declared size, area reduction a
 | Draft the next candidate revision from a ledger | `Generate.rollCandidate(ledger, draft)` |
 Public types (definitions in [package source](../src/core/init.luau)):
 - `Generate.ArtifactRef`
+- `Generate.Need`
+- `Generate.NeedStyle`
+- `Generate.NeedCoverage`
 - `Generate.CandidateDisposition`
 - `Generate.CandidateRevision`
 - `Generate.Certainty`
@@ -258,6 +262,14 @@ local brief = Generate.brief {
 }
 ```
 
+
+### `Generate.needs`
+
+A scene or design lists the content it needs by semantic ID, for example with Compose's `Design.assets.needs`. A `Need` is `{ id, kind, field?, node?, size? }`. Generate turns the list into briefs and maps delivered entries back to the IDs.
+
+- `Generate.needs.briefs(needs, style)` returns `{ ok, briefs }`, with one `BriefDraft` per semantic ID in sorted order. Repeated needs merge: the brief keeps the largest size on each axis and every user, sorted, in `constraints`. The `style` names the brief `version`, the intent `role` and `style`, the delivery `target`, the review contract, and `kinds`, which maps each need kind to an asset kind. A kind the style does not map, or one ID needed as two kinds, refuses with a reason.
+- `Generate.needs.lookup(manifest, address)` returns `{ [semanticId]: string }`. `address(entry)` names where the consumer reads each delivered entry, such as an asset URI from its delivery records. A `nil` result leaves the ID out.
+- `Generate.needs.coverage(needs, resolved)` returns sorted `missing` IDs, which are needed but not resolved, and `unused` IDs, which are resolved but not needed.
 
 ### `Generate.plan`
 
