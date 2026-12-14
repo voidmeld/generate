@@ -2,6 +2,7 @@
 
 local Generate = require "./core"
 local Glb = require "./mesh/glb"
+local GenerateTypes = require "./core/types"
 local Json = require "./core/ordered-json"
 local Script = require "./blender/script"
 
@@ -35,7 +36,7 @@ export type Job = {
 	recipe: Recipe,
 	budget: Budget,
 	attempt: number?,
-	rights: Generate.RightsFacts?,
+	rights: GenerateTypes.RightsFactsDraft?,
 }
 export type Stage = "recipe" | "tool" | "run" | "measure" | "budget" | "record"
 export type Result =

@@ -32,6 +32,12 @@ local function object(value: unknown): Object?
 	return out
 end
 
+local EMPTY: Object = {}
+
+local function record(value: unknown): Object
+	return object(value) or EMPTY
+end
+
 local function list(value: unknown): { unknown }
 	local out: { unknown } = {}
 	if type(value) == "table" then
@@ -79,17 +85,13 @@ local function read(bytes: string, decode: Decode): Result
 	local accessors = list(document.accessors)
 	local materials: { Material } = {}
 	for index, raw in list(document.materials) do
-		local entry = object(raw) or {}
-		local pbr = object(entry.pbrMetallicRoughness) or {}
+		local entry = record(raw)
+		local pbr = record(entry.pbrMetallicRoughness)
 		local factor = list(pbr.baseColorFactor)
+		local red, green, blue = factor[1], factor[2], factor[3]
 		local color: { number }? = nil
-		if
-			#factor >= 3
-			and type(factor[1]) == "number"
-			and type(factor[2]) == "number"
-			and type(factor[3]) == "number"
-		then
-			color = { factor[1], factor[2], factor[3] }
+		if type(red) == "number" and type(green) == "number" and type(blue) == "number" then
+			color = { red, green, blue }
 		end
 		local name = entry.name
 		table.insert(materials, { name = if type(name) == "string" then name else `material{index}`, color = color })
@@ -99,15 +101,15 @@ local function read(bytes: string, decode: Decode): Result
 	local low: Vector = { x = math.huge, y = math.huge, z = math.huge }
 	local high: Vector = { x = -math.huge, y = -math.huge, z = -math.huge }
 	for meshIndex, rawMesh in list(document.meshes) do
-		local mesh = object(rawMesh) or {}
+		local mesh = record(rawMesh)
 		local meshName = if type(mesh.name) == "string" then mesh.name else `mesh{meshIndex}`
 		for _, rawPrimitive in list(mesh.primitives) do
-			local primitive = object(rawPrimitive) or {}
+			local primitive = record(rawPrimitive)
 			local mode = primitive.mode
 			if mode ~= nil and mode ~= 4 then
 				return { ok = false, reason = `{meshName} has a primitive that is not a triangle list` }
 			end
-			local attributes = object(primitive.attributes) or {}
+			local attributes = record(primitive.attributes)
 			local positionIndex = attributes.POSITION
 			local position = if type(positionIndex) == "number" then object(accessors[positionIndex + 1]) else nil
 			if not position then
@@ -202,7 +204,11 @@ local function numbers(bin: string, document: Object, accessorIndex: number, exp
 			if at + format.size - 1 > #bin then
 				return nil
 			end
-			table.insert(out, (string.unpack(format.format, bin, at)))
+			local value = string.unpack(format.format, bin, at)
+			if type(value) ~= "number" then
+				return nil
+			end
+			table.insert(out, value)
 		end
 	end
 	return out
@@ -224,10 +230,10 @@ local function geometry(bytes: string, decode: Decode): GeometryResult
 	local materials = measured.reading.materials
 	local out: { Geometry } = {}
 	for _, rawMesh in list(document.meshes) do
-		local mesh = object(rawMesh) or {}
+		local mesh = record(rawMesh)
 		for _, rawPrimitive in list(mesh.primitives) do
-			local primitive = object(rawPrimitive) or {}
-			local attributes = object(primitive.attributes) or {}
+			local primitive = record(rawPrimitive)
+			local attributes = record(primitive.attributes)
 			local positionIndex = attributes.POSITION
 			local positions = if type(positionIndex) == "number"
 				then numbers(bin, document, positionIndex, "VEC3")

@@ -1,11 +1,13 @@
 # Architecture
 
-Generate owns deterministic asset records, image preparation and Roblox delivery. Consumers own execution, providers, authored-brief policy, credentials, rights policy and final acceptance.
+Generate owns asset generation end to end: records, generation through its own tools, measurement, delivery and readback. Consumers own art direction, authored-brief policy, credentials, rights policy and final acceptance.
 
 | Boundary | Responsibility |
 | --- | --- |
 | `src/core` | Briefs, plans, review and provenance bindings, receipts, manifests, destinations and revision records. |
 | `src/image` | The PNG codec, the pixel codec interface, measurement, deterministic resizing, metrics, review sheets, blind review staging and the image provider contract. |
+| `src/mesh` | Binary glTF reading, measurement, geometry decoding and runtime mesh data. Pure data; no filesystem or process. |
+| `src/blender` | The owned Blender modelling script, recipe validation and the headless run through an injected host, with measured artifacts and derivations. |
 | `src/roblox` | Reviewed file/native delivery, destinations, readback, permissions, auditing and binary model reading. |
 
 Core imports no provider, filesystem, engine or scene framework. `tools/check-boundary.luau` enforces this rule.

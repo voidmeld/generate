@@ -1,11 +1,13 @@
 # Generate
 
-Generate supplies deterministic asset records, image preparation and Roblox delivery for Luau. Consumers own execution, providers, authored-brief policy, rights, credentials and final acceptance.
+Generate owns asset generation end to end for Luau: briefs, generation, measurement, review records, provenance, delivery and readback. It runs Blender itself and records every step. Consumers own art direction, rights policy, credentials and final acceptance.
 
 | Family | Tools | Entry |
 | --- | --- | --- |
 | Records | Briefs, plans, reviews, provenance, receipts, manifests and revisions | [Core](docs/api.md#generate) |
 | Images | Codecs, measurements, deterministic delivery, metrics and review staging | [Image](docs/api.md#image) |
+| Meshes | Binary glTF measurement, geometry decoding and runtime mesh data | [Mesh](docs/api.md#mesh) |
+| Blender | Headless mesh generation from a recipe with recorded provenance | [Blender](docs/api.md#blender) |
 | Roblox | Reviewed file/native delivery, destinations, readback, permissions, auditing and binary model reading | [Roblox](docs/api.md#roblox) |
 
 ## Example

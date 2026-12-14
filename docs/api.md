@@ -146,6 +146,23 @@ Public types (definitions in [package source](../src/image/init.luau)):
 - `Image.SheetPlacement`
 - `Image.SheetResult`
 - `Image.SheetSuccess`
+## Mesh
+
+`require "@generate/src/mesh"` reads what a modelling tool exported.
+
+- `Mesh.glb.read(bytes, decode)` reads a version 2 binary glTF. `decode` is the consumer's JSON decoder, such as `json.deserialize`. It returns `{ ok, reading }` with `primitives`, `materials`, `triangles`, `vertices` and `bounds`, or `{ ok = false, reason }`. Only triangle lists are accepted.
+- `Mesh.glb.geometry(bytes, decode)` also decodes each primitive's `positions` and `indices` from the binary chunk, with its material name and base `color`.
+- `Mesh.data.emit(primitives)` writes a strict Luau module that returns those primitives, with numbers rounded to four decimals. A game builds a mesh from the module at runtime, so the geometry needs no asset upload. The output is byte-stable for the same input.
+
+## Blender
+
+`require "@generate/src/blender"` generates a mesh with Blender running headless.
+
+- `Blender.script` is Generate's own modelling script. A recipe is `{ parts }`; each part has a `name`, a `shape` (`block`, `cylinder` or `wedge`), `size`, `position`, optional `rotation` in degrees, a `color` from 0 to 1, and optional `sides`, `bevel` and `roughness`.
+- `Blender.validate(recipe)` returns the first problem, or `nil`. `Blender.encode(recipe)` writes the recipe JSON the script reads.
+- `Blender.run(config, job)` validates the recipe, reads the Blender version, writes the script and recipe under `config.scratch`, runs `config.binary --background --factory-startup --python <script> -- <recipe> <locator>`, reads the exported file and measures it. It refuses a model over `job.budget.triangles` or wider than `job.budget.size` on any axis. A success returns `bytes`, `reading`, an `artifact` with media type `model/gltf-binary` and a `derivation` that names `blender`, its version and the recipe fingerprint as a deterministic invocation. A failure returns `stage` (`recipe`, `tool`, `run`, `measure`, `budget` or `record`) and `reason`.
+- `config.host` supplies `run`, `write`, `read`, `digest` and `decode`. Generate holds no process or filesystem of its own, so tests run the same code with a fake host.
+
 ## Roblox
 | Public call or value | Contract |
 | --- | --- |
