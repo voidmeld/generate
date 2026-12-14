@@ -46,7 +46,7 @@ describe("asset needs", function()
 	end)
 
 	it("maps delivered entries to addresses and reports missing and unused assets", function()
-		local manifest = {
+		local manifest: Generate.DeliveryManifest = {
 			schemaVersion = 1,
 			id = "manifest",
 			receiptId = "receipt",

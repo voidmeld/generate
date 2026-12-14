@@ -25,12 +25,14 @@ export type Style = {
 	kinds: { [string]: Types.AssetKind },
 }
 
+type Held = { kind: Types.AssetKind, size: { number }?, usedBy: { string } }
+
 export type Coverage = { missing: { string }, unused: { string } }
 export type Result = { ok: true, briefs: { Types.BriefDraft } } | { ok: false, reason: string }
 
 local function briefs(needs: { Need }, style: Style): Result
 	local order: { string } = {}
-	local merged: { [string]: { kind: Types.AssetKind, size: { number }?, usedBy: { string } } } = {}
+	local merged: { [string]: Held } = {}
 	for _, need in needs do
 		local kind = style.kinds[need.kind]
 		if kind == nil then
@@ -39,12 +41,17 @@ local function briefs(needs: { Need }, style: Style): Result
 				reason = `{need.id} needs a {need.kind}, which the style does not map to an asset kind`,
 			}
 		end
-		local held = merged[need.id]
-		if held == nil then
-			held = { kind = kind, size = nil, usedBy = {} }
-			merged[need.id] = held
+		local existing = merged[need.id]
+		local held: Held
+		if existing == nil then
+			local fresh: Held = { kind = kind, usedBy = {} }
+			held = fresh
+			merged[need.id] = fresh
 			table.insert(order, need.id)
-		elseif held.kind ~= kind then
+		else
+			held = existing
+		end
+		if held.kind ~= kind then
 			return { ok = false, reason = `{need.id} is needed as both {held.kind} and {kind}` }
 		end
 		local size = need.size
