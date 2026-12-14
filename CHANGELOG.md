@@ -3,6 +3,10 @@
 Generate follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.9.0
+
+- `src/studio` lets Generate run generation through Roblox Studio. `Studio.call` turns a brief into the Studio tool call, `Studio.readback` returns the script that reads back what Studio made, and `Studio.accept` checks the readback against the brief and records the artifact and its derivation.
+
 ## 0.8.0
 
 - Generate owns asset generation end to end. `src/blender` runs Blender headless from a recipe through Generate's own modelling script, measures the exported model against a triangle and size budget, and records the artifact and a derivation naming Blender's version and the recipe fingerprint.

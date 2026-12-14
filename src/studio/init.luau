@@ -23,11 +23,13 @@ export type Job = {
 	rights: Types.RightsFactsDraft?,
 }
 export type Stage = "call" | "facts" | "parts" | "size" | "budget" | "record"
-export type Result = {
-	ok: true,
-	artifact: Generate.Artifact,
-	derivation: Generate.Derivation,
-} | { ok: false, stage: Stage, reason: string }
+export type Result =
+	{
+		ok: true,
+		artifact: Generate.Artifact,
+		derivation: Generate.Derivation,
+	}
+	| { ok: false, stage: Stage, reason: string }
 
 local MEDIA_TYPE = "application/x-roblox-instance"
 local TOOLS: { [Types.AssetKind]: string } = {
@@ -42,11 +44,14 @@ local function number3(value: unknown): { number }?
 	if type(value) ~= "table" then
 		return nil
 	end
-	local x, y, z = value[1], value[2], value[3]
-	if type(x) == "number" and type(y) == "number" and type(z) == "number" then
-		return { x, y, z }
+	local items: { number } = {}
+	for _, item in value do
+		if type(item) ~= "number" then
+			return nil
+		end
+		table.insert(items, item)
 	end
-	return nil
+	return if #items == 3 then items else nil
 end
 
 local function strings(value: unknown): { string }
@@ -218,10 +223,12 @@ local function accept(brief: Types.Brief, made: Call, facts: Facts, job: Job): R
 end
 
 local READBACK = [==[
-local root = game:GetService("Workspace"):FindFirstChild(%q, true)
+local tagged = game:GetService("CollectionService"):GetTagged(%q)
+local root = tagged[1]
 if not root then
 	return "{}"
 end
+local assets = game:GetService("AssetService")
 local http = game:GetService("HttpService")
 local function size(instance)
 	if instance:IsA("Model") then
@@ -233,19 +240,26 @@ local function size(instance)
 	return { 0, 0, 0 }
 end
 local parts = {}
+local triangles = 0
+local counted = true
 local candidates = root:GetDescendants()
 table.insert(candidates, root)
 for _, item in candidates do
-	if item:IsA("MeshPart") or item:IsA("BasePart") then
-		local content = {}
-		if item:IsA("MeshPart") then
-			content.mesh = tostring(item.MeshContent.Uri or item.MeshId)
-			content.texture = tostring(item.TextureContent.Uri or item.TextureID)
-		end
+	if item:IsA("MeshPart") then
+		local content = { mesh = tostring(item.MeshContent.Uri or ""), texture = tostring(item.TextureContent.Uri or "") }
 		for _, child in item:GetChildren() do
 			if child:IsA("SurfaceAppearance") then
 				content.surface = tostring(child.ColorMap)
 			end
+		end
+		local ok, editable = pcall(function()
+			return assets:CreateEditableMeshAsync(item.MeshContent)
+		end)
+		if ok then
+			triangles += #editable:GetFaces()
+			editable:Destroy()
+		else
+			counted = false
 		end
 		table.insert(parts, { name = item.Name, className = item.ClassName, size = size(item), content = content })
 	end
@@ -255,12 +269,13 @@ return http:JSONEncode({
 	path = root:GetFullName(),
 	className = root.ClassName,
 	size = size(root),
+	triangles = if counted then triangles else nil,
 	parts = parts,
 })
 ]==]
 
-local function readback(name: string): string
-	return string.format(READBACK, name)
+local function readback(tag: string): string
+	return string.format(READBACK, tag)
 end
 
-return table.freeze({ MEDIA_TYPE = MEDIA_TYPE, call = call, accept = accept, readback = readback })
+return table.freeze { MEDIA_TYPE = MEDIA_TYPE, call = call, accept = accept, readback = readback }
