@@ -19,6 +19,7 @@ Image delivery is deterministic: identity at the declared size, area reduction a
 | Turn content needs into briefs and map deliveries back to semantic IDs | [`Generate.needs`](#generateneeds) |
 | `Generate.plan` | Public record value; see the package source. |
 | List the lineage and rights faults that block delivery | `Generate.provenanceFaults(derivation, contract, byArtifactId)` |
+| Assemble the receipt of one run from its plan stage records | [`Generate.receipt`](#generatereceipt) |
 | `Generate.receiptFingerprint` | Public record value; see the package source. |
 | Resolve the single eligible decision under the declared contract | `Generate.resolveReview(packet, contract, decisions, staleness?)` returns a `ResolvedReview`. |
 | Check that a resolved review binds an artifact digest | `Generate.reviewBinds(review, artifactId, digest)` does not claim that the reviewer is truthful. |
@@ -29,6 +30,7 @@ Image delivery is deterministic: identity at the declared size, area reduction a
 | Draft the next candidate revision from a ledger | `Generate.rollCandidate(ledger, draft)` |
 Public types (definitions in [package source](../src/core/init.luau)):
 - `Generate.ArtifactRef`
+- `Generate.ReceiptDraft`
 - `Generate.Need`
 - `Generate.NeedStyle`
 - `Generate.NeedCoverage`
@@ -170,7 +172,8 @@ A Lute tool cannot call an MCP server, so the agent makes each call. Generate de
 
 - `Studio.call(brief)` returns the call a brief asks for: `{ tool, arguments }`, or `nil` and a reason. Mesh briefs map to `generate_mesh`, with `textPrompt` from the intent, `size`, `maxTriangles` (12 to 20000) and up to 8 named `parts` as explicit segmentation. Material, texture and animation briefs map to `generate_material`, `generate_texture` and `generate_animation`; an animation lasts 1 to 30 `seconds`.
 - `Studio.readback(tag)` returns Luau that the agent runs in Studio's edit data model after a generation. It finds the result by the tag the tool returned, and reports Studio's version, the result's path, class and size, each mesh part's name, size and mesh and texture content, and the total triangle count read through an editable mesh.
-- `Studio.accept(brief, call, facts, job)` checks the readback against the brief. It refuses a call that is not the one the brief makes, and a readback without parts or a Studio version. It also refuses a part without content or a missing named part. It refuses a size over the brief's size by more than `job.sizeTolerance` (default 10%), and more triangles than the budget. A success returns an `artifact` with media type `application/x-roblox-instance` located at the instance path, and a `derivation` naming `roblox-studio`, its version and the tool, with an argument fingerprint. Content IDs that Studio created stay in the artifact's readback; deliver or save them with the Roblox family.
+- `Studio.accept(brief, call, facts, job)` checks the readback against the brief. It refuses a call that is not the one the brief makes, and a readback without parts or a Studio version. It also refuses a part without content or a missing named part. It refuses a size over the brief's size by more than `job.sizeTolerance` (default 10%), and more triangles than the budget. A success returns an `artifact` with media type `application/x-roblox-instance` located at the instance path, and a `derivation` naming `roblox-studio`, its version and the tool, with an argument fingerprint. The artifact's metadata names the content IDs that Studio created; deliver them to another owner with the Roblox family.
+- The accepted artifact's metadata names each part's content as `content.<part>.<field>`, such as `content.body_geom.mesh`, so a consumer reads the delivered address from its manifest entry. A run that ends in Studio is one plan stage: record it with the artifact, derivation, review packet and decisions, and pass it to `Generate.receipt`.
 
 ## Roblox
 | Public call or value | Contract |
@@ -353,6 +356,12 @@ Revisions keep consecutive candidate revisions. Provenance records lineage and r
 
 An open head cannot roll. To replace an approved head, declare that replacement.
 Derivations and rights do not invent rights facts.
+
+### `Generate.receipt`
+
+`receipt(draft) -> Receipt` records one run of a plan. The draft names `id`, the `brief`, the `plan` compiled from it, the `host`, its `environment`, `startedMicros`, `durationMicros` and one `StageRecord` per plan stage in plan order, with optional `compensations` and `limitations`. Record a stage that did not run as `not_run`.
+
+The receipt collects the stages' artifacts, review packets, decisions and derivations, and resolves each packet against the brief's review contract with the decisions submitted for it. Its cost is the sum of the stage costs. A stage that did not return sets the status: `faulted` and `not_run` fail the run, and `rejected`, `unsupported` and `cancelled` carry over. Otherwise a rejected review rejects the run. A run is `accepted` when every artifact with a semantic ID has an approved review bound to its digest and no provenance faults under the brief's contract; otherwise it is `produced`. It refuses a plan from another brief, a stage out of plan order and a review packet bound to another stage. Pass an accepted receipt to `Generate.manifest`.
 
 ### `Generate.manifest`
 

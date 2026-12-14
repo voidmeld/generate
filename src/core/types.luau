@@ -513,6 +513,19 @@ export type Receipt = {
 	checkpoint: Checkpoint?,
 }
 
+export type ReceiptDraft = {
+	id: string,
+	brief: Brief,
+	plan: Plan,
+	host: string,
+	environment: StringMap,
+	startedMicros: number,
+	durationMicros: number,
+	stages: { StageRecord },
+	compensations: { CompensationRecord }?,
+	limitations: { string }?,
+}
+
 export type DeliveryEntry = {
 	semanticId: string,
 	artifactId: string,
