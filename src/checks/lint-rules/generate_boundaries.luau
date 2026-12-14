@@ -59,24 +59,68 @@ local function lint(root: syntax.CstStatBlock, file: path.Path?): { Finding }
 		end
 	end
 	local function digits(value: syntax.CstExpr): boolean
-		return (value.tag == "number" and value.value > 0)
+		return (value.tag == "number" and value.value > 0 and value.value % 1 == 0)
 			or (value.tag == "string" and value.value.text:match "^%d+$" ~= nil)
 	end
+	local catalogs: { [syntax.CstExprTable]: boolean } = {}
+	local channels: { [string]: boolean } = {
+		model = true,
+		mesh = true,
+		texture = true,
+		image = true,
+		color = true,
+		metalness = true,
+		normal = true,
+		roughness = true,
+	}
 	local function property(key: string?, value: syntax.CstExpr?)
-		if key and value and digits(value) then
-			local lower = key:lower()
+		if not key or not value then
+			return
+		end
+		local lower = key:lower():gsub("_", "")
+		if value.tag == "table" then
 			if
-				lower == "assetid"
-				or lower == "meshid"
-				or lower == "textureid"
-				or lower == "animationid"
-				or lower == "soundid"
-				or lower == "imageid"
+				lower:match "assetids$"
+				or lower:match "^modelby"
+				or lower:match "^meshby"
+				or lower:match "^textureby"
 			then
+				catalogs[value] = true
+			end
+			return
+		end
+		if not digits(value) then
+			return
+		end
+		if
+			lower:match "assetid$"
+			or lower:match "meshid$"
+			or lower:match "textureid$"
+			or lower:match "animationid$"
+			or lower:match "soundid$"
+			or lower:match "imageid$"
+			or lower:match "modelid$"
+			or lower:match "cageid$"
+		then
+			literal(value.location)
+		elseif channels[lower] then
+			local id = if value.tag == "number"
+				then value.value
+				elseif value.tag == "string" then tonumber(value.value.text)
+				else nil
+			if id and id >= 100000000 then
 				literal(value.location)
 			end
 		end
 	end
+	local function declaration(node: syntax.CstStatLocal | syntax.CstStatConst): boolean
+		for i, binding in node.variables do
+			property(binding.name.text, node.values[i])
+		end
+		return true
+	end
+	walk.visitStatLocalDeclaration = declaration
+	walk.visitStatConstDeclaration = declaration
 	walk.visitExprConstantString = function(node: syntax.CstExprConstantString): boolean
 		uri(node.value.text, node.location)
 		return true
@@ -105,7 +149,9 @@ local function lint(root: syntax.CstStatBlock, file: path.Path?): { Finding }
 	end
 	walk.visitExprTable = function(node: syntax.CstExprTable): boolean
 		for _, entry in node.entries do
-			if entry.kind == "record" then
+			if catalogs[node] and digits(entry.value) then
+				literal(entry.value.location)
+			elseif entry.kind == "record" then
 				property(entry.key.text, entry.value)
 			elseif entry.kind == "general" and entry.key.tag == "string" then
 				property(entry.key.value.text, entry.value)
