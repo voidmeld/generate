@@ -6,6 +6,7 @@ release may change a public contract.
 ## 0.11.1
 
 - `Studio.call` asks for `segmentation = "none"` when a mesh brief names no parts. Before, Studio split such a model into parts automatically. `Studio.accept` refuses a readback that came back in several parts for a brief that names none.
+- `Studio.accept` records the measured model size in the artifact metadata as `size`, so a consumer can fit a generated mesh to its own proportions.
 
 ## 0.11.0
 

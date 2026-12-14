@@ -251,6 +251,7 @@ describe("Studio delivery", function()
 		end)
 		expect(resolved["town.house"]):toBe "asset://mesh/1"
 		expect(manifest.entries[1].metadata["content.body_geom.texture"]):toBe "asset://texture/1"
+		expect(manifest.entries[1].metadata.size):toBe "9.940 8.000 8.760"
 	end)
 
 	it("keeps a rejected generation out of delivery", function()

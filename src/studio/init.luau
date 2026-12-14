@@ -202,6 +202,7 @@ local function accept(brief: Types.Brief, made: Call, facts: Facts, job: Job): R
 		semanticId = job.semanticId or brief.delivery.semanticId,
 		metadata = {
 			className = facts.className,
+			size = string.format("%.3f %.3f %.3f", facts.size[1], facts.size[2], facts.size[3]),
 			parts = tostring(#facts.parts),
 			triangles = if facts.triangles then tostring(facts.triangles) else "unknown",
 		},
