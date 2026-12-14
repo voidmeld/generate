@@ -8,6 +8,7 @@ Generate owns asset generation end to end: records, generation through its own t
 | `src/image` | The PNG codec, the pixel codec interface, measurement, deterministic resizing, metrics, review sheets, blind review staging and the image provider contract. |
 | `src/mesh` | Binary glTF reading, measurement, geometry decoding and runtime mesh data. Pure data; no filesystem or process. |
 | `src/blender` | The owned Blender modelling script, recipe validation and the headless run through an injected host, with measured artifacts and derivations. |
+| `src/studio` | The Roblox Studio generation call a brief makes, the readback script and the acceptance of what Studio made. Pure data; the agent runs the calls. |
 | `src/roblox` | Reviewed file/native delivery, destinations, readback, permissions, auditing and binary model reading. |
 
 Core imports no provider, filesystem, engine or scene framework. `tools/check-boundary.luau` enforces this rule.

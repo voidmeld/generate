@@ -163,6 +163,15 @@ Public types (definitions in [package source](../src/image/init.luau)):
 - `Blender.run(config, job)` validates the recipe, reads the Blender version, writes the script and recipe under `config.scratch`, runs `config.binary --background --factory-startup --python <script> -- <recipe> <locator>`, reads the exported file and measures it. It refuses a model over `job.budget.triangles` or wider than `job.budget.size` on any axis. A success returns `bytes`, `reading`, an `artifact` with media type `model/gltf-binary` and a `derivation` that names `blender`, its version and the recipe fingerprint as a deterministic invocation. A failure returns `stage` (`recipe`, `tool`, `run`, `measure`, `budget` or `record`) and `reason`.
 - `config.host` supplies `run`, `write`, `read`, `digest` and `decode`. Generate holds no process or filesystem of its own, so tests run the same code with a fake host.
 
+## Studio
+
+`require "@generate/src/studio"` runs generation through Roblox Studio's tools.
+A Lute tool cannot call an MCP server, so the agent makes each call. Generate decides the call and checks what came back.
+
+- `Studio.call(brief)` returns the call a brief asks for: `{ tool, arguments }`, or `nil` and a reason. Mesh briefs map to `generate_mesh`, with `textPrompt` from the intent, `size`, `maxTriangles` (12 to 20000) and up to 8 named `parts` as explicit segmentation. Material, texture and animation briefs map to `generate_material`, `generate_texture` and `generate_animation`; an animation lasts 1 to 30 `seconds`.
+- `Studio.readback(tag)` returns Luau that the agent runs in Studio's edit data model after a generation. It finds the result by the tag the tool returned, and reports Studio's version, the result's path, class and size, each mesh part's name, size and mesh and texture content, and the total triangle count read through an editable mesh.
+- `Studio.accept(brief, call, facts, job)` checks the readback against the brief. It refuses a call that is not the one the brief makes, and a readback without parts or a Studio version. It also refuses a part without content or a missing named part. It refuses a size over the brief's size by more than `job.sizeTolerance` (default 10%), and more triangles than the budget. A success returns an `artifact` with media type `application/x-roblox-instance` located at the instance path, and a `derivation` naming `roblox-studio`, its version and the tool, with an argument fingerprint. Content IDs that Studio created stay in the artifact's readback; deliver or save them with the Roblox family.
+
 ## Roblox
 | Public call or value | Contract |
 | --- | --- |
