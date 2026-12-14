@@ -103,6 +103,8 @@ local function call(brief: Types.Brief): (Call?, string?)
 		if #names > 0 then
 			arguments.segmentation = "explicit"
 			arguments.partNames = table.concat(names, ", ")
+		else
+			arguments.segmentation = "none"
 		end
 	elseif tool == "generate_animation" then
 		arguments.datamodel_type = "Edit"
@@ -160,7 +162,11 @@ local function accept(brief: Types.Brief, made: Call, facts: Facts, job: Job): R
 			return failure("parts", `{part.name} has no generated content`)
 		end
 	end
-	for _, name in strings(brief.constraints.parts) do
+	local named = strings(brief.constraints.parts)
+	if expected.tool == "generate_mesh" and #named == 0 and #facts.parts > 1 then
+		return failure("parts", `Studio split a single-mesh brief into {#facts.parts} parts`)
+	end
+	for _, name in named do
 		local found = false
 		for _, part in facts.parts do
 			if part.name == name then
@@ -196,6 +202,7 @@ local function accept(brief: Types.Brief, made: Call, facts: Facts, job: Job): R
 		semanticId = job.semanticId or brief.delivery.semanticId,
 		metadata = {
 			className = facts.className,
+			size = string.format("%.3f %.3f %.3f", facts.size[1], facts.size[2], facts.size[3]),
 			parts = tostring(#facts.parts),
 			triangles = if facts.triangles then tostring(facts.triangles) else "unknown",
 		},
