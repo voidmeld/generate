@@ -20,4 +20,5 @@ return table.freeze {
 	"tests/project-mounts.verify.luau",
 	"tests/project-snapshot.verify.luau",
 	"tests/roblox-destination.verify.luau",
+	"tests/studio.verify.luau",
 }
