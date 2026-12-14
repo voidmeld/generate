@@ -1,0 +1,266 @@
+--!strict
+
+local Generate = require "./core"
+local Types = require "./core/types"
+
+export type Arguments = { [string]: string | number | boolean | { [string]: number } }
+export type Call = { tool: string, arguments: Arguments }
+export type Part = { name: string, className: string, size: { number }, content: { [string]: string } }
+export type Facts = {
+	studioVersion: string,
+	path: string,
+	className: string,
+	size: { number },
+	triangles: number?,
+	parts: { Part },
+}
+export type Job = {
+	artifactId: string,
+	semanticId: string?,
+	sizeTolerance: number?,
+	digest: (text: string) -> string,
+	attempt: number?,
+	rights: Types.RightsFactsDraft?,
+}
+export type Stage = "call" | "facts" | "parts" | "size" | "budget" | "record"
+export type Result = {
+	ok: true,
+	artifact: Generate.Artifact,
+	derivation: Generate.Derivation,
+} | { ok: false, stage: Stage, reason: string }
+
+local MEDIA_TYPE = "application/x-roblox-instance"
+local TOOLS: { [Types.AssetKind]: string } = {
+	["rigid-mesh"] = "generate_mesh",
+	["modular-mesh"] = "generate_mesh",
+	material = "generate_material",
+	texture = "generate_texture",
+	animation = "generate_animation",
+}
+
+local function number3(value: unknown): { number }?
+	if type(value) ~= "table" then
+		return nil
+	end
+	local x, y, z = value[1], value[2], value[3]
+	if type(x) == "number" and type(y) == "number" and type(z) == "number" then
+		return { x, y, z }
+	end
+	return nil
+end
+
+local function strings(value: unknown): { string }
+	local out: { string } = {}
+	if type(value) == "table" then
+		for _, item in value do
+			if type(item) == "string" then
+				table.insert(out, item)
+			end
+		end
+	end
+	return out
+end
+
+local function prompt(brief: Types.Brief): string
+	local intent = brief.intent
+	local parts = { intent.role }
+	if intent.style then
+		table.insert(parts, intent.style)
+	end
+	if intent.description then
+		table.insert(parts, intent.description)
+	end
+	return table.concat(parts, ". ")
+end
+
+local function call(brief: Types.Brief): (Call?, string?)
+	local tool = TOOLS[brief.kind]
+	if tool == nil then
+		return nil, `Studio generation has no tool for {brief.kind}`
+	end
+	local arguments: Arguments = { textPrompt = prompt(brief) }
+	if tool == "generate_mesh" then
+		local size = number3(brief.constraints.size)
+		if size then
+			arguments.size = { x = size[1], y = size[2], z = size[3] }
+		end
+		local triangles = brief.constraints.triangles
+		if type(triangles) == "number" then
+			if triangles < 12 or triangles > 20000 or triangles % 1 ~= 0 then
+				return nil, "a Studio mesh budget is a whole number from 12 to 20000 triangles"
+			end
+			arguments.maxTriangles = triangles
+		end
+		local names = strings(brief.constraints.parts)
+		if #names > 8 then
+			return nil, "Studio mesh generation names at most 8 parts"
+		end
+		if #names > 0 then
+			arguments.segmentation = "explicit"
+			arguments.partNames = table.concat(names, ", ")
+		end
+	elseif tool == "generate_animation" then
+		arguments.datamodel_type = "Edit"
+		local seconds = brief.constraints.seconds
+		if type(seconds) == "number" then
+			if seconds < 1 or seconds > 30 then
+				return nil, "a Studio animation lasts 1 to 30 seconds"
+			end
+			arguments.duration = seconds
+		end
+	end
+	return { tool = tool, arguments = arguments }, nil
+end
+
+local function canonicalFacts(facts: Facts): string
+	local parts: { string } = {}
+	for _, part in facts.parts do
+		local content: { string } = {}
+		for key, value in part.content do
+			table.insert(content, `{key}={value}`)
+		end
+		table.sort(content)
+		table.insert(
+			parts,
+			`{part.name}|{part.className}|{part.size[1]},{part.size[2]},{part.size[3]}|{table.concat(content, ";")}`
+		)
+	end
+	table.sort(parts)
+	return `{facts.path}\n{facts.className}\n{facts.size[1]},{facts.size[2]},{facts.size[3]}\n{table.concat(parts, "\n")}\n`
+end
+
+local function failure(stage: Stage, reason: string): Result
+	return { ok = false, stage = stage, reason = reason }
+end
+
+local function accept(brief: Types.Brief, made: Call, facts: Facts, job: Job): Result
+	local expected, problem = call(brief)
+	if not expected then
+		return failure("call", problem or "the brief has no Studio call")
+	end
+	if expected.tool ~= made.tool or expected.arguments.textPrompt ~= made.arguments.textPrompt then
+		return failure("call", "the call that ran is not the call the brief makes")
+	end
+	if #facts.parts == 0 or type(facts.studioVersion) ~= "string" or facts.studioVersion == "" then
+		return failure("facts", "the readback names no parts or no Studio version")
+	end
+	for _, part in facts.parts do
+		local hasContent = false
+		for _, value in part.content do
+			if value ~= "" then
+				hasContent = true
+			end
+		end
+		if not hasContent then
+			return failure("parts", `{part.name} has no generated content`)
+		end
+	end
+	for _, name in strings(brief.constraints.parts) do
+		local found = false
+		for _, part in facts.parts do
+			if part.name == name then
+				found = true
+			end
+		end
+		if not found then
+			return failure("parts", `the readback has no part named {name}`)
+		end
+	end
+	local size = number3(brief.constraints.size)
+	if size then
+		local tolerance = job.sizeTolerance or 0.1
+		for axis = 1, 3 do
+			if facts.size[axis] > size[axis] * (1 + tolerance) then
+				return failure("size", `the model is {facts.size[axis]} on axis {axis}, over {size[axis]}`)
+			end
+		end
+	end
+	local budget = made.arguments.maxTriangles
+	if type(budget) == "number" and facts.triangles and facts.triangles > budget then
+		return failure("budget", `the model has {facts.triangles} triangles, over {budget}`)
+	end
+	local canonical = canonicalFacts(facts)
+	local digest = job.digest(canonical)
+	local artifact: Generate.Artifact = {
+		id = job.artifactId,
+		digest = digest,
+		digestAlgorithm = "sha256",
+		mediaType = MEDIA_TYPE,
+		byteCount = #canonical,
+		locator = facts.path,
+		semanticId = job.semanticId or brief.delivery.semanticId,
+		metadata = {
+			className = facts.className,
+			parts = tostring(#facts.parts),
+			triangles = if facts.triangles then tostring(facts.triangles) else "unknown",
+		},
+	}
+	local draft: Generate.DerivationDraft = {
+		artifactId = job.artifactId,
+		artifactDigest = digest,
+		origin = "original",
+		invocation = {
+			tool = "roblox-studio",
+			toolVersion = facts.studioVersion,
+			provider = "roblox-studio",
+			model = made.tool,
+			parametersFingerprint = Generate.fingerprint(made.arguments),
+			deterministic = false,
+		},
+		attempt = job.attempt,
+		rights = job.rights,
+	}
+	local recorded, derivation = pcall(Generate.derivation, draft)
+	if not recorded then
+		return failure("record", tostring(derivation))
+	end
+	return { ok = true, artifact = artifact, derivation = derivation }
+end
+
+local READBACK = [==[
+local root = game:GetService("Workspace"):FindFirstChild(%q, true)
+if not root then
+	return "{}"
+end
+local http = game:GetService("HttpService")
+local function size(instance)
+	if instance:IsA("Model") then
+		local _, extent = instance:GetBoundingBox()
+		return { extent.X, extent.Y, extent.Z }
+	elseif instance:IsA("BasePart") then
+		return { instance.Size.X, instance.Size.Y, instance.Size.Z }
+	end
+	return { 0, 0, 0 }
+end
+local parts = {}
+local candidates = root:GetDescendants()
+table.insert(candidates, root)
+for _, item in candidates do
+	if item:IsA("MeshPart") or item:IsA("BasePart") then
+		local content = {}
+		if item:IsA("MeshPart") then
+			content.mesh = tostring(item.MeshContent.Uri or item.MeshId)
+			content.texture = tostring(item.TextureContent.Uri or item.TextureID)
+		end
+		for _, child in item:GetChildren() do
+			if child:IsA("SurfaceAppearance") then
+				content.surface = tostring(child.ColorMap)
+			end
+		end
+		table.insert(parts, { name = item.Name, className = item.ClassName, size = size(item), content = content })
+	end
+end
+return http:JSONEncode({
+	studioVersion = version(),
+	path = root:GetFullName(),
+	className = root.ClassName,
+	size = size(root),
+	parts = parts,
+})
+]==]
+
+local function readback(name: string): string
+	return string.format(READBACK, name)
+end
+
+return table.freeze({ MEDIA_TYPE = MEDIA_TYPE, call = call, accept = accept, readback = readback })
