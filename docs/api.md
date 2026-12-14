@@ -710,3 +710,9 @@ The project mount module also exposes `productPaths(paths, project, binding)`, w
 `project-snapshot.digest(files, directories, bindings, hash, hashes?)` derives an analysis cache key. The optional memo maps file bytes to their digest and must be scoped to one hash function.
 
 The [ordered JSON quickstart](quickstart.md#render-ordered-manifest-fields) shows how to render deterministic manifest text. `string` escapes text, `number` renders a finite number, `strings` renders inline string arrays, and `object(entries, depth)` and `array(values, depth)` compose already encoded fragments.
+
+## Optional consumer lint
+
+Add the installed `src/checks/lint-rules/generate_boundaries.luau` to Lute's `rulepaths` for authored code and designs. Keep provider records, delivery manifests and native adapter fixtures outside that scope. The `asset` category reports literal numeric asset URIs and numeric constants or properties ending in asset, mesh, model, cage, texture, animation, sound or image ID. It recognizes direct entries in maps such as `ASSET_IDS` and `modelByKey`. For ambiguous fields such as `color`, `mesh` and `texture`, it checks only integers with at least nine digits. It permits a runtime address assembled from delivered data. Computed strings and manifest coverage require a separate check.
+
+Write `asset:inventory.map` in the design. Pass the result of `Generate.needs.lookup(manifest, address)` to the renderer through a resolver and run `Generate.needs.coverage` on the requested IDs.
