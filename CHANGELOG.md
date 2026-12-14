@@ -3,6 +3,11 @@
 Generate follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.11.0
+
+- `Generate.receipt` assembles the receipt of one run from its plan stage records. It resolves each review packet against the brief's review contract and sets the run's status, so an approved Studio generation reaches `Generate.manifest`.
+- `Studio.accept` records each part's content address in the artifact metadata as `content.<part>.<field>`, so `Generate.needs.lookup` can resolve a semantic ID to the delivered mesh.
+
 ## 0.10.0
 
 - `src/checks/lint-rules/generate_boundaries` is a Lute lint rule for consumers that refuses literal delivery addresses in authored content; register it in a product's `lint.config.luau`.

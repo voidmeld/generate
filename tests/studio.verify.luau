@@ -131,4 +131,144 @@ describe("Studio generation", function()
 	end)
 end)
 
+local function plan(made: Generate.Brief): Generate.Plan
+	return Generate.plan(made, { { id = "studio", operation = "generate" } })
+end
+
+local function record(made: Generate.Brief, compiled: Generate.Plan, verdict: Generate.Verdict): Generate.StageRecord
+	local call = assert((Studio.call(made)))
+	local accepted = Studio.accept(made, call, facts(), job)
+	if not accepted.ok then
+		error(accepted.reason)
+	end
+	local artifact = accepted.artifact
+	local packet = Generate.reviewPacket({
+		id = "town.house.v1.review",
+		candidate = {
+			candidateId = "town.house",
+			revision = 1,
+			producer = "roblox-studio",
+			artifacts = { { id = artifact.id, digest = artifact.digest, digestAlgorithm = "sha256" } },
+		},
+		evidence = {
+			{
+				id = "three-quarter.png",
+				digest = string.rep("a", 64),
+				digestAlgorithm = "sha256",
+				view = "three-quarter",
+				role = "capture",
+			},
+		},
+		rubric = made.review.rubric,
+		requestedViews = { "three-quarter" },
+		captureEnvironment = { studio = "0.750" },
+	}, {
+		briefId = made.id,
+		briefFingerprint = Generate.briefFingerprint(made),
+		planFingerprint = compiled.fingerprint,
+		stageId = "studio",
+	})
+	local decision = Generate.reviewDecision {
+		packetId = packet.id,
+		packetFingerprint = packet.fingerprint,
+		candidateFingerprint = packet.candidate.fingerprint,
+		evidenceFingerprint = packet.evidenceFingerprint,
+		rubric = packet.rubric,
+		actor = "reviewer",
+		role = "art-director",
+		context = "independent",
+		blind = true,
+		certainty = "high",
+		verdict = verdict,
+		reasons = { "the house matches the brief" },
+	}
+	return {
+		id = "studio",
+		operation = "generate",
+		status = "returned",
+		startedMicros = 0,
+		durationMicros = 1,
+		inputArtifacts = {},
+		artifacts = { artifact },
+		invocations = { assert(accepted.derivation.invocation) },
+		reviewPacket = packet,
+		decisions = { decision },
+		derivations = { accepted.derivation },
+		idempotencyKey = "town.house.v1.studio",
+		costMicros = 0,
+		metadata = {},
+	}
+end
+
+local function receipt(made: Generate.Brief, compiled: Generate.Plan, stage: Generate.StageRecord): Generate.Receipt
+	return Generate.receipt {
+		id = "town.house.v1.run",
+		brief = made,
+		plan = compiled,
+		host = "roblox-studio",
+		environment = { studio = "0.750" },
+		startedMicros = 0,
+		durationMicros = 1,
+		stages = { stage },
+	}
+end
+
+describe("Studio delivery", function()
+	it("delivers an approved generation and resolves its content by semantic ID", function()
+		local made = brief()
+		local compiled = plan(made)
+		local done = receipt(made, compiled, record(made, compiled, "approved"))
+		expect(done.status):toBe "accepted"
+		expect(done.fingerprint):toBe(Generate.receiptFingerprint(done))
+		expect(#done.reviews):toBe(1)
+		local manifest = Generate.manifest(done, { "town.house.v1.studio" })
+		local resolved = Generate.needs.lookup(manifest, function(entry: Generate.DeliveryEntry): string?
+			local mesh = entry.metadata["content.body_geom.mesh"]
+			return if type(mesh) == "string" then mesh else nil
+		end)
+		expect(resolved["town.house"]):toBe "asset://mesh/1"
+		expect(manifest.entries[1].metadata["content.body_geom.texture"]):toBe "asset://texture/1"
+	end)
+
+	it("keeps a rejected generation out of delivery", function()
+		local made = brief()
+		local compiled = plan(made)
+		local done = receipt(made, compiled, record(made, compiled, "rejected"))
+		expect(done.status):toBe "rejected"
+		expect(function()
+			Generate.manifest(done, { "town.house.v1.studio" })
+		end):toThrow "accepted receipt"
+	end)
+
+	it("records a faulted stage as a failed run", function()
+		local made = brief()
+		local compiled = plan(made)
+		local stage = record(made, compiled, "approved")
+		stage.status = "faulted"
+		expect(receipt(made, compiled, stage).status):toBe "failed"
+	end)
+
+	it("refuses a plan from another brief and a run that skips a stage", function()
+		local made = brief()
+		local compiled = plan(made)
+		local other = plan(brief { size = { 8, 8, 8 }, triangles = 1000 })
+		local stage = record(made, compiled, "approved")
+		expect(function()
+			receipt(made, other, stage)
+		end):toThrow "compiled from its brief"
+		expect(function()
+			Generate.receipt {
+				id = "town.house.v1.run",
+				brief = made,
+				plan = compiled,
+				host = "roblox-studio",
+				environment = {},
+				startedMicros = 0,
+				durationMicros = 1,
+				stages = {},
+			}
+		end):toThrow "one record for each plan stage"
+	end)
+end)
+
 return nil

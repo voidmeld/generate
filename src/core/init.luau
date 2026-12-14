@@ -58,6 +58,7 @@ export type DeliveryEntry = Types.DeliveryEntry
 export type DeliveryManifest = Types.DeliveryManifest
 export type Plan = Types.Plan
 export type Receipt = Types.Receipt
+export type ReceiptDraft = Types.ReceiptDraft
 export type ProviderCallEconomics = Types.ProviderCallEconomics
 export type ReviewerEconomics = Types.ReviewerEconomics
 export type StageEconomics = Types.StageEconomics
@@ -79,6 +80,7 @@ return {
 	briefFingerprint = Brief.fingerprint,
 	canonical = Canonical.encode,
 	fingerprint = Canonical.fingerprint,
+	receipt = ReceiptModel.create,
 	receiptFingerprint = ReceiptModel.fingerprint,
 	manifest = Manifest.create,
 	plan = Plan.compile,

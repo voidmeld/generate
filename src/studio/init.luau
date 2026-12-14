@@ -200,6 +200,11 @@ local function accept(brief: Types.Brief, made: Call, facts: Facts, job: Job): R
 			triangles = if facts.triangles then tostring(facts.triangles) else "unknown",
 		},
 	}
+	for _, part in facts.parts do
+		for key, value in part.content do
+			artifact.metadata[`content.{part.name}.{key}`] = value
+		end
+	end
 	local draft: Generate.DerivationDraft = {
 		artifactId = job.artifactId,
 		artifactDigest = digest,
