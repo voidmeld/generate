@@ -9,12 +9,15 @@ local describe, it, expect = Test.describe, Test.it, Test.expect
 describe("semantic content lint", function()
 	it("finds literal addresses and numeric content properties but accepts delivery lookups", function()
 		local hits = Rule.lint(
-			parser.parse([[
-			local x = { Image = "rbxassetid://42", meshId = 123, ["TextureID"] = "125" }
+			parser.parse(string.format(
+				[[
+			local x = { Image = "rbxassetid://%d", meshId = 123, ["TextureID"] = "125" }
 			x.SoundId = 456
 			x.Image = `rbxassetid://{42}`
 			x.AnimationId = "rbxassetid://" .. 99
-		]]).root,
+		]],
+				42
+			)).root,
 			nil
 		)
 		expect(#hits):toBe(6)
