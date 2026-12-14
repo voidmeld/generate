@@ -3,6 +3,10 @@
 Generate follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.7.0
+
+- `Generate.needs` connects a scene's content needs to generation. `needs.briefs` turns a list of semantic asset needs, such as Compose's `Design.assets.needs`, into one brief per asset. `needs.lookup` maps a delivery manifest back to semantic IDs. `needs.coverage` reports needed assets that are not yet delivered and delivered assets that nothing needs.
+
 ## 0.1.1
 
 - The package publishes the consumer skill (`.agents/skills/generate`).

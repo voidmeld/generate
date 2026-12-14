@@ -10,6 +10,7 @@ return table.freeze {
 	"tests/image-png.lute.verify.luau",
 	"tests/image-provider.lute.verify.luau",
 	"tests/image-transforms.lute.verify.luau",
+	"tests/needs.verify.luau",
 	"tests/ordered-json.verify.luau",
 	"tests/permission-batch.lute.verify.luau",
 	"tests/permission-journal.verify.luau",
