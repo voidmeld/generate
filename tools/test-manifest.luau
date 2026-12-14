@@ -2,6 +2,7 @@
 
 return table.freeze {
 	"tests/asset-lane.lute.verify.luau",
+	"tests/blender.lute.verify.luau",
 	"tests/cloud-contracts.lute.verify.luau",
 	"tests/core.verify.luau",
 	"tests/delivery.lute.verify.luau",
@@ -10,6 +11,7 @@ return table.freeze {
 	"tests/image-png.lute.verify.luau",
 	"tests/image-provider.lute.verify.luau",
 	"tests/image-transforms.lute.verify.luau",
+	"tests/mesh.lute.verify.luau",
 	"tests/needs.verify.luau",
 	"tests/ordered-json.verify.luau",
 	"tests/permission-batch.lute.verify.luau",

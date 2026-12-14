@@ -3,6 +3,11 @@
 Generate follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.8.0
+
+- Generate owns asset generation end to end. `src/blender` runs Blender headless from a recipe through Generate's own modelling script, measures the exported model against a triangle and size budget, and records the artifact and a derivation naming Blender's version and the recipe fingerprint.
+- `src/mesh` reads and measures binary glTF, decodes geometry, and emits Luau mesh data that a game builds at runtime without an upload.
+
 ## 0.7.0
 
 - `Generate.needs` connects a scene's content needs to generation. `needs.briefs` turns a list of semantic asset needs, such as Compose's `Design.assets.needs`, into one brief per asset. `needs.lookup` maps a delivery manifest back to semantic IDs. `needs.coverage` reports needed assets that are not yet delivered and delivered assets that nothing needs.

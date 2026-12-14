@@ -45,3 +45,4 @@ bench/results/**/*.json text
 *.otf filter=lfs diff=lfs merge=lfs -text
 *.woff filter=lfs diff=lfs merge=lfs -text
 *.woff2 filter=lfs diff=lfs merge=lfs -text
+tests/fixtures/mesh/*.glb -filter -diff -merge binary
