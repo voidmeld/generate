@@ -83,7 +83,12 @@ local function read(bytes: string, decode: Decode): Result
 		local pbr = object(entry.pbrMetallicRoughness) or {}
 		local factor = list(pbr.baseColorFactor)
 		local color: { number }? = nil
-		if #factor >= 3 and type(factor[1]) == "number" and type(factor[2]) == "number" and type(factor[3]) == "number" then
+		if
+			#factor >= 3
+			and type(factor[1]) == "number"
+			and type(factor[2]) == "number"
+			and type(factor[3]) == "number"
+		then
 			color = { factor[1], factor[2], factor[3] }
 		end
 		local name = entry.name
@@ -158,4 +163,103 @@ local function read(bytes: string, decode: Decode): Result
 	}
 end
 
-return table.freeze({ read = read })
+export type Geometry = { material: string?, color: { number }?, positions: { number }, indices: { number } }
+export type GeometryResult = { ok: true, primitives: { Geometry } } | { ok: false, reason: string }
+
+local COMPONENTS: { [string]: number } = { SCALAR = 1, VEC2 = 2, VEC3 = 3, VEC4 = 4 }
+local FORMATS: { [number]: { format: string, size: number } } = {
+	[5121] = { format = "<I1", size = 1 },
+	[5123] = { format = "<I2", size = 2 },
+	[5125] = { format = "<I4", size = 4 },
+	[5126] = { format = "<f", size = 4 },
+}
+
+local function numbers(bin: string, document: Object, accessorIndex: number, expected: string): { number }?
+	local accessor = object(list(document.accessors)[accessorIndex + 1])
+	if not accessor or accessor.type ~= expected then
+		return nil
+	end
+	local viewIndex, count, componentType = accessor.bufferView, accessor.count, accessor.componentType
+	if type(viewIndex) ~= "number" or type(count) ~= "number" or type(componentType) ~= "number" then
+		return nil
+	end
+	local view = object(list(document.bufferViews)[viewIndex + 1])
+	local format = FORMATS[componentType]
+	local width = COMPONENTS[expected]
+	if not view or not format or not width then
+		return nil
+	end
+	local viewOffset = view.byteOffset
+	local accessorOffset = accessor.byteOffset
+	local stride = view.byteStride
+	local start = (if type(viewOffset) == "number" then viewOffset else 0)
+		+ (if type(accessorOffset) == "number" then accessorOffset else 0)
+	local step = if type(stride) == "number" and stride > 0 then stride else format.size * width
+	local out: { number } = {}
+	for item = 0, count - 1 do
+		for component = 0, width - 1 do
+			local at = start + item * step + component * format.size + 1
+			if at + format.size - 1 > #bin then
+				return nil
+			end
+			table.insert(out, (string.unpack(format.format, bin, at)))
+		end
+	end
+	return out
+end
+
+local function geometry(bytes: string, decode: Decode): GeometryResult
+	local measured = read(bytes, decode)
+	if not measured.ok then
+		return { ok = false, reason = measured.reason }
+	end
+	local chunkLength = u32(bytes, 13)
+	local binStart = 21 + chunkLength
+	if binStart + 8 > #bytes + 1 then
+		return { ok = false, reason = "the file has no binary chunk" }
+	end
+	local binLength = u32(bytes, binStart)
+	local bin = string.sub(bytes, binStart + 8, binStart + 7 + binLength)
+	local document = assert(object(decode(string.sub(bytes, 21, 20 + chunkLength))))
+	local materials = measured.reading.materials
+	local out: { Geometry } = {}
+	for _, rawMesh in list(document.meshes) do
+		local mesh = object(rawMesh) or {}
+		for _, rawPrimitive in list(mesh.primitives) do
+			local primitive = object(rawPrimitive) or {}
+			local attributes = object(primitive.attributes) or {}
+			local positionIndex = attributes.POSITION
+			local positions = if type(positionIndex) == "number"
+				then numbers(bin, document, positionIndex, "VEC3")
+				else nil
+			if not positions then
+				return { ok = false, reason = "a primitive has positions that cannot be read" }
+			end
+			local indices: { number }
+			local indexed = primitive.indices
+			if type(indexed) == "number" then
+				local read = numbers(bin, document, indexed, "SCALAR")
+				if not read then
+					return { ok = false, reason = "a primitive has indices that cannot be read" }
+				end
+				indices = read
+			else
+				indices = {}
+				for index = 0, #positions // 3 - 1 do
+					table.insert(indices, index)
+				end
+			end
+			local materialIndex = primitive.material
+			local material = if type(materialIndex) == "number" then materials[materialIndex + 1] else nil
+			table.insert(out, {
+				material = if material then material.name else nil,
+				color = if material then material.color else nil,
+				positions = positions,
+				indices = indices,
+			})
+		end
+	end
+	return { ok = true, primitives = out }
+end
+
+return table.freeze { read = read, geometry = geometry }
