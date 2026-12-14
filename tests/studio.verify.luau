@@ -51,6 +51,7 @@ describe("Studio generation", function()
 		expect(made.arguments.textPrompt):toBe "A medieval timber house with a thatched roof. painted low-poly"
 		expect(made.arguments.size):toEqual { x = 16, y = 8, z = 12 }
 		expect(made.arguments.maxTriangles):toBe(2000)
+		expect(made.arguments.segmentation):toBe "none"
 		local parted = assert((Studio.call(brief { parts = { "walls", "roof" } })))
 		expect(parted.arguments.segmentation):toBe "explicit"
 		expect(parted.arguments.partNames):toBe "walls, roof"
@@ -122,6 +123,28 @@ describe("Studio generation", function()
 		local other =
 			Studio.accept(plain, { tool = "generate_mesh", arguments = { textPrompt = "a castle" } }, facts(), job)
 		expect(if other.ok then nil else other.stage):toBe "call"
+	end)
+
+	it("refuses a single-mesh readback that Studio split into parts", function()
+		local made = brief()
+		local split = Studio.accept(
+			made,
+			assert((Studio.call(made))),
+			facts(function(value: Studio.Facts)
+				local crown: Studio.Part = {
+					name = "crown_geom",
+					className = "MeshPart",
+					size = { 3, 3, 3 },
+					content = { mesh = "asset://mesh/2" },
+				}
+				table.insert(value.parts, crown)
+			end),
+			job
+		)
+		expect(split.ok):toBe(false)
+		if not split.ok then
+			expect(split.stage):toBe "parts"
+		end
 	end)
 
 	it("writes a readback script that finds the result by its generation tag", function()

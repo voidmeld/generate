@@ -3,6 +3,10 @@
 Generate follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.11.1
+
+- `Studio.call` asks for `segmentation = "none"` when a mesh brief names no parts. Before, Studio split such a model into parts automatically. `Studio.accept` refuses a readback that came back in several parts for a brief that names none.
+
 ## 0.11.0
 
 - `Generate.receipt` assembles the receipt of one run from its plan stage records. It resolves each review packet against the brief's review contract and sets the run's status, so an approved Studio generation reaches `Generate.manifest`.
