@@ -6,6 +6,7 @@ local Types = require "./core/types"
 export type Arguments = { [string]: string | number | boolean | { [string]: number } }
 export type Call = { tool: string, arguments: Arguments }
 export type Part = { name: string, className: string, size: { number }, content: { [string]: string } }
+export type Clip = { length: number, loop: boolean, poses: { string }, published: string? }
 export type Facts = {
 	studioVersion: string,
 	path: string,
@@ -13,6 +14,7 @@ export type Facts = {
 	size: { number },
 	triangles: number?,
 	parts: { Part },
+	clip: Clip?,
 }
 export type Job = {
 	artifactId: string,
@@ -133,11 +135,82 @@ local function canonicalFacts(facts: Facts): string
 		)
 	end
 	table.sort(parts)
-	return `{facts.path}\n{facts.className}\n{facts.size[1]},{facts.size[2]},{facts.size[3]}\n{table.concat(parts, "\n")}\n`
+	local clip = facts.clip
+	local motion = ""
+	if clip then
+		local poses = table.clone(clip.poses)
+		table.sort(poses)
+		motion = `clip|{clip.length}|{clip.loop}|{clip.published or ""}|{table.concat(poses, ",")}\n`
+	end
+	return `{facts.path}\n{facts.className}\n{facts.size[1]},{facts.size[2]},{facts.size[3]}\n{table.concat(parts, "\n")}\n{motion}`
 end
 
 local function failure(stage: Stage, reason: string): Result
 	return { ok = false, stage = stage, reason = reason }
+end
+
+local function record(brief: Types.Brief, made: Call, facts: Facts, job: Job, metadata: { [string]: string }): Result
+	local canonical = canonicalFacts(facts)
+	local digest = job.digest(canonical)
+	local artifact: Generate.Artifact = {
+		id = job.artifactId,
+		digest = digest,
+		digestAlgorithm = "sha256",
+		mediaType = MEDIA_TYPE,
+		byteCount = #canonical,
+		locator = facts.path,
+		semanticId = job.semanticId or brief.delivery.semanticId,
+		metadata = metadata,
+	}
+	local draft: Generate.DerivationDraft = {
+		artifactId = job.artifactId,
+		artifactDigest = digest,
+		origin = "original",
+		invocation = {
+			tool = "roblox-studio",
+			toolVersion = facts.studioVersion,
+			provider = "roblox-studio",
+			model = made.tool,
+			parametersFingerprint = Generate.fingerprint(made.arguments),
+			deterministic = false,
+		},
+		attempt = job.attempt,
+		rights = job.rights,
+	}
+	local recorded, derivation = pcall(Generate.derivation, draft)
+	if not recorded then
+		return failure("record", tostring(derivation))
+	end
+	return { ok = true, artifact = artifact, derivation = derivation }
+end
+
+local function animation(brief: Types.Brief, made: Call, facts: Facts, job: Job): Result
+	local clip = facts.clip
+	local published = if clip then clip.published else nil
+	if clip == nil or published == nil or published == "" then
+		return failure("facts", "the readback names no animation clip or no published animation")
+	end
+	if clip.length <= 0 then
+		return failure("facts", "the animation clip has no length")
+	end
+	local seconds = brief.constraints.seconds
+	if type(seconds) == "number" then
+		local tolerance = job.sizeTolerance or 0.1
+		if math.abs(clip.length - seconds) > seconds * tolerance then
+			return failure("size", `the clip lasts {clip.length} seconds, not {seconds}`)
+		end
+	end
+	for _, joint in strings(brief.constraints.joints) do
+		if not table.find(clip.poses, joint) then
+			return failure("parts", `the clip does not pose {joint}`)
+		end
+	end
+	return record(brief, made, facts, job, {
+		className = facts.className,
+		length = string.format("%.3f", clip.length),
+		loop = tostring(clip.loop),
+		["content.clip.animation"] = published,
+	})
 end
 
 local function accept(brief: Types.Brief, made: Call, facts: Facts, job: Job): Result
@@ -148,8 +221,14 @@ local function accept(brief: Types.Brief, made: Call, facts: Facts, job: Job): R
 	if expected.tool ~= made.tool or expected.arguments.textPrompt ~= made.arguments.textPrompt then
 		return failure("call", "the call that ran is not the call the brief makes")
 	end
-	if #facts.parts == 0 or type(facts.studioVersion) ~= "string" or facts.studioVersion == "" then
-		return failure("facts", "the readback names no parts or no Studio version")
+	if type(facts.studioVersion) ~= "string" or facts.studioVersion == "" then
+		return failure("facts", "the readback names no Studio version")
+	end
+	if expected.tool == "generate_animation" then
+		return animation(brief, made, facts, job)
+	end
+	if #facts.parts == 0 then
+		return failure("facts", "the readback names no parts")
 	end
 	for _, part in facts.parts do
 		local hasContent = false
@@ -190,48 +269,18 @@ local function accept(brief: Types.Brief, made: Call, facts: Facts, job: Job): R
 	if type(budget) == "number" and facts.triangles and facts.triangles > budget then
 		return failure("budget", `the model has {facts.triangles} triangles, over {budget}`)
 	end
-	local canonical = canonicalFacts(facts)
-	local digest = job.digest(canonical)
-	local artifact: Generate.Artifact = {
-		id = job.artifactId,
-		digest = digest,
-		digestAlgorithm = "sha256",
-		mediaType = MEDIA_TYPE,
-		byteCount = #canonical,
-		locator = facts.path,
-		semanticId = job.semanticId or brief.delivery.semanticId,
-		metadata = {
-			className = facts.className,
-			size = string.format("%.3f %.3f %.3f", facts.size[1], facts.size[2], facts.size[3]),
-			parts = tostring(#facts.parts),
-			triangles = if facts.triangles then tostring(facts.triangles) else "unknown",
-		},
+	local metadata: { [string]: string } = {
+		className = facts.className,
+		size = string.format("%.3f %.3f %.3f", facts.size[1], facts.size[2], facts.size[3]),
+		parts = tostring(#facts.parts),
+		triangles = if facts.triangles then tostring(facts.triangles) else "unknown",
 	}
 	for _, part in facts.parts do
 		for key, value in part.content do
-			artifact.metadata[`content.{part.name}.{key}`] = value
+			metadata[`content.{part.name}.{key}`] = value
 		end
 	end
-	local draft: Generate.DerivationDraft = {
-		artifactId = job.artifactId,
-		artifactDigest = digest,
-		origin = "original",
-		invocation = {
-			tool = "roblox-studio",
-			toolVersion = facts.studioVersion,
-			provider = "roblox-studio",
-			model = made.tool,
-			parametersFingerprint = Generate.fingerprint(made.arguments),
-			deterministic = false,
-		},
-		attempt = job.attempt,
-		rights = job.rights,
-	}
-	local recorded, derivation = pcall(Generate.derivation, draft)
-	if not recorded then
-		return failure("record", tostring(derivation))
-	end
-	return { ok = true, artifact = artifact, derivation = derivation }
+	return record(brief, made, facts, job, metadata)
 end
 
 local READBACK = [==[
@@ -242,6 +291,30 @@ if not root then
 end
 local assets = game:GetService("AssetService")
 local http = game:GetService("HttpService")
+if root:IsA("KeyframeSequence") then
+	local frames = root:GetKeyframes()
+	local length = 0
+	local seen = {}
+	local poses = {}
+	for _, frame in frames do
+		length = math.max(length, frame.Time)
+		for _, pose in frame:GetDescendants() do
+			if pose:IsA("Pose") and not seen[pose.Name] then
+				seen[pose.Name] = true
+				table.insert(poses, pose.Name)
+			end
+		end
+	end
+	table.sort(poses)
+	return http:JSONEncode({
+		studioVersion = version(),
+		path = root:GetFullName(),
+		className = root.ClassName,
+		size = { 0, 0, 0 },
+		parts = {},
+		clip = { length = length, loop = root.Loop, poses = poses },
+	})
+end
 local function size(instance)
 	if instance:IsA("Model") then
 		local _, extent = instance:GetBoundingBox()
