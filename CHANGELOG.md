@@ -3,6 +3,10 @@
 Generate follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.13.0
+
+- Generate delivers Studio avatars. A `skinned-mesh` brief calls `generate_avatar`, `Studio.readbackAt` reads a result by its path, and each readback part records its frame relative to the root, which the accepted artifact names as `frame.<part>` beside each part's mesh and surface texture.
+
 ## 0.12.0
 
 - Generate delivers Studio animations. `Studio.readback` reports a generated clip's length, looping and posed joints, `Studio.accept` checks the published animation against the brief's `seconds` and `joints`, and the accepted artifact names the animation as `content.clip.animation`.

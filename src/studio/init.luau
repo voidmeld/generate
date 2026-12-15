@@ -5,7 +5,13 @@ local Types = require "./core/types"
 
 export type Arguments = { [string]: string | number | boolean | { [string]: number } }
 export type Call = { tool: string, arguments: Arguments }
-export type Part = { name: string, className: string, size: { number }, content: { [string]: string } }
+export type Part = {
+	name: string,
+	className: string,
+	size: { number },
+	content: { [string]: string },
+	frame: { number }?,
+}
 export type Clip = { length: number, loop: boolean, poses: { string }, published: string? }
 export type Facts = {
 	studioVersion: string,
@@ -40,6 +46,7 @@ local TOOLS: { [Types.AssetKind]: string } = {
 	material = "generate_material",
 	texture = "generate_texture",
 	animation = "generate_animation",
+	["skinned-mesh"] = "generate_avatar",
 }
 
 local function number3(value: unknown): { number }?
@@ -108,6 +115,11 @@ local function call(brief: Types.Brief): (Call?, string?)
 		else
 			arguments.segmentation = "none"
 		end
+	elseif tool == "generate_avatar" then
+		local pipeline = brief.constraints.pipeline
+		arguments.pipelineName = if type(pipeline) == "string" then pipeline else "npc"
+		arguments.r15Plus = brief.constraints.r15Plus ~= false
+		arguments.dynamicHead = false
 	elseif tool == "generate_animation" then
 		arguments.datamodel_type = "Edit"
 		local seconds = brief.constraints.seconds
@@ -129,9 +141,11 @@ local function canonicalFacts(facts: Facts): string
 			table.insert(content, `{key}={value}`)
 		end
 		table.sort(content)
+		local frame = part.frame
+		local placed = if frame then table.concat(frame, ",") else ""
 		table.insert(
 			parts,
-			`{part.name}|{part.className}|{part.size[1]},{part.size[2]},{part.size[3]}|{table.concat(content, ";")}`
+			`{part.name}|{part.className}|{part.size[1]},{part.size[2]},{part.size[3]}|{table.concat(content, ";")}|{placed}`
 		)
 	end
 	table.sort(parts)
@@ -279,13 +293,30 @@ local function accept(brief: Types.Brief, made: Call, facts: Facts, job: Job): R
 		for key, value in part.content do
 			metadata[`content.{part.name}.{key}`] = value
 		end
+		local frame = part.frame
+		if frame then
+			local numbers: { string } = {}
+			for _, value in frame do
+				table.insert(numbers, string.format("%.4f", value))
+			end
+			metadata[`frame.{part.name}`] = table.concat(numbers, " ")
+		end
 	end
 	return record(brief, made, facts, job, metadata)
 end
 
+local BY_TAG = [==[
+local root = game:GetService("CollectionService"):GetTagged(%q)[1]
+]==]
+
+local BY_PATH = [==[
+local root = game
+for name in string.gmatch(%q, "[^%%.]+") do
+	root = if root then root:FindFirstChild(name) else nil
+end
+]==]
+
 local READBACK = [==[
-local tagged = game:GetService("CollectionService"):GetTagged(%q)
-local root = tagged[1]
 if not root then
 	return "{}"
 end
@@ -324,6 +355,8 @@ local function size(instance)
 	end
 	return { 0, 0, 0 }
 end
+local anchor = root:FindFirstChild("HumanoidRootPart")
+local origin = if anchor and anchor:IsA("BasePart") then anchor.CFrame elseif root:IsA("Model") then root:GetPivot() elseif root:IsA("BasePart") then root.CFrame else CFrame.identity
 local parts = {}
 local triangles = 0
 local counted = true
@@ -346,7 +379,13 @@ for _, item in candidates do
 		else
 			counted = false
 		end
-		table.insert(parts, { name = item.Name, className = item.ClassName, size = size(item), content = content })
+		table.insert(parts, {
+			name = item.Name,
+			className = item.ClassName,
+			size = size(item),
+			content = content,
+			frame = { origin:ToObjectSpace(item.CFrame):GetComponents() },
+		})
 	end
 end
 return http:JSONEncode({
@@ -360,7 +399,17 @@ return http:JSONEncode({
 ]==]
 
 local function readback(tag: string): string
-	return string.format(READBACK, tag)
+	return string.format(BY_TAG, tag) .. READBACK
 end
 
-return table.freeze { MEDIA_TYPE = MEDIA_TYPE, call = call, accept = accept, readback = readback }
+local function readbackAt(path: string): string
+	return string.format(BY_PATH, path) .. READBACK
+end
+
+return table.freeze {
+	MEDIA_TYPE = MEDIA_TYPE,
+	call = call,
+	accept = accept,
+	readback = readback,
+	readbackAt = readbackAt,
+}

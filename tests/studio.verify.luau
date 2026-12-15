@@ -381,4 +381,65 @@ describe("Studio animation", function()
 	end)
 end)
 
+local function avatarBrief(): Generate.Brief
+	return Generate.brief {
+		id = "people.villager.v1",
+		kind = "skinned-mesh",
+		intent = { role = "A villager in a plain wool tunic", style = "realistic" },
+		constraints = { parts = { "Head", "UpperTorso", "LeftUpperLeg" } },
+		review = { rubric = "people", rubricFingerprint = "people-rubric-v1", views = { "front" } },
+		delivery = { semanticId = "people.villager", target = "local" },
+	}
+end
+
+local function avatarFacts(): Studio.Facts
+	local function part(name: string, y: number): Studio.Part
+		return {
+			name = name,
+			className = "MeshPart",
+			size = { 1, 1, 1 },
+			content = { mesh = `asset://mesh/{name}`, texture = "", surface = `asset://image/{name}` },
+			frame = { 0, y, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1 },
+		}
+	end
+	return {
+		studioVersion = "0.750.0.7502041",
+		path = "Workspace.Villager",
+		className = "Model",
+		size = { 4, 6, 1.5 },
+		parts = { part("Head", 2.5), part("UpperTorso", 1), part("LeftUpperLeg", -1.5) },
+	}
+end
+
+describe("Studio avatars", function()
+	it("calls the avatar generator with a baked R15 plus body for a skinned mesh brief", function()
+		local made = assert((Studio.call(avatarBrief())))
+		expect(made.tool):toBe "generate_avatar"
+		expect(made.arguments.pipelineName):toBe "npc"
+		expect(made.arguments.r15Plus):toBe(true)
+		expect(made.arguments.dynamicHead):toBe(false)
+	end)
+
+	it("records each body part's frame from the root and its surface texture", function()
+		local made = avatarBrief()
+		local accepted = Studio.accept(made, assert((Studio.call(made))), avatarFacts(), {
+			artifactId = "people.villager.v1.studio",
+			digest = function(): string
+				return string.rep("c", 64)
+			end,
+		})
+		if not accepted.ok then
+			error(accepted.reason)
+		end
+		expect(accepted.artifact.metadata["frame.Head"]):toBe "0.0000 2.5000 0.0000 1.0000 0.0000 0.0000 0.0000 1.0000 0.0000 0.0000 0.0000 1.0000"
+		expect(accepted.artifact.metadata["content.Head.surface"]):toBe "asset://image/Head"
+	end)
+
+	it("reads a generated avatar back by its path", function()
+		local script = Studio.readbackAt "Workspace.Villager"
+		expect(string.find(script, 'gmatch("Workspace.Villager"', 1, true) ~= nil):toBe(true)
+		expect(string.find(script, "ToObjectSpace", 1, true) ~= nil):toBe(true)
+	end)
+end)
+
 return nil
