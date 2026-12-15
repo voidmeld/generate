@@ -57,6 +57,32 @@ describe("Studio generation", function()
 		expect(parted.arguments.partNames):toBe "walls, roof"
 	end)
 
+	it("matches segmented mesh names and preserves the native metadata keys", function()
+		local request = brief { parts = { "body", "roof" } }
+		local result = Studio.accept(
+			request,
+			assert((Studio.call(request))),
+			facts(function(value)
+				table.insert(
+					value.parts,
+					{ name = "roof", className = "MeshPart", size = { 9, 2, 8 }, content = { mesh = "asset://mesh/2" } }
+				)
+			end),
+			job
+		)
+		if not result.ok then
+			error(result.reason)
+		end
+		expect(result.artifact.metadata["content.body_geom.mesh"]):toBe "asset://mesh/1"
+		expect(result.artifact.metadata["content.roof.mesh"]):toBe "asset://mesh/2"
+	end)
+
+	it("requires a distinct mesh for a requested name and its suffixed form", function()
+		local request = brief { parts = { "body", "body_geom" } }
+		local result = Studio.accept(request, assert((Studio.call(request))), facts(), job)
+		expect(not result.ok and result.stage == "parts"):toBe(true)
+	end)
+
 	it("refuses a brief Studio cannot generate", function()
 		local over, reason = Studio.call(brief { triangles = 50000 })
 		expect(over):toBeNil()
@@ -434,6 +460,13 @@ describe("Studio avatars", function()
 		expect(accepted.artifact.metadata["frame.Head"]):toBe "0.0000 2.5000 0.0000 1.0000 0.0000 0.0000 0.0000 1.0000 0.0000 0.0000 0.0000 1.0000"
 		expect(accepted.artifact.metadata["content.Head.surface"]):toBe "asset://image/Head"
 		expect(accepted.artifact.metadata["size.Head"]):toBe "1.000 1.000 1.000"
+	end)
+
+	it("requires exact avatar joint names", function()
+		local request, read = avatarBrief(), avatarFacts()
+		read.parts[1].name = "Head_geom"
+		local result = Studio.accept(request, assert((Studio.call(request))), read, job)
+		expect(not result.ok and result.stage == "parts"):toBe(true)
 	end)
 
 	it("reads a generated avatar back by its path", function()
