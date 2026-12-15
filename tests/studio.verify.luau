@@ -295,4 +295,90 @@ describe("Studio delivery", function()
 	end)
 end)
 
+local function clipBrief(constraints: { [string]: unknown }?): Generate.Brief
+	return Generate.brief {
+		id = "unit.walk.v1",
+		kind = "animation",
+		intent = { role = "A soldier walking forward at a steady march", style = "looping" },
+		constraints = constraints or { seconds = 2.5, joints = { "LeftUpperLeg", "RightUpperLeg" } },
+		review = { rubric = "motion", rubricFingerprint = "motion-rubric-v1", views = { "side" } },
+		delivery = { semanticId = "unit.walk", target = "local" },
+	}
+end
+
+local function clipFacts(change: ((Studio.Facts) -> ())?): Studio.Facts
+	local value: Studio.Facts = {
+		studioVersion = "0.750.0.7502041",
+		path = "ServerStorage.Generated.Walk",
+		className = "KeyframeSequence",
+		size = { 0, 0, 0 },
+		parts = {},
+		clip = {
+			length = 2.567,
+			loop = true,
+			poses = { "HumanoidRootPart", "LeftUpperLeg", "LowerTorso", "RightUpperLeg", "UpperTorso" },
+			published = "asset://animation/1",
+		},
+	}
+	if change then
+		change(value)
+	end
+	return value
+end
+
+local clipJob: Studio.Job = {
+	artifactId = "unit.walk.v1.studio",
+	digest = function(): string
+		return string.rep("f", 64)
+	end,
+}
+
+describe("Studio animation", function()
+	it("accepts a published clip that poses the named joints and records its address", function()
+		local made = clipBrief()
+		local call = assert((Studio.call(made)))
+		expect(call.tool):toBe "generate_animation"
+		expect(call.arguments.duration):toBe(2.5)
+		local accepted = Studio.accept(made, call, clipFacts(), clipJob)
+		if not accepted.ok then
+			error(accepted.reason)
+		end
+		expect(accepted.artifact.metadata["content.clip.animation"]):toBe "asset://animation/1"
+		expect(accepted.artifact.metadata.loop):toBe "true"
+		expect(accepted.artifact.metadata.length):toBe "2.567"
+	end)
+
+	it("refuses a clip that is unpublished, too long or missing a joint", function()
+		local made = clipBrief()
+		local call = assert((Studio.call(made)))
+		local unpublished = Studio.accept(
+			made,
+			call,
+			clipFacts(function(value: Studio.Facts)
+				local clip = assert(value.clip)
+				clip.published = nil
+			end),
+			clipJob
+		)
+		expect(unpublished.ok):toBe(false)
+		local long = Studio.accept(
+			made,
+			call,
+			clipFacts(function(value: Studio.Facts)
+				local clip = assert(value.clip)
+				clip.length = 4
+			end),
+			clipJob
+		)
+		expect(not long.ok and long.stage == "size"):toBe(true)
+		local armless = Studio.accept(clipBrief { joints = { "RightUpperArm" } }, call, clipFacts(), clipJob)
+		expect(not armless.ok and armless.stage == "parts"):toBe(true)
+	end)
+
+	it("reads a generated clip back by its tag", function()
+		local script = Studio.readback "Assistant-AnimationGenLink-tag"
+		expect(string.find(script, 'IsA("KeyframeSequence")', 1, true) ~= nil):toBe(true)
+	end)
+end)
+
 return nil

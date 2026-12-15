@@ -3,6 +3,10 @@
 Generate follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.12.0
+
+- Generate delivers Studio animations. `Studio.readback` reports a generated clip's length, looping and posed joints, `Studio.accept` checks the published animation against the brief's `seconds` and `joints`, and the accepted artifact names the animation as `content.clip.animation`.
+
 ## 0.11.1
 
 - `Studio.call` asks for `segmentation = "none"` when a mesh brief names no parts. Before, Studio split such a model into parts automatically. `Studio.accept` refuses a readback that came back in several parts for a brief that names none.
