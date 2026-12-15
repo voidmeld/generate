@@ -107,6 +107,30 @@ local function lookup(
 	return out
 end
 
+local function catalog(
+	entries: { { semanticId: string, address: string } },
+	delivered: { [string]: string }?
+): { [string]: string }
+	local out: { [string]: string } = {}
+	for id, address in delivered or {} do
+		out[id] = address
+	end
+	for _, entry in entries do
+		local id, address = entry.semanticId, entry.address
+		if not id:find "%S" then
+			error("Generate catalog requires a semantic ID", 2)
+		end
+		if not address:find "%S" then
+			error(`Generate catalog requires an address for {id}`, 2)
+		end
+		if out[id] ~= nil and out[id] ~= address then
+			error(`Generate catalog has conflicting addresses for {id}`, 2)
+		end
+		out[id] = address
+	end
+	return out
+end
+
 local function coverage(needs: { Need }, resolved: { [string]: string }): Coverage
 	local wanted: { [string]: boolean } = {}
 	local missing: { string } = {}
@@ -129,4 +153,4 @@ local function coverage(needs: { Need }, resolved: { [string]: string }): Covera
 	return { missing = missing, unused = unused }
 end
 
-return table.freeze { briefs = briefs, lookup = lookup, coverage = coverage }
+return table.freeze { briefs = briefs, lookup = lookup, catalog = catalog, coverage = coverage }
