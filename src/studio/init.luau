@@ -244,7 +244,9 @@ local function accept(brief: Types.Brief, made: Call, facts: Facts, job: Job): R
 	if #facts.parts == 0 then
 		return failure("facts", "the readback names no parts")
 	end
+	local available: { [string]: boolean } = {}
 	for _, part in facts.parts do
+		available[part.name] = true
 		local hasContent = false
 		for _, value in part.content do
 			if value ~= "" then
@@ -259,16 +261,16 @@ local function accept(brief: Types.Brief, made: Call, facts: Facts, job: Job): R
 	if expected.tool == "generate_mesh" and #named == 0 and #facts.parts > 1 then
 		return failure("parts", `Studio split a single-mesh brief into {#facts.parts} parts`)
 	end
+	table.sort(named)
 	for _, name in named do
-		local found = false
-		for _, part in facts.parts do
-			if part.name == name then
-				found = true
-			end
+		local key = name
+		if not available[key] and expected.tool == "generate_mesh" then
+			key = `{name}_geom`
 		end
-		if not found then
+		if not available[key] then
 			return failure("parts", `the readback has no part named {name}`)
 		end
+		available[key] = nil
 	end
 	local size = number3(brief.constraints.size)
 	if size then
