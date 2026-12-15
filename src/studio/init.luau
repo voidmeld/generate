@@ -301,6 +301,7 @@ local function accept(brief: Types.Brief, made: Call, facts: Facts, job: Job): R
 			end
 			metadata[`frame.{part.name}`] = table.concat(numbers, " ")
 		end
+		metadata[`size.{part.name}`] = string.format("%.3f %.3f %.3f", part.size[1], part.size[2], part.size[3])
 	end
 	return record(brief, made, facts, job, metadata)
 end

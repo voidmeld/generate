@@ -433,6 +433,7 @@ describe("Studio avatars", function()
 		end
 		expect(accepted.artifact.metadata["frame.Head"]):toBe "0.0000 2.5000 0.0000 1.0000 0.0000 0.0000 0.0000 1.0000 0.0000 0.0000 0.0000 1.0000"
 		expect(accepted.artifact.metadata["content.Head.surface"]):toBe "asset://image/Head"
+		expect(accepted.artifact.metadata["size.Head"]):toBe "1.000 1.000 1.000"
 	end)
 
 	it("reads a generated avatar back by its path", function()
