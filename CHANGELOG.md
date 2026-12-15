@@ -3,6 +3,10 @@
 Generate follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.13.1
+
+- An accepted Studio artifact records each part's size as `size.<part>` beside its frame, so a consumer can rebuild a multi-part result at its own scale.
+
 ## 0.13.0
 
 - Generate delivers Studio avatars. A `skinned-mesh` brief calls `generate_avatar`, `Studio.readbackAt` reads a result by its path, and each readback part records its frame relative to the root, which the accepted artifact names as `frame.<part>` beside each part's mesh and surface texture.
