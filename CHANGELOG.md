@@ -3,6 +3,10 @@
 Generate follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.14.0
+
+- Resolve existing assets alongside reviewed deliveries with `Generate.needs.catalog`. Conflicting addresses for the same semantic ID fail before rendering.
+
 ## 0.13.2
 
 - Studio accepts the `_geom` suffix on explicitly requested mesh parts and keeps the original readback names in artifact metadata.

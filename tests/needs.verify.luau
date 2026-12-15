@@ -45,6 +45,33 @@ describe("asset needs", function()
 		expect(clash.ok):toBe(false)
 	end)
 
+	it("resolves existing addresses alongside reviewed deliveries without changing their lookup", function()
+		local delivered = { ["town.thatch"] = "store://7" }
+		local resolved = Generate.needs.catalog({
+			{ semanticId = "town.roof.thatch", address = "store://987" },
+			{ semanticId = "town.thatch", address = "store://7" },
+		}, delivered)
+		expect(resolved["town.roof.thatch"]):toBe "store://987"
+		expect(Generate.needs.coverage(needs, resolved).missing):toEqual {}
+		expect(delivered):toEqual { ["town.thatch"] = "store://7" }
+	end)
+
+	it("refuses conflicting addresses and blank catalog fields", function()
+		local entry = { semanticId = "town.thatch", address = "store://8" }
+		expect(function()
+			Generate.needs.catalog({ entry }, { ["town.thatch"] = "store://7" })
+		end):toThrow "town.thatch"
+		expect(function()
+			Generate.needs.catalog { entry, { semanticId = "town.thatch", address = "store://9" } }
+		end):toThrow "town.thatch"
+		expect(function()
+			Generate.needs.catalog { { semanticId = "", address = "store://7" } }
+		end):toThrow "semantic ID"
+		expect(function()
+			Generate.needs.catalog { { semanticId = "town.thatch", address = "  " } }
+		end):toThrow "address"
+	end)
+
 	it("maps delivered entries to addresses and reports missing and unused assets", function()
 		local manifest: Generate.DeliveryManifest = {
 			schemaVersion = 1,

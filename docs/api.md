@@ -300,6 +300,7 @@ A scene or design lists the content it needs by semantic ID, for example with Co
 
 - `Generate.needs.briefs(needs, style)` returns `{ ok, briefs }`, with one `BriefDraft` per semantic ID in sorted order. Repeated needs merge: the brief keeps the largest size on each axis and every user, sorted, in `constraints`. The `style` names the brief `version`, the intent `role` and `style`, the delivery `target`, the review contract, and `kinds`, which maps each need kind to an asset kind. A kind the style does not map, or one ID needed as two kinds, refuses with a reason.
 - `Generate.needs.lookup(manifest, address)` returns `{ [semanticId]: string }`. `address(entry)` names where the consumer reads each delivered entry, such as an asset URI from its delivery records. A `nil` result leaves the ID out.
+- `Generate.needs.catalog(entries, delivered?)` copies an optional lookup from `Generate.needs.lookup` and adds existing assets. Each entry has a `semanticId` and an `address` string. Blank fields and conflicting addresses for the same ID raise an error. Repeat entries with identical addresses are safe. Use the result for coverage and rendering. An imported address carries no review decision and creates no delivery receipt.
 - `Generate.needs.coverage(needs, resolved)` returns sorted `missing` IDs, which are needed but not resolved, and `unused` IDs, which are resolved but not needed.
 
 ### `Generate.plan`
