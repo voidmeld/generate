@@ -19,7 +19,7 @@ release may change a public contract.
 
 ## 0.10.0
 
-- `src/checks/lint-rules/generate_boundaries` is a Lute lint rule for consumers that refuses literal delivery addresses in authored content; register it in a product's `lint.config.luau`.
+- `src/checks/lint-rules/generate_boundaries` is a Lute lint rule for consumers that refuses literal delivery addresses in authored content; register it in the consumer's `lint.config.luau`.
 
 ## 0.9.0
 
