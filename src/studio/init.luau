@@ -93,6 +93,13 @@ local function call(brief: Types.Brief): (Call?, string?)
 		return nil, `Studio generation has no tool for {brief.kind}`
 	end
 	local arguments: Arguments = { textPrompt = prompt(brief) }
+	local hint = brief.constraints.hintImage
+	if hint ~= nil then
+		if tool ~= "generate_mesh" or type(hint) ~= "string" or not hint:match "^IMAGEID_[%w_%-]+$" then
+			return nil, "hintImage requires a Studio mesh and an IMAGEID_ identifier"
+		end
+		arguments.hintImage = hint
+	end
 	if tool == "generate_mesh" then
 		local size = number3(brief.constraints.size)
 		if size then
@@ -232,7 +239,7 @@ local function accept(brief: Types.Brief, made: Call, facts: Facts, job: Job): R
 	if not expected then
 		return failure("call", problem or "the brief has no Studio call")
 	end
-	if expected.tool ~= made.tool or expected.arguments.textPrompt ~= made.arguments.textPrompt then
+	if expected.tool ~= made.tool or Generate.canonical(expected.arguments) ~= Generate.canonical(made.arguments) then
 		return failure("call", "the call that ran is not the call the brief makes")
 	end
 	if type(facts.studioVersion) ~= "string" or facts.studioVersion == "" then

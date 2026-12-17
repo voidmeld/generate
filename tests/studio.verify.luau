@@ -57,6 +57,24 @@ describe("Studio generation", function()
 		expect(parted.arguments.partNames):toBe "walls, roof"
 	end)
 
+	it("binds the Studio image and triangle budget to the mesh request", function()
+		local request = brief { hintImage = "IMAGEID_field-42", triangles = 2000 }
+		local made = assert((Studio.call(request)))
+		expect(made.arguments.hintImage):toBe "IMAGEID_field-42"
+		expect(Studio.accept(request, made, facts(), job).ok):toBe(true)
+		made.arguments.hintImage = "IMAGEID_other"
+		local changed = Studio.accept(request, made, facts(), job)
+		expect(if changed.ok then nil else changed.stage):toBe "call"
+		local plain = brief()
+		local altered = assert((Studio.call(plain)))
+		altered.arguments.maxTriangles = 3000
+		local result = Studio.accept(plain, altered, facts(), job)
+		expect(if result.ok then nil else result.stage):toBe "call"
+		for _, invalid in { "IMAGEID_", "file.png", "IMAGEID_a b", 123 } do
+			expect((Studio.call(brief { hintImage = invalid }))):toBeNil()
+		end
+	end)
+
 	it("matches segmented mesh names and preserves the native metadata keys", function()
 		local request = brief { parts = { "body", "roof" } }
 		local result = Studio.accept(
@@ -397,7 +415,8 @@ describe("Studio animation", function()
 			clipJob
 		)
 		expect(not long.ok and long.stage == "size"):toBe(true)
-		local armless = Studio.accept(clipBrief { joints = { "RightUpperArm" } }, call, clipFacts(), clipJob)
+		local required = clipBrief { joints = { "RightUpperArm" } }
+		local armless = Studio.accept(required, assert((Studio.call(required))), clipFacts(), clipJob)
 		expect(not armless.ok and armless.stage == "parts"):toBe(true)
 	end)
 
