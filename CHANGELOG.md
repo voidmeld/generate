@@ -3,6 +3,10 @@
 Generate follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.15.0
+
+- Studio mesh briefs accept a reference image through `constraints.hintImage`. Studio acceptance rejects changes to any requested argument, including the reference and triangle budget.
+
 ## 0.14.0
 
 - Resolve existing assets alongside reviewed deliveries with `Generate.needs.catalog`. Conflicting addresses for the same semantic ID fail before rendering.
