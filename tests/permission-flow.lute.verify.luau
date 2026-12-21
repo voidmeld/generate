@@ -388,9 +388,12 @@ describe("permission flow", function()
 		expect(unfinished.status):toBe "hold"
 		expect(unfinished.reason):toContain "batch terminal is unavailable"
 		late.state.refuseCreate = nil
+		local readsBefore = #late.requests
 		local finished = Flow.run(late.config, { "9001" })
 		expect(finished.status):toBe "complete"
 		expect(finished.sent):toBe(0)
+		expect(#late.requests):toBe(readsBefore)
+		expect(finished.authority):toBeNil()
 		expect(#late.patches):toBe(1)
 	end)
 
@@ -710,6 +713,91 @@ describe("permission flow recovery", function()
 		answer = { "9001" }
 		expect(run().status):toBe "complete"
 		expect(#w.patches):toBe(2)
+	end)
+
+	it("refuses a confirmed answer widened past an attempt that already ran", function()
+		for _, secondGranted in { false, true } do
+			local w = world()
+			local four = { "9001", "9002", "9003", "9004" }
+			w.config.chunkSize = 50
+			w.config.reconciled = always
+			local answer = { "9001", "9002" }
+			w.config.confirmed = function(path: string): { string }
+				local none: { string } = {}
+				return if string.find(path, "attempt-1.", 1, true) ~= nil then answer else none
+			end
+			w.state.patchStatus = 403
+			expect(Flow.run(w.config, four).status):toBe "hold"
+			if secondGranted then
+				w.state.patchStatus = 200
+				w.state.refuseCreate = string.sub(Flow.grantSet(sha256, four), 1, 16) .. ".terminal.json"
+			end
+			local second = Flow.run(w.config, four)
+			expect(second.status):toBe "hold"
+			expect(second.attempt):toBe(2)
+			expect(w.patches[#w.patches]):toEqual { "9003", "9004" }
+			w.state.patchStatus = 200
+			w.state.refuseCreate = nil
+			answer = four
+			local sends = #w.patches
+			local widened = Flow.run(w.config, four)
+			expect(widened.status):toBe "refused"
+			expect(widened.reason):toContain "the journal of attempt 2 holds more chunks than the assets pending in this call"
+			expect(widened.terminalPath):toBeNil()
+			expect(#w.patches):toBe(sends)
+			expect(w.files[Journal.stem(SCOPE, Flow.grantSet(sha256, four)) .. ".terminal.json"]):toBeNil()
+		end
+	end)
+
+	it("offers only held files to reconciled and stops a set at twenty attempts", function()
+		local w = world()
+		expect(Flow.run(w.config, { "9001" }).status):toBe "complete"
+		local offered: { string } = {}
+		w.config.reconciled = function(path)
+			table.insert(offered, path)
+			return true
+		end
+		expect(Flow.run(w.config, { "9002" }).status):toBe "complete"
+		expect(offered):toEqual {}
+
+		w.state.patchStatus = 403
+		local last = Flow.run(w.config, { "9003" })
+		for _ = 2, 20 do
+			last = Flow.run(w.config, { "9003" })
+		end
+		expect(last.status):toBe "hold"
+		expect(last.attempt):toBe(20)
+		expect(#w.patches):toBe(22)
+		for _, path in offered do
+			expect(string.match(path, "attempt%-%d+%.terminal%.json$")):toBeTruthy()
+		end
+		w.state.patchStatus = 200
+		local capped = Flow.run(w.config, { "9003" })
+		expect(capped.status):toBe "refused"
+		expect(capped.reason):toBe "the grant set reached 20 attempts; start a new source revision"
+		expect(capped.attempt):toBe(20)
+		expect(#w.patches):toBe(22)
+		w.config.confirmed = function(path: string): { string }
+			local none: { string } = {}
+			local all: { string } = { "9003" }
+			return if string.find(path, "attempt-20.", 1, true) ~= nil then all else none
+		end
+		local settled = Flow.run(w.config, { "9003" })
+		expect(settled.status):toBe "complete"
+		expect(settled.sent):toBe(0)
+		expect(#settled.reconciled):toBe(20)
+	end)
+
+	it("keeps a source apart from another source that extends its name", function()
+		local w = world()
+		w.state.patchStatus = 403
+		w.config.scope = { root = "grants", source = "revision-1.5", closure = SCOPE.closure }
+		expect(Flow.run(w.config, { "9001" }).status):toBe "hold"
+		w.state.patchStatus = 200
+		w.config.scope = { root = "grants", source = "revision-1", closure = SCOPE.closure }
+		expect(Flow.run(w.config, { "9001" }).status):toBe "complete"
+		w.config.scope = { root = "grants", source = "revision-1.5", closure = SCOPE.closure }
+		expect(Flow.run(w.config, { "9002" }).status):toBe "refused"
 	end)
 
 	it("refuses a chunk size that no longer matches the journal of an unfinished set", function()

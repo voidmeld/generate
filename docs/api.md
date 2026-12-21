@@ -1028,7 +1028,7 @@ The call runs these steps and stops at the first that refuses:
 1. It validates the configuration and orders the IDs with `Roblox.permissionGrant.chunks`. The grant set digest is the SHA-256 of the sorted IDs joined by newlines.
 2. If the batch terminal of this grant set exists, it sends nothing. It requires that row, every chunk receipt and every reconciled file to carry this contract, source, closure, universe and asset set, and to cover every asset exactly once. If a chunk of this set was attempted without a confirmed result and `reconciled` does not accept it, it returns `hold`.
 3. It scans the journal with `Roblox.permissionJournal.problem` across `scope.root` and `retained`.
-4. Otherwise it calls `Roblox.permissionGrant.subjectAuthority` and requires a bound decision.
+4. When a chunk is still to be sent, it calls `Roblox.permissionGrant.subjectAuthority` and requires a bound decision.
 5. It runs `Roblox.permissionBatch.run`. Each chunk gets a write-ahead row, one PATCH and a terminal row.
 6. It writes the batch terminal row with the chunk receipts and the authority receipt.
 7. With `holds`, it calls `Roblox.permissionHolds.verify` for the whole set.
@@ -1042,7 +1042,17 @@ The `PermissionFlowResult` has `status`, `reason`, `contract`, `universeId`, the
 | `refused` | The call stopped with no unconfirmed send: malformed input, an earlier attempt that forbids a batch, authority that is not bound, or a `check` refusal. | Fix the cause in `reason` and call again. Chunks already granted are kept. |
 | `hold` | A PATCH of this grant set was sent and has no confirmed, recorded result. A repeated call returns `hold` again and sends nothing until the chunk is reconciled. | [Recover from a hold](#recover-from-a-hold). |
 
-A chunk file is written once, and an attempt is never repeated: a retry is a new attempt with its own files, and only after a reconciliation. One source revision has one closure digest per root: a row of the same source with another closure refuses a new batch, so give a second closure its own root.
+A chunk file is written once, and an attempt is never repeated: a retry is a new attempt with its own files, and only after a reconciliation.
+
+The journal of one root binds a source to one closure, one universe, one contract and one chunk size. These changes refuse instead of granting, and each has one exit:
+
+| Change | Result | Do this instead |
+| --- | --- | --- |
+| The same asset set for another universe or under another contract, after `complete` | `refused`: the batch terminal is not a record of this universe or contract | Use another root for the other universe or contract. |
+| Another universe, contract or closure for a source that has journal files | `refused` for every set of that source | Use another root. |
+| A changed `chunkSize` | `refused` for every set of that source that is not already complete, because earlier chunk rows no longer match | Restore the earlier chunk size, or start a new source revision or root. |
+
+One source revision has one closure digest per root: a row of the same source with another closure refuses a new batch, so give a second closure its own root.
 
 #### Recover from a hold
 
@@ -1057,8 +1067,8 @@ The rerun starts the next attempt. It collects the assets still pending, the hel
 
 - `result.chunks` holds the grants that a service reply confirmed. `result.reconciled` holds one `PermissionFlowResolution` per resolved file, and its `grantedAssetIds` rest on the consumer's word alone. Pass `holds` whenever you use `confirmed`, so an observation checks those assets.
 - `confirmed` must give the same answer for a file on every call. The assets pending in an attempt are computed from it, and a call whose answer no longer matches that attempt's files is refused; nothing is sent.
-- Only a `HOLD` terminal or a write-ahead without a terminal is offered to `reconciled`. A journal file of this set that carries another contract, source, closure, universe, asset set, chunk size or pending list refuses the call.
-- A grant set stops at 20 attempts. Each attempt needs a reconciliation by a person, so a set that reaches the limit needs a new source revision and a look at why it keeps failing.
+- Only a `HOLD` terminal or a write-ahead without a terminal is offered to `reconciled`. A journal file of this set that carries another contract, source, closure, universe, asset set, chunk size or pending list refuses the call. So does a file of a later attempt that the answers of this call no longer lead to.
+- A grant set stops at 20 attempts: a set held on attempt 20 with assets still pending is refused, while one that `confirmed` settles in full completes. Each attempt needs a reconciliation by a person, so a set that reaches the limit needs a new source revision and a look at why it keeps failing.
 - Keep returning `true` for a resolved file on every later call. A call without it refuses the whole source again, because the held file is still in the journal.
 - When nothing is left pending, the rerun sends nothing and reads no authority. It writes the batch terminal row and returns `complete`.
 - The batch terminal row lists each resolved file under `reconciled`, with its attempt, chunk index, path, digest and `grantedAssetIds`. Those IDs are the consumer's statement; no chunk receipt backs them.
@@ -1152,7 +1162,7 @@ Every path starts with the stem `<root>/<source>.<first 16 hex digits of closure
 | Select the write-ahead and terminal files of one chunk | `Roblox.permissionJournal.attempts(chunkStem, paths)` returns two sorted lists. |
 | Find the first reason that forbids a new batch | `Roblox.permissionJournal.problem(scope, roots, policy, host)` returns a reason, or `nil`. |
 
-`problem` reads every journal file of the source under each root. A row must carry the policy's `contract`, a 64-digit `grantSetSha256`, a `patch` table and the status that matches its file name, at the exact path its content implies. A write-ahead file needs its terminal file. A `HOLD` terminal refuses a new batch until `host.reconciled(path, bytes)` accepts it. The `PermissionJournalPolicy` is `{ contract, completed, chunkSize }`.
+`problem` reads every journal file of the source under each root. A file belongs to the source when its name continues with the closure segment, so source `v1` does not read the files of source `v1.5`. A row must carry the policy's `contract`, a 64-digit `grantSetSha256`, a `patch` table and the status that matches its file name, at the exact path its content implies. A write-ahead file needs its terminal file. A `HOLD` terminal refuses a new batch until `host.reconciled(path, bytes)` accepts it. The `PermissionJournalPolicy` is `{ contract, completed, chunkSize }`.
 
 The `PermissionJournalHost` supplies `list(root)`, `read(path)`, `decode(bytes)`, `reconciled(path, bytes)` and `sourceMatches(row)`. With the optional `grantMatches(row)`, the scan also recomputes the ordered chunks from the row's `pendingAssetIds` or `grantAssetIds` and compares them with the recorded chunk.
 

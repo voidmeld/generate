@@ -480,6 +480,8 @@ local function run(config: Config, assetIds: { string }): Result
 	local pending = ordered
 	local round: { { string } } = chunks
 	local settled: { Grant.ChunkOutcome } = {}
+	local current: { Grant.ChunkOutcome } = {}
+	local unsent = false
 	while true do
 		local shape: Round = { count = #round, pending = pending }
 		local beyond = inspect(attempt, #round + 1, {}, nil)
@@ -552,22 +554,21 @@ local function run(config: Config, assetIds: { string }): Result
 			end
 		end
 		if not held then
+			current = granted
+			unsent = #unsettled > 0
 			break
 		end
 		for _, outcome in granted do
 			table.insert(settled, outcome)
 		end
-		attempt += 1
-		if attempt > MAX_ATTEMPTS then
-			return refuse(("the grant set reached %d attempts; start a new source revision"):format(MAX_ATTEMPTS))
-		end
 		table.sort(unsettled)
 		pending = unsettled
-		if #pending == 0 then
-			round = {}
-			break
+		if #pending > 0 and attempt >= MAX_ATTEMPTS then
+			result.attempt = attempt
+			return refuse(("the grant set reached %d attempts; start a new source revision"):format(MAX_ATTEMPTS))
 		end
-		round = Request.chunks(pending, chunkSize)
+		attempt += 1
+		round = if #pending == 0 then {} else Request.chunks(pending, chunkSize)
 	end
 	result.attempt = attempt
 
@@ -585,7 +586,12 @@ local function run(config: Config, assetIds: { string }): Result
 		read = store.read,
 		decode = readDecoded,
 		reconciled = function(path: string, bytes: string): boolean
-			return reconcile ~= nil and reconcile(path, bytes) == true
+			local record = decode(bytes)
+			local status = if record then record.status else nil
+			if reconcile == nil or (status ~= "HOLD" and status ~= "WRITE_AHEAD") then
+				return false
+			end
+			return reconcile(path, bytes) == true
 		end,
 		sourceMatches = function(row: unknown): boolean
 			return Wire.field(row, "source") == scope.source
@@ -610,7 +616,11 @@ local function run(config: Config, assetIds: { string }): Result
 		table.insert(result.chunks, outcome)
 	end
 	local authority: Grant.AuthorityReceipt? = nil
-	if #round > 0 then
+	if not unsent then
+		for _, outcome in current do
+			table.insert(result.chunks, outcome)
+		end
+	else
 		local receipt, authorityReason = Grant.subjectAuthority({
 			send = config.send,
 			decode = config.decode,
