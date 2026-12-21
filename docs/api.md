@@ -1014,7 +1014,7 @@ The `PermissionFlowConfig` has:
 | `send`, `decode`, `encode` | The authorized transport and the JSON codec. `encode` must be deterministic; `Generate.orderedJson.value` is. |
 | `sha256` | Returns 64 lowercase hex digits. |
 | `store` | A [`PermissionStore`](#journal-store) that keeps each record once. |
-| `scope` | The [`PermissionJournalScope`](#permission-journal): retention root, source revision and closure digest. The source is one path segment of letters, digits, dots, underscores and hyphens. |
+| `scope` | The [`PermissionJournalScope`](#permission-journal): retention root, source revision and closure digest. The source is one path segment of letters, digits, underscores and hyphens. A dot is refused, because journal files are found by the prefix `<source>.` and a dotted source would read the files of a shorter one. |
 | `retained` | Optional. Other retention roots whose earlier attempts also count. |
 | `chunkSize` | Optional, at most `50`, the default. Keep it constant for one source, because earlier rows are checked against it. |
 | `holds` | Optional. The [observation](#permission-observation) to check once the grant is recorded. A reader without `read` or `source` refuses the call before any send. |
@@ -1162,7 +1162,7 @@ Every path starts with the stem `<root>/<source>.<first 16 hex digits of closure
 | Select the write-ahead and terminal files of one chunk | `Roblox.permissionJournal.attempts(chunkStem, paths)` returns two sorted lists. |
 | Find the first reason that forbids a new batch | `Roblox.permissionJournal.problem(scope, roots, policy, host)` returns a reason, or `nil`. |
 
-`problem` reads every journal file of the source under each root. A file belongs to the source when its name continues with the closure segment, so source `v1` does not read the files of source `v1.5`. A row must carry the policy's `contract`, a 64-digit `grantSetSha256`, a `patch` table and the status that matches its file name, at the exact path its content implies. A write-ahead file needs its terminal file. A `HOLD` terminal refuses a new batch until `host.reconciled(path, bytes)` accepts it. The `PermissionJournalPolicy` is `{ contract, completed, chunkSize }`.
+`problem` reads every journal file of the source under each root. It selects them by the prefix `<root>/<source>.`, so keep a dot out of a source name: source `v1` would read the files of source `v1.5`. A row must carry the policy's `contract`, a 64-digit `grantSetSha256`, a `patch` table and the status that matches its file name, at the exact path its content implies. A write-ahead file needs its terminal file. A `HOLD` terminal refuses a new batch until `host.reconciled(path, bytes)` accepts it. The `PermissionJournalPolicy` is `{ contract, completed, chunkSize }`.
 
 The `PermissionJournalHost` supplies `list(root)`, `read(path)`, `decode(bytes)`, `reconciled(path, bytes)` and `sourceMatches(row)`. With the optional `grantMatches(row)`, the scan also recomputes the ordered chunks from the row's `pendingAssetIds` or `grantAssetIds` and compares them with the recorded chunk.
 

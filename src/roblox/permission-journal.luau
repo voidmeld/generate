@@ -163,10 +163,6 @@ function Journal.problem(scope: Scope, roots: { string }, policy: Policy, host: 
 			if path:sub(1, #prefix) ~= prefix then
 				continue
 			end
-			local segment = path:sub(#prefix + 1):match "^([^.]*)%."
-			if segment == nil or #segment ~= #scope.closure:sub(1, 16) then
-				continue
-			end
 			local ahead = path:match "%.write%-ahead%.json$" ~= nil
 			if ahead or path:match "%.terminal%.json$" then
 				local problem = check(rooted, policy, host, path, ahead)

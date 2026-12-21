@@ -133,8 +133,9 @@ local function invalid(config: Config): string?
 	then
 		return "the journal scope needs a root, a source and a lowercase hex closure digest"
 	end
-	if string.match(scope.source, "^[%w%._%-]+$") == nil or string.find(scope.source, "..", 1, true) ~= nil then
-		return "the journal source may hold only letters, digits, dots, underscores and hyphens, and no double dot"
+	if string.match(scope.source, "^[%w_%-]+$") == nil then
+		return "the journal source may hold only letters, digits, underscores and hyphens; "
+			.. "a dot would let one source read the files of another"
 	end
 	return nil
 end

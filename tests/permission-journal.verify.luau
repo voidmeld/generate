@@ -78,6 +78,33 @@ describe("retained permission journal", function()
 		end
 		expect(problem()):toEqual "chunk has a write-ahead without a terminal outcome; retry refused"
 	end)
+	it("reads every file under the source prefix, whatever the closure looks like", function()
+		for _, closure in { "1.2.3", "v9" } do
+			local dotted = { root = scope.root, source = scope.source, closure = closure }
+			local term = Journal.chunk(dotted, hash, 1) .. ".attempt-1.terminal.json"
+			local host: Journal.Host = {
+				list = function()
+					return { term }
+				end,
+				read = function()
+					return "receipt"
+				end,
+				decode = function()
+					return { status = "HOLD", chunk = { index = 1 } }
+				end,
+				sourceMatches = function()
+					return true
+				end,
+				reconciled = function()
+					return false
+				end,
+			}
+			local seen =
+				{ root = scope.root, source = scope.source, closure = if closure == "v9" then "v10" else closure }
+			expect(Journal.problem(seen, { scope.root }, policy, host)):toEqual "chunk was attempted; retry refused: 1"
+		end
+	end)
+
 	it("accepts a valid receipt kept in a secondary retention root", function()
 		local retained = "retained/test.v1"
 		local moved = { root = retained, source = scope.source, closure = scope.closure }

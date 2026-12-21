@@ -788,18 +788,6 @@ describe("permission flow recovery", function()
 		expect(#settled.reconciled):toBe(20)
 	end)
 
-	it("keeps a source apart from another source that extends its name", function()
-		local w = world()
-		w.state.patchStatus = 403
-		w.config.scope = { root = "grants", source = "revision-1.5", closure = SCOPE.closure }
-		expect(Flow.run(w.config, { "9001" }).status):toBe "hold"
-		w.state.patchStatus = 200
-		w.config.scope = { root = "grants", source = "revision-1", closure = SCOPE.closure }
-		expect(Flow.run(w.config, { "9001" }).status):toBe "complete"
-		w.config.scope = { root = "grants", source = "revision-1.5", closure = SCOPE.closure }
-		expect(Flow.run(w.config, { "9002" }).status):toBe "refused"
-	end)
-
 	it("refuses a chunk size that no longer matches the journal of an unfinished set", function()
 		local w = world()
 		w.state.patchStatus = 403
@@ -857,14 +845,19 @@ describe("permission flow inputs", function()
 	end)
 
 	it("keeps the journal source to one plain path segment", function()
-		for _, source in { "..\\x", "a..b", "a b", "a/b", "" } do
+		for _, source in { "..\\x", "a..b", "a b", "a/b", "revision-1.5", "v1.2_rc-3" } do
 			local w = world()
 			w.config.scope = { root = "grants", source = source, closure = SCOPE.closure }
-			expect(Flow.run(w.config, { "9001" }).status):toBe "refused"
+			local refused = Flow.run(w.config, { "9001" })
+			expect(refused.status):toBe "refused"
+			expect(refused.reason):toContain "only letters, digits, underscores and hyphens"
 			expect(#w.requests):toBe(0)
 		end
+		local empty = world()
+		empty.config.scope = { root = "grants", source = "", closure = SCOPE.closure }
+		expect(Flow.run(empty.config, { "9001" }).status):toBe "refused"
 		local plain = world()
-		plain.config.scope = { root = "grants", source = "v1.2_rc-3", closure = SCOPE.closure }
+		plain.config.scope = { root = "grants", source = "v1_2_rc-3", closure = SCOPE.closure }
 		expect(Flow.run(plain.config, { "9001" }).status):toBe "complete"
 	end)
 
