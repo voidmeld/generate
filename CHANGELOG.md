@@ -8,6 +8,7 @@ release may change a public contract.
 - `Roblox.grantProofs`, `Roblox.permissionBatch`, `Roblox.permissionJournal`, `Roblox.projectMounts`, `Roblox.projectSnapshot` and `Roblox.snapshotModules` are exported from the Roblox root with their types. Their file paths stay supported.
 - `Image.metrics` exports the tiling, seam, opacity, layout, lighting and resampling measurements for texture acceptance.
 - `Generate.orderedJson` is exported from the core root. `Generate.orderedJson.value` renders any plain data value with sorted keys.
+- `Roblox.assetAudit.referenceViolations` accepts `config.fields`, which maps each audited role to the field name in the consumer's manifest. `Roblox.assetAudit.FIELDS` lists the defaults, and a call without `fields` behaves as before.
 - The package metadata lists the `Mesh`, `Blender` and `Studio` exports, and the gate checks their documentation.
 - The API reference describes every public call. New pages cover [credentials](docs/credentials.md), [rights policy](docs/rights.md), [permissions](docs/permissions.md) and [diagnosis](docs/lint.md).
 - Seven examples run the image provider, mesh, Blender, Studio, delivery, permission and needs paths with fakes.

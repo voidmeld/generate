@@ -17,6 +17,7 @@ local SnapshotModules = require "./roblox/snapshot-modules"
 
 export type AssetAuditFiles = AssetAudit.Files
 export type AssetAuditConfig = AssetAudit.Config
+export type AssetAuditFields = AssetAudit.Fields
 export type AssetAuditInput = AssetAudit.Input
 export type AssetAuditReference = AssetAudit.Reference
 export type AssetAuditModel = AssetAudit.Model

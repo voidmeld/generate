@@ -35,6 +35,24 @@ export type Model = {
 	[string]: unknown,
 }
 
+export type Fields = {
+	sourcePath: string?,
+	sourceDigest: string?,
+	promptPath: string?,
+	prompt: string?,
+	promptDigest: string?,
+	verdictIds: string?,
+	imageAssetId: string?,
+	rightsBasis: string?,
+	disposition: string?,
+	referenceDigest: string?,
+	referenceImageAssetId: string?,
+	modelPromptDigest: string?,
+	comparisonReceipt: string?,
+	modelUuid: string?,
+	modelAssetId: string?,
+}
+
 export type Config = {
 	referenceSection: string,
 	modelSection: string,
@@ -43,6 +61,7 @@ export type Config = {
 	eligibilityFields: { string },
 	requiredReferenceFields: { string }?,
 	receiptFields: { string }?,
+	fields: Fields?,
 }
 
 export type Input = {
@@ -51,6 +70,24 @@ export type Input = {
 	digest: (bytes: string) -> string,
 	references: { [string]: Reference },
 	models: { [string]: Model },
+}
+
+local FIELDS: { [string]: string } = {
+	sourcePath = "committed_source_path",
+	sourceDigest = "source_sha256",
+	promptPath = "prompt_path",
+	prompt = "prompt",
+	promptDigest = "prompt_sha256",
+	verdictIds = "reviewer_verdict_ids",
+	imageAssetId = "image_asset_id",
+	rightsBasis = "rights_basis",
+	disposition = "disposition",
+	referenceDigest = "reference_sha256",
+	referenceImageAssetId = "reference_image_asset_id",
+	modelPromptDigest = "model_prompt_sha256",
+	comparisonReceipt = "comparison_verdict_receipt",
+	modelUuid = "model_uuid",
+	modelAssetId = "durable_model_asset_id",
 }
 
 local DEFAULT_REQUIRED_REFERENCE_FIELDS: { string } = {
@@ -114,7 +151,42 @@ local function validInput(input: Input): boolean
 		and type(input.models) == "table"
 end
 
-local function referenceViolations(input: Input): { string }
+local function text(value: unknown): string?
+	return if type(value) == "string" and value ~= "" then value else nil
+end
+
+local function fieldNames(fields: unknown): { [string]: string }
+	local names: { [string]: string } = table.clone(FIELDS)
+	if fields == nil then
+		return names
+	end
+	if type(fields) ~= "table" then
+		error("Generate asset audit fields must map a role to a manifest field name", 3)
+	end
+	for role, name in fields do
+		if type(role) ~= "string" or FIELDS[role] == nil or type(name) ~= "string" or name == "" then
+			error(("Generate asset audit fields names unknown role or empty field %q"):format(tostring(role)), 3)
+		end
+		names[role] = name
+	end
+	local taken: { [string]: string } = {}
+	for role, name in names do
+		local model = role == "referenceDigest"
+			or role == "referenceImageAssetId"
+			or role == "modelPromptDigest"
+			or role == "comparisonReceipt"
+			or role == "modelUuid"
+			or role == "modelAssetId"
+		local key = (if model then "model:" else "reference:") .. name
+		if taken[key] ~= nil then
+			error(("Generate asset audit fields map %s and %s to the same field %q"):format(taken[key], role, name), 3)
+		end
+		taken[key] = role
+	end
+	return names
+end
+
+local function violations(input: Input): { string }
 	if not validInput(input) then
 		error("Generate asset audit requires a config, file reader, digest, and both row tables", 2)
 	end
@@ -123,10 +195,15 @@ local function referenceViolations(input: Input): { string }
 	local digest = input.digest
 	local referenceLabel = config.referenceSection
 	local modelLabel = config.modelSection
-	local requiredFields = config.requiredReferenceFields or DEFAULT_REQUIRED_REFERENCE_FIELDS
-	local receiptFields = config.receiptFields or DEFAULT_RECEIPT_FIELDS
+	local F = fieldNames(config.fields)
+	local mappedFields: { string } = { F.sourcePath, F.sourceDigest, F.promptDigest, F.rightsBasis, F.disposition }
+	local noFields: { string } = {}
+	local requiredFields: { string } = config.requiredReferenceFields
+		or (if config.fields == nil then DEFAULT_REQUIRED_REFERENCE_FIELDS else mappedFields)
+	local receiptFields: { string } = config.receiptFields
+		or (if config.fields == nil then DEFAULT_RECEIPT_FIELDS else noFields)
 
-	local violations: { string } = {}
+	local found: { string } = {}
 	local seenOriginalHashes: { [string]: string } = {}
 	local seenImageIds: { [number]: string } = {}
 	local knownOriginalHashes: { [string]: true } = {}
@@ -136,29 +213,32 @@ local function referenceViolations(input: Input): { string }
 	local linkedImageIds: { [number]: true } = {}
 
 	local function referenceViolation(name: string, tail: string)
-		table.insert(violations, ('%s["%s"] %s'):format(referenceLabel, name, tail))
+		table.insert(found, ('%s["%s"] %s'):format(referenceLabel, name, tail))
 	end
 
 	local function modelViolation(name: string, tail: string)
-		table.insert(violations, ('%s["%s"] %s'):format(modelLabel, name, tail))
+		table.insert(found, ('%s["%s"] %s'):format(modelLabel, name, tail))
 	end
 
 	for name, reference in input.references do
-		local imageId = positiveId(reference.image_asset_id)
+		local imageId = positiveId(reference[F.imageAssetId])
+		local sourcePath, sourceDigest = reference[F.sourcePath], reference[F.sourceDigest]
+		local promptPath, prompt, promptDigest =
+			text(reference[F.promptPath]), text(reference[F.prompt]), reference[F.promptDigest]
 		for _, field in requiredFields do
-			if type(reference[field]) ~= "string" or reference[field] == "" then
+			if text(reference[field]) == nil then
 				referenceViolation(name, "missing " .. field)
 			end
 		end
 		if not imageId then
-			referenceViolation(name, "missing image_asset_id")
+			referenceViolation(name, "missing " .. F.imageAssetId)
 		end
-		if not nonEmptyStringList(reference.reviewer_verdict_ids) then
-			referenceViolation(name, "missing reviewer_verdict_ids")
+		if not nonEmptyStringList(reference[F.verdictIds]) then
+			referenceViolation(name, "missing " .. F.verdictIds)
 		end
 		for _, receiptField in receiptFields do
-			local receipt = reference[receiptField]
-			if type(receipt) == "string" and receipt ~= "" then
+			local receipt = text(reference[receiptField])
+			if receipt ~= nil then
 				if hiddenPath(receipt) then
 					referenceViolation(name, ("%s is a hidden path at %s"):format(receiptField, receipt))
 				end
@@ -167,44 +247,32 @@ local function referenceViolations(input: Input): { string }
 				end
 			end
 		end
-		if type(reference.committed_source_path) == "string" and type(reference.source_sha256) == "string" then
-			local committedPath = reference.committed_source_path
-			if not files.exists(committedPath) then
-				referenceViolation(name, "original missing at " .. committedPath)
-			elseif digest(files.read(committedPath)) ~= reference.source_sha256 then
+		if type(sourcePath) == "string" and type(sourceDigest) == "string" then
+			if not files.exists(sourcePath) then
+				referenceViolation(name, "original missing at " .. sourcePath)
+			elseif digest(files.read(sourcePath)) ~= sourceDigest then
 				referenceViolation(name, "original hash drift")
 			end
-			local first = seenOriginalHashes[reference.source_sha256]
+			local first = seenOriginalHashes[sourceDigest]
 			if first ~= nil then
 				referenceViolation(name, ('duplicates original identity of %s["%s"]'):format(referenceLabel, first))
 			else
-				seenOriginalHashes[reference.source_sha256] = name
+				seenOriginalHashes[sourceDigest] = name
 			end
-			knownOriginalHashes[reference.source_sha256] = true
+			knownOriginalHashes[sourceDigest] = true
 		end
-		local hasPromptPath = type(reference.prompt_path) == "string" and reference.prompt_path ~= ""
-		local hasInlinePrompt = type(reference.prompt) == "string" and reference.prompt ~= ""
-		if not hasPromptPath and not hasInlinePrompt then
-			referenceViolation(name, "missing prompt_path or prompt")
+		if promptPath == nil and prompt == nil then
+			referenceViolation(name, ("missing %s or %s"):format(F.promptPath, F.prompt))
 		end
-		if
-			type(reference.prompt_path) == "string"
-			and reference.prompt_path ~= ""
-			and type(reference.prompt_sha256) == "string"
-		then
-			local promptPath = reference.prompt_path
+		if promptPath ~= nil and type(promptDigest) == "string" then
 			if not files.exists(promptPath) then
 				referenceViolation(name, "prompt missing at " .. promptPath)
-			elseif digest(files.read(promptPath)) ~= reference.prompt_sha256 then
+			elseif digest(files.read(promptPath)) ~= promptDigest then
 				referenceViolation(name, "prompt hash drift")
 			end
 		end
-		if
-			type(reference.prompt) == "string"
-			and reference.prompt ~= ""
-			and type(reference.prompt_sha256) == "string"
-		then
-			if digest(reference.prompt) ~= reference.prompt_sha256 then
+		if prompt ~= nil and type(promptDigest) == "string" then
+			if digest(prompt) ~= promptDigest then
 				referenceViolation(name, "inline prompt hash drift")
 			end
 		end
@@ -217,9 +285,8 @@ local function referenceViolations(input: Input): { string }
 			end
 			knownImageIds[imageId] = true
 		end
-		if type(reference.source_sha256) == "string" and imageId then
-			local pair = reference.source_sha256 .. "|" .. tostring(reference.image_asset_id)
-			knownReferencePairs[pair] = name
+		if type(sourceDigest) == "string" and imageId then
+			knownReferencePairs[sourceDigest .. "|" .. tostring(imageId)] = name
 		end
 		local eligible = false
 		for _, field in config.eligibilityFields do
@@ -230,8 +297,8 @@ local function referenceViolations(input: Input): { string }
 		if
 			eligible
 			and (
-				reference.disposition ~= config.terminalDisposition
-				or reference.rights_basis ~= config.ownedProvenance
+				reference[F.disposition] ~= config.terminalDisposition
+				or reference[F.rightsBasis] ~= config.ownedProvenance
 			)
 		then
 			referenceViolation(name, "grants eligibility without the terminal disposition and owned rights")
@@ -240,48 +307,50 @@ local function referenceViolations(input: Input): { string }
 
 	local seenModels: { [string]: string } = {}
 	for name, model in input.models do
-		local imageId = positiveId(model.reference_image_asset_id)
-		if type(model.reference_sha256) ~= "string" or model.reference_sha256 == "" then
-			modelViolation(name, "missing reference_sha256 reverse link")
+		local imageId = positiveId(model[F.referenceImageAssetId])
+		local referenceDigest = text(model[F.referenceDigest])
+		if referenceDigest == nil then
+			modelViolation(name, ("missing %s reverse link"):format(F.referenceDigest))
 		else
-			linkedOriginalHashes[model.reference_sha256] = true
-			if not knownOriginalHashes[model.reference_sha256] then
-				modelViolation(name, "reference_sha256 does not resolve to a reference image")
+			linkedOriginalHashes[referenceDigest] = true
+			if not knownOriginalHashes[referenceDigest] then
+				modelViolation(name, F.referenceDigest .. " does not resolve to a reference image")
 			end
 		end
 		if not imageId then
-			modelViolation(name, "missing reference_image_asset_id reverse link")
+			modelViolation(name, ("missing %s reverse link"):format(F.referenceImageAssetId))
 		else
 			linkedImageIds[imageId] = true
 			if not knownImageIds[imageId] then
-				modelViolation(name, "reference_image_asset_id does not resolve to a reference image")
+				modelViolation(name, F.referenceImageAssetId .. " does not resolve to a reference image")
 			end
 		end
-		if type(model.reference_sha256) == "string" and imageId then
-			local pair = model.reference_sha256 .. "|" .. tostring(model.reference_image_asset_id)
-			if knownReferencePairs[pair] == nil then
+		local linkedDigest = model[F.referenceDigest]
+		if type(linkedDigest) == "string" and imageId then
+			if knownReferencePairs[linkedDigest .. "|" .. tostring(imageId)] == nil then
 				modelViolation(name, "reference SHA/Image ID pair does not resolve to one reference image")
 			end
 		end
-		if type(model.model_prompt_sha256) ~= "string" or model.model_prompt_sha256 == "" then
-			modelViolation(name, "missing model_prompt_sha256")
+		if text(model[F.modelPromptDigest]) == nil then
+			modelViolation(name, "missing " .. F.modelPromptDigest)
 		end
-		if type(model.comparison_verdict_receipt) ~= "string" or model.comparison_verdict_receipt == "" then
-			modelViolation(name, "missing comparison_verdict_receipt")
-		elseif not files.exists(model.comparison_verdict_receipt) then
-			modelViolation(name, "comparison_verdict_receipt missing at " .. model.comparison_verdict_receipt)
+		local comparison = text(model[F.comparisonReceipt])
+		if comparison == nil then
+			modelViolation(name, "missing " .. F.comparisonReceipt)
+		elseif not files.exists(comparison) then
+			modelViolation(name, ("%s missing at %s"):format(F.comparisonReceipt, comparison))
 		end
-		local hasUuid = type(model.model_uuid) == "string" and model.model_uuid ~= ""
-		local hasDurableId = positiveId(model.durable_model_asset_id)
-		if not hasUuid and not hasDurableId then
-			modelViolation(name, "missing model_uuid/durable_model_asset_id")
+		local uuid = text(model[F.modelUuid])
+		local durableId = positiveId(model[F.modelAssetId])
+		if uuid == nil and not durableId then
+			modelViolation(name, ("missing %s/%s"):format(F.modelUuid, F.modelAssetId))
 		else
 			local identities: { string } = {}
-			if type(model.model_uuid) == "string" and model.model_uuid ~= "" then
-				table.insert(identities, model.model_uuid)
+			if uuid ~= nil then
+				table.insert(identities, uuid)
 			end
-			if hasDurableId then
-				table.insert(identities, tostring(model.durable_model_asset_id))
+			if durableId then
+				table.insert(identities, tostring(durableId))
 			end
 			for _, identity in identities do
 				local first = seenModels[identity]
@@ -295,9 +364,10 @@ local function referenceViolations(input: Input): { string }
 	end
 
 	for name, reference in input.references do
-		local imageId = positiveId(reference.image_asset_id)
-		if reference.disposition == config.terminalDisposition then
-			if type(reference.source_sha256) ~= "string" or not linkedOriginalHashes[reference.source_sha256] then
+		local imageId = positiveId(reference[F.imageAssetId])
+		local sourceDigest = reference[F.sourceDigest]
+		if reference[F.disposition] == config.terminalDisposition then
+			if type(sourceDigest) ~= "string" or not linkedOriginalHashes[sourceDigest] then
 				referenceViolation(name, "missing conditioned-model reverse link by original SHA")
 			end
 			if not imageId or not linkedImageIds[imageId] then
@@ -306,10 +376,11 @@ local function referenceViolations(input: Input): { string }
 		end
 	end
 
-	table.sort(violations)
-	return violations
+	table.sort(found)
+	return found
 end
 
 return {
-	referenceViolations = referenceViolations,
+	FIELDS = table.freeze(table.clone(FIELDS)),
+	referenceViolations = violations,
 }

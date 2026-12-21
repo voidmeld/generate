@@ -244,6 +244,7 @@ A Lute tool cannot call an MCP server, so the agent makes each call. Generate de
 Public types (definitions in [package source](../src/roblox/init.luau)):
 - `Roblox.AssetAuditFiles`
 - `Roblox.AssetAuditConfig`
+- `Roblox.AssetAuditFields`
 - `Roblox.AssetAuditInput`
 - `Roblox.AssetAuditReference`
 - `Roblox.AssetAuditModel`
@@ -799,16 +800,52 @@ Readback retries only HTTP 429 and 503, within `maxRetries`. A rate-limit reset 
 
 ### Asset audit
 
-`Roblox.assetAudit.referenceViolations(input)` lists the violations of a manifest. It checks that each reference row carries the required fields, a committed original with the recorded digest, a recorded readback and one reviewer verdict.
-It also checks that each model row resolves to exactly one reference by SHA-256 and image asset ID.
-The `config` may name `requiredReferenceFields` and `receiptFields`. Without them, the audit requires these reference fields:
+`Roblox.assetAudit.referenceViolations(input)` lists the violations of a manifest that links generated reference images to the models conditioned on them. It returns sorted text, one line per violation, and an empty list for a closed manifest.
 
-- `committed_source_path`, `source_sha256` and `prompt_sha256`
-- `lineage_path`, `reviewer_verdict_receipt` and `reviewer_verdict_anchor`
-- `image_readback_receipt`, `subject`, `family` and `group`
-- `rights_basis` and `disposition`
+The `input` has `config`, `files` with `read` and `exists`, a `digest` function, and the `references` and `models` rows by name. The audit checks that:
 
-It checks receipt fields `lineage_path`, `reviewer_verdict_receipt` and `image_readback_receipt`.
+- each reference row carries the required fields, an image asset ID and a list of reviewer verdict IDs;
+- its committed original exists and matches the recorded digest, and no two rows share an original or an image;
+- its prompt, a file or inline text, matches the recorded prompt digest;
+- each receipt field names an existing path that is not hidden;
+- a row that sets an eligibility field has the terminal disposition and the owned rights basis;
+- each model row resolves to exactly one reference by digest and image asset ID, names a prompt digest, an existing comparison receipt and a UUID or asset ID, and shares no identity with another model;
+- each reference with the terminal disposition has a model that links back to it.
+
+The `config` names `referenceSection` and `modelSection`, the labels used in violation text, plus `terminalDisposition`, `ownedProvenance` and `eligibilityFields`.
+
+#### Manifest field names
+
+`config.fields` maps each role the audit reads to the field name in your manifest. `Roblox.assetAudit.FIELDS` holds the default names. An `AssetAuditFields` may name any subset; an unknown role, an empty name or two roles of one row on the same field raises.
+
+| Role | Default field | Row |
+| --- | --- | --- |
+| `sourcePath`, `sourceDigest` | `committed_source_path`, `source_sha256` | Reference |
+| `promptPath`, `prompt`, `promptDigest` | `prompt_path`, `prompt`, `prompt_sha256` | Reference |
+| `verdictIds`, `imageAssetId` | `reviewer_verdict_ids`, `image_asset_id` | Reference |
+| `rightsBasis`, `disposition` | `rights_basis`, `disposition` | Reference |
+| `referenceDigest`, `referenceImageAssetId` | `reference_sha256`, `reference_image_asset_id` | Model |
+| `modelPromptDigest`, `comparisonReceipt` | `model_prompt_sha256`, `comparison_verdict_receipt` | Model |
+| `modelUuid`, `modelAssetId` | `model_uuid`, `durable_model_asset_id` | Model |
+
+`config.requiredReferenceFields` lists the text fields every reference must carry, and `config.receiptFields` lists the fields that hold receipt paths.
+
+- With `fields`, the required fields default to the mapped source path, source digest, prompt digest, rights basis and disposition, and no receipt field is checked unless you list it.
+- Without `fields`, the audit keeps its original defaults. It requires `committed_source_path`, `source_sha256`, `prompt_sha256`, `lineage_path`, `reviewer_verdict_receipt`, `reviewer_verdict_anchor`, `image_readback_receipt`, `subject`, `family`, `group`, `rights_basis` and `disposition`. It checks the receipt fields `lineage_path`, `reviewer_verdict_receipt` and `image_readback_receipt`.
+
+```luau
+local violations = Roblox.assetAudit.referenceViolations {
+	config = {
+		referenceSection = "images", modelSection = "meshes",
+		terminalDisposition = "shipped", ownedProvenance = "ours", eligibilityFields = { "usable" },
+		fields = { sourcePath = "originalPath", sourceDigest = "originalSha256", imageAssetId = "imageId" },
+		receiptFields = { "readbackReceipt" },
+	},
+	files = files, digest = sha256, references = manifest.images, models = manifest.meshes,
+}
+```
+
+A violation names its section, row and field with the configured names.
 
 ### Binary instance files
 
