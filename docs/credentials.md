@@ -54,4 +54,4 @@ local credential = {
 }
 ```
 
-A brief or destination names a credential by `credentialName` only. Generate refuses a secret-shaped key such as `apiKey`, `token` or `password` anywhere in a brief, a descriptor, rights facts or provider parameters.
+A destination names a credential by `credentialName` only. Generate refuses a secret-shaped key such as `apiKey`, `token` or `password` at any depth of these records: brief constraints and metadata, plan stage parameters, a destination descriptor, rights facts, a derivation environment, a review capture environment and provider request parameters.

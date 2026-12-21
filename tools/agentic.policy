@@ -44,7 +44,12 @@ target src/image/init.luau
 target tests/image-lane.lute.verify.luau
 target src/roblox/init.luau
 target tests/roblox-destination.verify.luau
-target tests/permission-batch.lute.verify.luau
+target tests/permission-flow.lute.verify.luau
+target src/roblox/permission-flow.luau
+target src/roblox/asset-closure.luau
+target tests/asset-closure.verify.luau
+target src/audio/init.luau
+target tests/audio.verify.luau
 target src/checks/lint-rules/generate_boundaries.luau
 target tests/consumer-lint.lute.verify.luau
 doc .github/pull_request_template.md

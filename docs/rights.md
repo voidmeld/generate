@@ -61,14 +61,16 @@ assert(#faults == 0, faults[1])
 
 ## Parent lineage
 
-`requireParentLineage` defaults to `true`. An artifact whose origin is not `original` must then name its parents. Set it to `false` only for content whose history you accept as unrecorded.
+A derivation's origin is `original`, `derived` or `imported`. `Generate.derivation` always raises for a `derived` artifact that names no parent.
+
+`requireParentLineage` defaults to `true`. An `imported` artifact must then name its parents too. Set it to `false` only for imported content whose history you accept as unrecorded.
 
 A derived artifact cannot claim more than its parents:
 
 | Fault | Cause |
 | --- | --- |
 | `carries no derivation record` | The brief requires lineage or facts and the artifact has no derivation. |
-| `declares <origin> origin without parent lineage` | A derived or imported artifact names no parent. |
+| `declares imported origin without parent lineage` | An imported artifact names no parent while the brief requires lineage. |
 | `has unknown-history rights fact` | A required fact is unknown on the artifact. |
 | `claims rights fact ... that its parent ... does not carry` | The child states a fact that a recorded parent leaves unknown. |
 | `rights fact ... contradicts its parent` | The child and a recorded parent state different values. |

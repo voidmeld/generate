@@ -9,7 +9,7 @@ A refused request names its cause in the error text or the returned `reason`. Fi
 | The refusal says | Cause | Owner |
 | --- | --- | --- |
 | `Generate brief ...` | The brief draft is malformed: an unsupported `kind`, a missing contract, a duplicate view or an unknown rights fact. | [Briefs](api.md#generatebrief) |
-| `contains secret-shaped key` | A brief, descriptor, rights record or provider request carries a key such as `token`. | [Credentials](credentials.md#credential-records) |
+| `contains secret-shaped key` | A checked record carries a key such as `token`. The owner lists the checked records. | [Credentials](credentials.md#credential-records) |
 | `Generate plan ...` or `Generate mutation stage ...` | A stage depends on a later stage, or a mutation declares no rollback. | [Plans](api.md#generateplan) |
 | `Generate manifest ...` | The receipt is not accepted, changed after the run, or an artifact lacks an approval bound to its digest. | [Receipts](api.md#generatereceipt) |
 | `unknown-history rights fact` or `without parent lineage` | A required rights fact or parent is missing. | [Rights](rights.md#parent-lineage) |
