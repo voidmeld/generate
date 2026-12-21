@@ -3,7 +3,7 @@
 Generate follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
-## Unreleased
+## 0.16.0
 
 - `Roblox.grantProofs`, `Roblox.permissionBatch`, `Roblox.permissionJournal`, `Roblox.projectMounts`, `Roblox.projectSnapshot` and `Roblox.snapshotModules` are exported from the Roblox root with their types. Their file paths stay supported.
 - `Image.metrics` exports the tiling, seam, opacity, layout, lighting and resampling measurements for texture acceptance.
@@ -18,9 +18,22 @@ release may change a public contract.
 - `src/audio` measures the audio files that delivery accepts. `Audio.measure` reads the sample rate, channels and duration of WAV, MP3 and Ogg Vorbis, and the peak and RMS level of PCM WAV. `Audio.artifact` records the measurement. Generate still generates no audio.
 - The package metadata lists the `Audio`, `Mesh`, `Blender` and `Studio` exports, and the gate checks their documentation.
 - The API reference describes every public call. New pages cover [credentials](docs/credentials.md), [rights policy](docs/rights.md), [permissions](docs/permissions.md) and [diagnosis](docs/lint.md).
-- Seven examples run the image provider, mesh, Blender, Studio, delivery, permission and needs paths with fakes.
+- Eleven new examples run the image provider, texture metrics, audio, mesh, Blender, Studio, delivery, permission, asset closure and needs paths with fakes.
 - The consumer skill routes image, mesh, Blender and Studio briefs.
 - Verify, the development dependency, moves to 0.20.0.
+
+Migration notes:
+
+- No call changed its signature or default behaviour, so an existing consumer needs no change.
+- `Roblox.delivery.upload` and `native.save` now validate a `provenance` field in the request. A request that already carried a field of that name with another shape stops as `invalid`; rename that field or pass a provenance link.
+- `Roblox.permissionJournal.problem` now asks `host.reconciled` about a write-ahead file that has no terminal file, so a consumer can resolve an attempt whose result was never recorded. A `reconciled` that expects only terminal paths should return `false` for a write-ahead path it has not resolved.
+- `Roblox.permissionJournal.problem` now accepts chunk rows with an attempt number above `1` at the matching `attempt-<A>` path. Before, any attempt but `1` was malformed.
+- `Roblox.permissionJournal.problem` now refuses a row whose `pendingAssetIds` names an asset outside its `grantAssetIds`.
+- The tables returned by `src/roblox/permission-journal.luau` and `src/roblox/permission-batch.luau` are now frozen. A consumer that added or replaced fields on either table now gets an error; keep such helpers in a table of your own.
+- A delivery record can now hold a `provenance` table. A store that copies records field by field must keep it.
+- The permission, project and ordered JSON recipes moved from the quickstart to [permissions](docs/permissions.md), [adapters](docs/adapters.md) and the [API reference](docs/api.md#generateorderedjson). Links to the old quickstart anchors no longer resolve.
+- The lint rule's description moved from the API reference to [lint and diagnosis](docs/lint.md#consumer-lint-rule).
+- To adopt the new flow, replace hand-written glue around `permissionBatch` with `Roblox.permissionFlow.run`. Keep your existing journal files in their own root: the flow's rows use its own contract name and refuse rows of another contract for the same source.
 
 ## 0.15.0
 
