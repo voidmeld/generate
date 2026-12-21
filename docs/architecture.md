@@ -6,6 +6,7 @@ Generate owns asset generation end to end: records, generation through its own t
 | --- | --- |
 | `src/core` | Briefs, plans, review and provenance bindings, receipts, manifests, destinations and revision records. |
 | `src/image` | The PNG codec, the pixel codec interface, measurement, deterministic resizing, metrics, review sheets, blind review staging and the image provider contract. |
+| `src/audio` | WAV, MP3 and Ogg Vorbis measurement: rate, channels, duration and PCM loudness. Pure data; no decoder for compressed samples and no generator. |
 | `src/mesh` | Binary glTF reading, measurement, geometry decoding and runtime mesh data. Pure data; no filesystem or process. |
 | `src/blender` | The owned Blender modelling script, recipe validation and the headless run through an injected host, with measured artifacts and derivations. |
 | `src/studio` | The Roblox Studio generation call a brief makes, the readback script and the acceptance of what Studio made. Pure data; the agent runs the calls. |

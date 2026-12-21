@@ -111,6 +111,13 @@ local config: {
 					end,
 				},
 				{
+					prefix = "Audio",
+					entry = "src/audio/init.luau",
+					load = function(): unknown
+						return require "../src/audio"
+					end,
+				},
+				{
 					prefix = "Mesh",
 					entry = "src/mesh/init.luau",
 					load = function(): unknown

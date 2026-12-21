@@ -6,6 +6,7 @@ Generate owns asset generation end to end for Luau: briefs, generation, measurem
 | --- | --- | --- |
 | Records | Briefs, plans, reviews, provenance, receipts, manifests and revisions | [Core](docs/api.md#generate) |
 | Images | Codecs, measurements, deterministic delivery, metrics, provider calls and review staging | [Image](docs/api.md#image) |
+| Audio | Sample rate, channels, duration and PCM loudness of WAV, MP3 and Ogg files | [Audio](docs/api.md#audio) |
 | Meshes | Binary glTF measurement, geometry decoding and runtime mesh data | [Mesh](docs/api.md#mesh) |
 | Blender | Headless mesh generation from a recipe with recorded provenance | [Blender](docs/api.md#blender) |
 | Studio | Roblox Studio generation calls, readback and acceptance with recorded provenance | [Studio](docs/api.md#studio) |

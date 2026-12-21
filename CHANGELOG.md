@@ -10,7 +10,8 @@ release may change a public contract.
 - `Generate.orderedJson` is exported from the core root. `Generate.orderedJson.value` renders any plain data value with sorted keys.
 - `Roblox.assetAudit.referenceViolations` accepts `config.fields`, which maps each audited role to the field name in the consumer's manifest. `Roblox.assetAudit.FIELDS` lists the defaults, and a call without `fields` behaves as before.
 - Delivery records link to their provenance. `Roblox.delivery.upload`, `native.save` and `native.adopt` accept a `provenance` link and keep it in the record, and `Roblox.delivery.provenance(manifest, semanticId)` builds one from a manifest entry.
-- The package metadata lists the `Mesh`, `Blender` and `Studio` exports, and the gate checks their documentation.
+- `src/audio` measures the audio files that delivery accepts. `Audio.measure` reads the sample rate, channels and duration of WAV, MP3 and Ogg Vorbis, and the peak and RMS level of PCM WAV. `Audio.artifact` records the measurement. Generate still generates no audio.
+- The package metadata lists the `Audio`, `Mesh`, `Blender` and `Studio` exports, and the gate checks their documentation.
 - The API reference describes every public call. New pages cover [credentials](docs/credentials.md), [rights policy](docs/rights.md), [permissions](docs/permissions.md) and [diagnosis](docs/lint.md).
 - Seven examples run the image provider, mesh, Blender, Studio, delivery, permission and needs paths with fakes.
 - The consumer skill routes image, mesh, Blender and Studio briefs.

@@ -14,12 +14,13 @@ return {
 			"/PROVENANCE.md",
 		},
 		metadata = {
-			description = "Asset generation for Luau: briefs, images, meshes, Blender and Studio generation, and Roblox delivery, readback and permissions.",
+			description = "Asset generation for Luau: briefs, images, meshes, audio measurement, Blender and Studio generation, and Roblox delivery, readback and permissions.",
 			license = "MIT",
 			repository = "https://github.com/voidmeld/generate",
 			exports = {
 				Generate = "src/core",
 				Image = "src/image",
+				Audio = "src/audio",
 				Mesh = "src/mesh",
 				Blender = "src/blender",
 				Studio = "src/studio",

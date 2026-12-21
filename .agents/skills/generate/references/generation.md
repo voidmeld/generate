@@ -7,6 +7,7 @@ Choose the route from the brief `kind` and the declared adapter. Open only its A
 | `image`, `texture` from a provider | [`Image.provider.run`](../../../../docs/api.md#image-providers), then [`Image.deliver.run`](../../../../docs/api.md#image-delivery) at the declared size | Bytes, a measured artifact and a derivation |
 | Mesh from a recipe | [`Blender.run`](../../../../docs/api.md#blender) with the consumer's host | Binary glTF, a reading, an artifact and a derivation |
 | Mesh, material, texture, animation or avatar made by Studio | [`Studio.call`, `Studio.readback` and `Studio.accept`](../../../../docs/api.md#studio) | An instance artifact and a derivation |
+| `audio`, `voice`, `music` or `sound-effect` supplied as a file | [`Audio.measure`](../../../../docs/api.md#audio), then delivery as `wav`, `mp3` or `ogg` | A measured artifact. Generate makes no audio. |
 | Runtime geometry without an upload | [`Mesh.glb.geometry` and `Mesh.data.emit`](../../../../docs/api.md#mesh) | A Luau data module |
 
 For a Studio route, make the one call that `Studio.call` returns, then run the readback script and pass its facts to `Studio.accept` unchanged.

@@ -1,9 +1,10 @@
 # API reference
-Generate has six package roots. Require the ones you use:
+Generate has seven package roots. Require the ones you use:
 
 ```luau
 local Generate = require "@generate/src/core"
 local Image = require "@generate/src/image"
+local Audio = require "@generate/src/audio"
 local Mesh = require "@generate/src/mesh"
 local Blender = require "@generate/src/blender"
 local Studio = require "@generate/src/studio"
@@ -164,6 +165,35 @@ Public types (definitions in [package source](../src/image/init.luau)):
 - `Image.SheetPlacement`
 - `Image.SheetResult`
 - `Image.SheetSuccess`
+## Audio
+
+`require "@generate/src/audio"` measures an audio file before review and delivery.
+
+A brief may declare the kinds `audio`, `voice`, `music` and `sound-effect`. Generate does not generate, transcode or normalize audio: the consumer supplies the file. Generate measures it, binds it to review and provenance records, and [uploads](#files) it as `wav`, `mp3` or `ogg`.
+
+- `Audio.measure(config, bytes)` detects the container from its first bytes and returns `{ ok = true, measurement }` or `{ ok = false, reason }`. The `config` has `digest`, which returns the lowercase hex SHA-256 of bytes.
+- The `Audio.Measurement` has `format`, `mediaType`, `digest`, `byteCount`, `sampleRate`, `channels`, `frames` (samples per channel), `durationSeconds`, `skippedBytes` and `unmeasured`. WAV adds `bitDepth` and `loudness`.
+- `Audio.Loudness` has `peak` and `rms` as a fraction of full scale, `peakDbfs` and `rmsDbfs` in decibels relative to full scale, and `fullScaleSamples`, the number of samples at or beyond full scale. Silence reports `Audio.SILENCE_DBFS`, which is `-120`.
+- `Audio.artifact(id, locator, measurement, semanticId?)` returns a `Generate.Artifact` whose metadata records the measurement as strings.
+- `Audio.MEDIA_TYPES` maps `wav`, `mp3` and `ogg` to `audio/wav`, `audio/mpeg` and `audio/ogg`.
+- The types are `Audio.Config`, `Audio.Digest`, `Audio.Format`, `Audio.Loudness`, `Audio.Measurement` and `Audio.Result`.
+
+| Format | Read | Not read |
+| --- | --- | --- |
+| WAV | The format chunk, including the extensible form, and every sample of 8, 16, 24 or 32-bit PCM and 32 or 64-bit float | Compressed WAV codecs are refused. |
+| MP3 | MPEG-1, 2 and 2.5 frame headers in layers I to III, past ID3 tags and an `Xing` or `Info` frame | Samples are not decoded, so `loudness` is absent and `unmeasured` lists it. Encoder delay and padding are not subtracted, so the duration can run long by under 0.1 seconds. |
+| Ogg | The Vorbis identification header and the last granule position | Samples are not decoded. Page checksums are not verified. Opus and chained streams are refused. |
+
+`skippedBytes` counts bytes of an MP3 that belong to no frame; a large count means a damaged file. The peak and RMS are sample levels. They are not a perceptual loudness in LUFS and not a true-peak estimate.
+
+Generate sets no limit. Compare the measurement with your own length, rate and headroom rules, and with the destination's rules:
+
+```luau
+local measured = Audio.measure({ digest = sha256 }, bytes)
+assert(measured.ok, "the file is not WAV, MP3 or Ogg audio")
+local fits = measured.measurement.durationSeconds <= consumerLimits.maxSeconds
+```
+
 ## Mesh
 
 `require "@generate/src/mesh"` reads what a modelling tool exported.

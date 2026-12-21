@@ -8,6 +8,7 @@ Require the package roots that your task needs:
 | --- | --- |
 | `@generate/src/core` | Write briefs, plans, reviews, receipts and manifests. |
 | `@generate/src/image` | Measure, resample, score and stage images, and call an image provider. |
+| `@generate/src/audio` | Measure the rate, channels, duration and loudness of an audio file. |
 | `@generate/src/mesh` | Read binary glTF and emit runtime mesh data. |
 | `@generate/src/blender` | Generate a mesh from a recipe with Blender. |
 | `@generate/src/studio` | Decide a Studio generation call and accept its readback. |
@@ -25,6 +26,7 @@ In a clone of this repository, run `rokit install`, `lute setup` and `lute pkg i
 | Measure an artifact and stage a blind review packet | `lute run examples/image-tools.luau` |
 | Measure whether a texture tiles | `lute run examples/texture-metrics.luau` |
 | Call an image provider, deliver its output and compose a review sheet | `lute run examples/image-provider.luau` |
+| Measure an audio file before delivery | `lute run examples/audio-measure.luau` |
 | Read a binary glTF and emit runtime mesh data | `lute run examples/mesh-data.luau` |
 | Run a Blender recipe through a host | `lute run examples/blender-recipe.luau` |
 | Take a Studio generation from call to accepted receipt | `lute run examples/studio-generation.luau` |
