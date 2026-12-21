@@ -8,6 +8,12 @@ local Destination = require "./roblox/destination"
 local Rbxm = require "./roblox/rbxm"
 local PermissionRequestModule = require "./roblox/permission-request"
 local Wire = require "./roblox/wire"
+local GrantProofs = require "./roblox/grant-proofs"
+local PermissionBatch = require "./roblox/permission-batch"
+local PermissionJournal = require "./roblox/permission-journal"
+local ProjectMounts = require "./roblox/project-mounts"
+local ProjectSnapshot = require "./roblox/project-snapshot"
+local SnapshotModules = require "./roblox/snapshot-modules"
 
 export type AssetAuditFiles = AssetAudit.Files
 export type AssetAuditConfig = AssetAudit.Config
@@ -55,6 +61,17 @@ export type CloudResponse = Wire.Response
 export type CloudSend = Wire.SendAuthorized
 export type Destination = Destination.DestinationFields
 export type DestinationDraft = Destination.DestinationDraft
+export type GrantProof = GrantProofs.GrantProof
+export type GrantProofCandidate = GrantProofs.Candidate
+export type PermissionBatchChunk = PermissionBatch.Chunk
+export type PermissionBatchHost<T> = PermissionBatch.Host<T>
+export type PermissionJournalScope = PermissionJournal.Scope
+export type PermissionJournalHost = PermissionJournal.Host
+export type PermissionJournalPolicy = PermissionJournal.Policy
+export type ProjectFiles = ProjectSnapshot.Files
+export type ProjectMemo = ProjectSnapshot.Memo
+export type ProjectHost = ProjectSnapshot.Host
+export type SnapshotEvaluate = SnapshotModules.Evaluate
 return {
 	assetAudit = AssetAudit,
 	assetReadback = {
@@ -65,6 +82,12 @@ return {
 	},
 	delivery = Delivery,
 	permissionGrant = PermissionGrant,
+	grantProofs = GrantProofs,
+	permissionBatch = PermissionBatch,
+	permissionJournal = PermissionJournal,
+	projectMounts = ProjectMounts,
+	projectSnapshot = ProjectSnapshot,
+	snapshotModules = SnapshotModules,
 	destination = Destination.create,
 	readDestination = Destination.read,
 	rbxm = {

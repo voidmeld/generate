@@ -52,4 +52,64 @@ local function jinline(values: { string }): string
 	return "[" .. table.concat(rendered, ", ") .. "]"
 end
 
-return { string = jstring, number = jnumber, object = jobject, array = jarray, strings = jinline }
+local function jvalue(value: unknown, depth: number?): string
+	local visiting: { [unknown]: boolean } = {}
+	local function render(current: unknown, level: number): string
+		if current == nil then
+			return "null"
+		elseif type(current) == "boolean" then
+			return tostring(current)
+		elseif type(current) == "number" then
+			return jnumber(current)
+		elseif type(current) == "string" then
+			return jstring(current)
+		elseif type(current) ~= "table" then
+			error("ordered JSON values may contain only data, got " .. type(current), 0)
+		end
+		if visiting[current] then
+			error("ordered JSON values may not contain cycles", 0)
+		end
+		visiting[current] = true
+		local count = 0
+		local keys: { string } = {}
+		local named: { [string]: unknown } = {}
+		local indexed: { [number]: unknown } = {}
+		for key, child in current do
+			count += 1
+			if type(key) == "string" then
+				table.insert(keys, key)
+				named[key] = child
+			elseif type(key) == "number" and key >= 1 and key % 1 == 0 then
+				indexed[key] = child
+			else
+				error("ordered JSON objects require string keys", 0)
+			end
+		end
+		local out: string
+		if #keys == 0 then
+			local items: { string } = {}
+			for index = 1, count do
+				if indexed[index] == nil then
+					error("ordered JSON arrays must be dense", 0)
+				end
+				table.insert(items, render(indexed[index], level + 1))
+			end
+			out = jarray(items, level)
+		else
+			if #keys ~= count then
+				error("ordered JSON values may not mix array items and named fields", 0)
+			end
+			table.sort(keys)
+			local entries: { { string } } = {}
+			for _, name in keys do
+				table.insert(entries, { name, render(named[name], level + 1) })
+			end
+			out = jobject(entries, level)
+		end
+		visiting[current] = nil
+		return out
+	end
+	return render(value, depth or 0)
+end
+
+return { string = jstring, number = jnumber, object = jobject, array = jarray, strings = jinline, value = jvalue }

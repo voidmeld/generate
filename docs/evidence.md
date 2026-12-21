@@ -12,5 +12,17 @@ Run the consumer procedures after a public boundary changes. Record commits, com
 | PNG measurement and blind review staging | [Image records](../tests/image-lane.lute.verify.luau) | Byte facts do not establish perceptual quality. |
 | Deterministic resampling, delivery facts and review sheets | [Transforms](../tests/image-transforms.lute.verify.luau) | Fixture codecs do not prove all formats. A sheet does not prove that a reviewer looked at it. |
 | One provider call, request refusals, derivation and rights binding | [Image providers](../tests/image-provider.lute.verify.luau) | A fixture provider does not prove any real provider's output, terms or cost. |
+| PNG decoding and encoding of 8-bit RGB and RGBA | [PNG codec](../tests/image-png.lute.verify.luau) | Other bit depths, palettes and interlacing are refused, not decoded. |
+| Binary glTF measurement, geometry decoding and mesh data output | [Meshes](../tests/mesh.lute.verify.luau) | One fixture model. Only triangle lists are read; skins, animations and textures are not. |
+| Recipe validation, the headless command line, budgets and the recorded derivation | [Blender](../tests/blender.lute.verify.luau) | A fake host. No Blender process runs, so the modelling script's output is not proven here. |
+| Studio tool calls per brief kind, readback acceptance, size and triangle budgets | [Studio](../tests/studio.verify.luau) | Typed readback facts. No Studio runs, so the tools' real output and the readback script's execution are not proven here. |
+| Needs to briefs, lookup, catalog and coverage | [Needs](../tests/needs.verify.luau) | An address in a lookup or catalog is not checked against the service. |
+| Ordered JSON rendering | [Ordered JSON](../tests/ordered-json.verify.luau) | Values arrive pre-encoded; the renderer does not validate them. |
+| The consumer lint rule's findings and its accepted forms | [Consumer lint](../tests/consumer-lint.lute.verify.luau) | Literal forms only. Computed addresses need the consumer's own check. |
+| Ordered journaled grants, refusal before a send and one attempt per chunk | [Permission batches](../tests/permission-batch.lute.verify.luau) | A scripted host. No request leaves the process. |
+| Journal file names, status and path agreement, retained roots | [Permission journal](../tests/permission-journal.verify.luau) | The host's reads and reconciliation checks are trusted. |
+| Disjoint retained proofs and pending IDs | [Grant proofs](../tests/grant-proofs.verify.luau) | The receipt reader decides what a receipt proves. |
+| Reachable project files, missing mounts and mount rewrites | [Project mounts](../tests/project-mounts.verify.luau) | Mount resolution only; no project is built. |
+| One-pass project capture, shared memos, module loading and cache keys | [Project snapshots](../tests/project-snapshot.verify.luau) | The injected filesystem is trusted to be frozen. |
 
 [The API](api.md) owns record and recovery contracts. [Native retention](native-codegen.md) owns preservation. [Benchmarks](benchmarks.md) measure record processing only. Consumers verify their own execution, providers and runtime acceptance.

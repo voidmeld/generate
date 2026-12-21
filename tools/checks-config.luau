@@ -110,6 +110,27 @@ local config: {
 						return require "../src/image"
 					end,
 				},
+				{
+					prefix = "Mesh",
+					entry = "src/mesh/init.luau",
+					load = function(): unknown
+						return require "../src/mesh"
+					end,
+				},
+				{
+					prefix = "Blender",
+					entry = "src/blender/init.luau",
+					load = function(): unknown
+						return require "../src/blender"
+					end,
+				},
+				{
+					prefix = "Studio",
+					entry = "src/studio/init.luau",
+					load = function(): unknown
+						return require "../src/studio"
+					end,
+				},
 			},
 		},
 		cleanClone = {

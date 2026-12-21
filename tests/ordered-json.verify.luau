@@ -14,5 +14,17 @@ describe("ordered JSON documents", function()
 		expect(Json.array({}, 1)):toEqual "[]"
 		expect((pcall(Json.number, math.huge))):toEqual(false)
 	end)
+	it("renders plain data with sorted keys and refuses values that are not data", function()
+		local text = Json.value { b = { 1, 2.5, "x" }, a = { nested = true, empty = {} } }
+		expect(text):toEqual '{\n  "a": {\n    "empty": [],\n    "nested": true\n  },\n  "b": [\n    1,\n    2.5,\n    "x"\n  ]\n}'
+		expect(Json.value { b = 1, a = 2 }):toEqual(Json.value { a = 2, b = 1 })
+		expect(Json.value(nil)):toEqual "null"
+		expect(Json.value({ "x" }, 1)):toEqual '[\n    "x"\n  ]'
+		local cyclic: { [string]: unknown } = {}
+		cyclic.self = cyclic
+		for _, refused in { cyclic, { 1, nil, 3 }, { 1, named = 2 }, { run = print }, { [true] = 1 }, { 0 / 0 } } do
+			expect((pcall(Json.value, refused, nil))):toEqual(false)
+		end
+	end)
 end)
 return nil
