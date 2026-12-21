@@ -1,0 +1,448 @@
+--!strict
+local crypto = require "@lute/crypto"
+local json = require "@std/json"
+local Generate = require "../src/core"
+local Roblox = require "../src/roblox"
+local Test = require "./harness"
+local field = require("../src/roblox/wire").field
+local describe, it, expect = Test.describe, Test.it, Test.expect
+
+local Flow, Holds, Journal, Store =
+	Roblox.permissionFlow, Roblox.permissionHolds, Roblox.permissionJournal, Roblox.permissionStore
+
+local function sha256(bytes: string): string
+	local digest = crypto.digest(crypto.hash.sha256, bytes)
+	local pieces: { string } = {}
+	for index = 0, buffer.len(digest) - 1 do
+		table.insert(pieces, string.format("%02x", buffer.readu8(digest, index)))
+	end
+	return table.concat(pieces)
+end
+
+local function encode(value: unknown): string
+	return Generate.orderedJson.value(value)
+end
+
+local FIXTURE_UNIVERSE = 4242
+local GROUP = "77"
+local USER = 5
+local SCOPE: Roblox.PermissionJournalScope = { root = "grants", source = "revision-1", closure = sha256 "closure" }
+
+type State = { member: boolean, patchStatus: number, patchThrows: boolean, refuseCreate: string? }
+type World = {
+	config: Roblox.PermissionFlowConfig,
+	files: { [string]: string },
+	requests: { string },
+	patches: { { string } },
+	state: State,
+}
+
+local function world(): World
+	local files: { [string]: string } = {}
+	local requests: { string } = {}
+	local patches: { { string } } = {}
+	local state: State = { member = true, patchStatus = 200, patchThrows = false, refuseCreate = nil }
+	local base = Store.memory()
+	local store: Roblox.PermissionStore = {
+		list = function(root)
+			return base.list(root)
+		end,
+		read = base.read,
+		create = function(path, bytes)
+			local refused = state.refuseCreate
+			if refused ~= nil and string.find(path, refused, 1, true) ~= nil then
+				return false, "disk full"
+			end
+			local ok, reason = base.create(path, bytes)
+			if ok then
+				files[path] = bytes
+			end
+			return ok, reason
+		end,
+	}
+	local function send(request: Roblox.CloudRequest): Roblox.CloudResponse
+		table.insert(requests, request.method .. " " .. request.url)
+		if request.method == "PATCH" then
+			if state.patchThrows then
+				error "connection reset"
+			end
+			local ids: { number } = {}
+			local sent: { string } = {}
+			local requests = field(json.deserialize(assert(request.body)), "requests")
+			if type(requests) == "table" then
+				for _, entry in requests do
+					local assetId = field(entry, "assetId")
+					if type(assetId) == "number" then
+						table.insert(ids, assetId)
+						table.insert(sent, string.format("%.0f", assetId))
+					end
+				end
+			end
+			table.insert(patches, sent)
+			if state.patchStatus ~= 200 then
+				return { ok = false, status = state.patchStatus, body = "forbidden" }
+			end
+			return { ok = true, status = 200, body = encode { successAssetIds = ids, errors = {} } }
+		end
+		local body: unknown
+		if string.find(request.url, "/universes/", 1, true) then
+			body = { path = "universes/4242", group = "groups/77", visibility = "PRIVATE" }
+		elseif string.find(request.url, "/memberships", 1, true) then
+			body = {
+				groupMemberships = if state.member
+					then {
+						{ path = "groups/77/memberships/m1", user = "users/5", roles = { "groups/77/roles/9" } },
+					}
+					else {},
+			}
+		else
+			body = { groupRoles = { { path = "groups/77/roles/9", id = "9", displayName = "Owner", rank = 255 } } }
+		end
+		return { ok = true, status = 200, body = encode(body) }
+	end
+	return {
+		files = files,
+		requests = requests,
+		patches = patches,
+		state = state,
+		config = {
+			universeId = FIXTURE_UNIVERSE,
+			groupId = GROUP,
+			credential = {
+				decision = Roblox.permissionGrant.CREDENTIAL_DECISION,
+				authorizedUserId = USER,
+				permissionOperations = { "write" },
+			},
+			send = send,
+			decode = json.deserialize,
+			encode = encode,
+			sha256 = sha256,
+			store = store,
+			scope = SCOPE,
+			chunkSize = 2,
+		},
+	}
+end
+
+local function count(files: { [string]: string }, suffix: string): number
+	local found = 0
+	for path in files do
+		if string.sub(path, -#suffix) == suffix then
+			found += 1
+		end
+	end
+	return found
+end
+
+describe("permission flow", function()
+	it("takes an asset set through authority, journal, batch and proof", function()
+		local w = world()
+		w.config.holds = {
+			source = "fixture-observer",
+			read = function(_: string, ids: { string }): unknown
+				local states: { [string]: string } = {}
+				for _, id in ids do
+					states[id] = Holds.STATES.held
+				end
+				return states
+			end,
+		}
+		local result = Flow.run(w.config, { "9003", "9001", "9002" })
+		expect(result.status):toBe "complete"
+		expect(result.reason):toBe ""
+		expect(result.contract):toBe(Flow.CONTRACT)
+		expect(result.universeId):toBe "4242"
+		expect(result.assetIds):toEqual { "9001", "9002", "9003" }
+		expect(result.grantSetSha256):toBe(sha256 "9001\n9002\n9003")
+		expect(result.grantSetSha256):toBe(Flow.grantSet(sha256, result.assetIds))
+		expect(w.patches):toEqual { { "9001", "9002" }, { "9003" } }
+		expect(result.sent):toBe(2)
+		expect(assert(result.authority).decision):toBe(Roblox.permissionGrant.DECISIONS.bound)
+		expect(assert(result.proof).closed):toBe(true)
+		expect(count(w.files, ".write-ahead.json")):toBe(2)
+		expect(count(w.files, ".attempt-1.terminal.json")):toBe(2)
+		local terminal = Journal.stem(SCOPE, result.grantSetSha256) .. ".terminal.json"
+		expect(result.terminalPath):toBe(terminal)
+		expect(result.terminalSha256):toBe(sha256(w.files[terminal]))
+		local row = json.deserialize(w.files[terminal])
+		expect(field(row, "status")):toBe(Flow.COMPLETED)
+		expect(field(row, "universeId")):toBe "4242"
+		expect(field(field(row, "authority"), "membership")):toBe "CURRENT"
+		local first = Journal.chunk(SCOPE, result.grantSetSha256, 1) .. ".attempt-1."
+		expect(result.chunks[1].writeAheadPath):toBe(first .. "write-ahead.json")
+		expect(result.chunks[1].terminalSha256):toBe(sha256(w.files[first .. "terminal.json"]))
+		expect(field(field(json.deserialize(w.files[first .. "write-ahead.json"]), "patch"), "attempted")):toBe(false)
+		expect(string.find(w.files[first .. "write-ahead.json"], "x-api-key", 1, true) ~= nil):toBe(true)
+
+		local before = #w.requests
+		local again = Flow.run(w.config, { "9001", "9002", "9003" })
+		expect(again.status):toBe "complete"
+		expect(again.sent):toBe(0)
+		expect(#w.requests):toBe(before)
+		expect(#again.chunks):toBe(2)
+		expect(again.chunks[2].terminalSha256):toBe(result.chunks[2].terminalSha256)
+		expect(again.terminalSha256):toBe(result.terminalSha256)
+	end)
+
+	it("refuses before any write when the key holder has no authority", function()
+		local w = world()
+		w.state.member = false
+		local result = Flow.run(w.config, { "9001" })
+		expect(result.status):toBe "refused"
+		expect(result.reason):toContain(Roblox.permissionGrant.REASONS.membershipAbsent)
+		expect(assert(result.authority).decision):toBe(Roblox.permissionGrant.DECISIONS.refused)
+		expect(#w.patches):toBe(0)
+		expect(next(w.files)):toBeNil()
+		local uncovered = world()
+		uncovered.config.credential.permissionOperations = { "read" }
+		expect(Flow.run(uncovered.config, { "9001" }).status):toBe "refused"
+		expect(#uncovered.requests):toBe(0)
+	end)
+
+	it("holds on a refused or ambiguous grant and never sends that chunk again", function()
+		for _, ambiguous in { false, true } do
+			local w = world()
+			w.state.patchStatus = 403
+			w.state.patchThrows = ambiguous
+			local result = Flow.run(w.config, { "9001", "9002", "9003" })
+			expect(result.status):toBe "hold"
+			expect(result.reason):toContain "retry refused"
+			expect(result.sent):toBe(1)
+			expect(#w.patches):toBe(if ambiguous then 0 else 1)
+			expect(result.chunks[1].status):toBe "FAILED"
+			expect(count(w.files, ".attempt-1.terminal.json")):toBe(1)
+			expect(count(w.files, ".write-ahead.json")):toBe(1)
+			expect(result.terminalPath):toBeNil()
+
+			w.state.patchStatus, w.state.patchThrows = 200, false
+			local requests = #w.requests
+			local again = Flow.run(w.config, { "9001", "9002", "9003" })
+			expect(again.status):toBe "refused"
+			expect(again.reason):toBe "chunk was attempted; retry refused: 1"
+			expect(#w.requests):toBe(requests)
+
+			w.config.reconciled = function(path)
+				return string.find(path, "chunk-001", 1, true) ~= nil
+			end
+			local same = Flow.run(w.config, { "9001", "9002", "9003" })
+			expect(same.status):toBe "refused"
+			expect(same.reason):toContain "attempted without a confirmed grant"
+			local rest = Flow.run(w.config, { "9003" })
+			expect(rest.status):toBe "complete"
+			expect(rest.assetIds):toEqual { "9003" }
+		end
+	end)
+
+	it("holds when the terminal record cannot be written and refuses the orphaned write-ahead", function()
+		local w = world()
+		w.state.refuseCreate = "attempt-1.terminal.json"
+		local result = Flow.run(w.config, { "9001" })
+		expect(result.status):toBe "hold"
+		expect(result.reason):toContain "chunk terminal receipt unavailable"
+		expect(result.reason):toContain "disk full"
+		w.state.refuseCreate = nil
+		local again = Flow.run(w.config, { "9001" })
+		expect(again.status):toBe "refused"
+		expect(again.reason):toBe "chunk has a write-ahead without a terminal outcome; retry refused"
+		expect(#w.patches):toBe(1)
+
+		local late = world()
+		late.state.refuseCreate = ".terminal.json"
+		late.config.chunkSize = 50
+		late.state.refuseCreate = sha256("9001"):sub(1, 16) .. ".terminal.json"
+		local unfinished = Flow.run(late.config, { "9001" })
+		expect(unfinished.status):toBe "hold"
+		expect(unfinished.reason):toContain "batch terminal is unavailable"
+		late.state.refuseCreate = nil
+		local finished = Flow.run(late.config, { "9001" })
+		expect(finished.status):toBe "complete"
+		expect(finished.sent):toBe(0)
+		expect(#late.patches):toBe(1)
+	end)
+
+	it("stops between chunks on a source refusal and resumes with only the rest", function()
+		local w = world()
+		local checks = 0
+		w.config.check = function()
+			checks += 1
+			return if checks == 2 then "the source changed" else nil
+		end
+		local stopped = Flow.run(w.config, { "9001", "9002", "9003" })
+		expect(stopped.status):toBe "refused"
+		expect(stopped.reason):toBe "the source changed"
+		expect(stopped.sent):toBe(1)
+		local resumed = Flow.run(w.config, { "9001", "9002", "9003" })
+		expect(resumed.status):toBe "complete"
+		expect(resumed.sent):toBe(1)
+		expect(w.patches):toEqual { { "9001", "9002" }, { "9003" } }
+	end)
+
+	it("reports a recorded grant the universe was not observed to hold as unproven", function()
+		local w = world()
+		w.config.holds = {
+			source = "fixture-observer",
+			read = function()
+				return { ["9001"] = "held", ["9002"] = "absent" }
+			end,
+		}
+		local result = Flow.run(w.config, { "9001", "9002", "9003" })
+		expect(result.status):toBe "unproven"
+		expect(result.reason):toContain "2 of 3"
+		local proof = assert(result.proof)
+		expect(proof.held):toEqual { "9001" }
+		expect(proof.absent):toEqual { "9002" }
+		expect(proof.unknown):toEqual { "9003" }
+		expect(result.terminalPath ~= nil):toBe(true)
+	end)
+
+	it("refuses a retained hold in another root, a changed chunk size and malformed input", function()
+		local w = world()
+		w.state.patchStatus = 403
+		expect(Flow.run(w.config, { "9001" }).status):toBe "hold"
+		local moved = world()
+		local source = Journal.chunk(SCOPE, sha256 "9001", 1) .. ".attempt-1.terminal.json"
+		local retained = string.gsub(source, "^grants/", "retained/")
+		assert(moved.config.store.create(retained, w.files[source]))
+		moved.config.retained = { "retained" }
+		local blocked = Flow.run(moved.config, { "9002" })
+		expect(blocked.status):toBe "refused"
+		expect(blocked.reason):toContain "chunk was attempted"
+		expect(#moved.requests):toBe(0)
+
+		local sized = world()
+		expect(Flow.run(sized.config, { "9001", "9002", "9003" }).status):toBe "complete"
+		sized.config.chunkSize = 3
+		expect(Flow.run(sized.config, { "9004" }).reason):toContain "malformed mutation state"
+
+		local changes: { (Roblox.PermissionFlowConfig) -> () } = {
+			function(config: Roblox.PermissionFlowConfig)
+				config.universeId = 0
+			end,
+			function(config: Roblox.PermissionFlowConfig)
+				config.groupId = "group"
+			end,
+			function(config: Roblox.PermissionFlowConfig)
+				config.scope = { root = "grants", source = "a/b", closure = SCOPE.closure }
+			end,
+			function(config: Roblox.PermissionFlowConfig)
+				config.scope = { root = "grants", source = "revision-1", closure = "short" }
+			end,
+			function(config: Roblox.PermissionFlowConfig)
+				config.sha256 = function()
+					return "not-a-digest"
+				end
+			end,
+		}
+		for _, change in changes do
+			local bad = world()
+			change(bad.config)
+			expect(Flow.run(bad.config, { "9001" }).status):toBe "refused"
+			expect(#bad.requests):toBe(0)
+		end
+		local duplicate = world()
+		local refused = Flow.run(duplicate.config, { "9001", "9001" })
+		expect(refused.status):toBe "refused"
+		expect(refused.reason):toContain "duplicate asset id"
+		expect(Flow.run(duplicate.config, {}).status):toBe "refused"
+	end)
+end)
+
+describe("permission holds", function()
+	local function read(states: { [string]: unknown }): Roblox.PermissionHoldsOptions
+		return {
+			source = "fixture-observer",
+			read = function()
+				return states
+			end,
+		}
+	end
+
+	it("closes only when every requested asset is observed as held", function()
+		local report = Holds.verify(read { ["2"] = "held", ["10"] = "held" }, "4242", { "10", "2" })
+		expect(report.closed):toBe(true)
+		expect(report.assetIds):toEqual { "10", "2" }
+		expect(report.source):toBe "fixture-observer"
+		expect(report.universeId):toBe "4242"
+		local open = Holds.verify(read { ["2"] = "held", ["10"] = true, ["11"] = "held" }, "4242", { "10", "2", "3" })
+		expect(open.closed):toBe(false)
+		expect(open.held):toEqual { "2" }
+		expect(open.unknown):toEqual { "10", "3" }
+		expect(open.diagnostics):toEqual { "the permission read named an asset outside the request: 11" }
+		local extra = Holds.verify(read { ["2"] = "held", ["9"] = "held" }, "4242", { "2" })
+		expect(extra.closed):toBe(false)
+	end)
+
+	it("treats a failed or shapeless read as unknown and refuses malformed requests", function()
+		local failed = Holds.verify({
+			source = "fixture-observer",
+			read = function()
+				error "offline"
+			end,
+		}, "4242", { "2" })
+		expect(failed.closed):toBe(false)
+		expect(failed.unknown):toEqual { "2" }
+		expect(failed.diagnostics[1]):toContain "offline"
+		expect(Holds.verify(read {}, "4242", { "2" }).unknown):toEqual { "2" }
+		local shapeless: Roblox.PermissionHoldsOptions = {
+			source = "fixture-observer",
+			read = function()
+				return "held"
+			end,
+		}
+		expect(Holds.verify(shapeless, "4242", { "2" }).closed):toBe(false)
+		expect((Test.protectedCall(Holds.verify, read {}, "4242", { "2", "2" }))):toBe(false)
+		expect((Test.protectedCall(Holds.verify, read {}, "4242", {}))):toBe(false)
+		expect((Test.protectedCall(Holds.verify, read {}, "x", { "2" }))):toBe(false)
+		expect((Test.protectedCall(Holds.verify, read {}, "4242", { "02" }))):toBe(false)
+		expect((Test.protectedCall(Holds.verify, { source = "", read = print }, "4242", { "2" }))):toBe(false)
+	end)
+end)
+
+describe("permission store", function()
+	it("keeps each record once in memory and lists only the direct files of a root", function()
+		local store = Store.memory { ["grants/a.json"] = "seed" }
+		expect((store.create("grants/b.json", "one"))):toBe(true)
+		local ok, reason = store.create("grants/b.json", "two")
+		expect(ok):toBe(false)
+		expect(reason):toContain "already exists"
+		expect(store.read "grants/b.json"):toBe "one"
+		assert(store.create("grants/deep/c.json", "x"))
+		assert(store.create("grants-old/d.json", "x"))
+		expect(store.list "grants"):toEqual { "grants/a.json", "grants/b.json" }
+		expect(store.read "grants/missing.json"):toBeNil()
+	end)
+
+	it("wraps a file host as create-once and checks that a record reads back", function()
+		local disk: { [string]: string } = { ["grants/a.json"] = "kept" }
+		local lossy = false
+		local store = Store.files {
+			list = function()
+				return { "b.json", "grants/a.json", "grants/deep/c.json" }
+			end,
+			read = function(path)
+				return disk[path]
+			end,
+			write = function(path, bytes)
+				if path == "grants/locked.json" then
+					error "read-only volume"
+				end
+				disk[path] = if lossy then string.sub(bytes, 1, 1) else bytes
+			end,
+		}
+		expect(store.list "grants"):toEqual { "grants/a.json", "grants/b.json" }
+		expect((store.create("grants/a.json", "new"))):toBe(false)
+		expect(disk["grants/a.json"]):toBe "kept"
+		expect((store.create("grants/n.json", "new"))):toBe(true)
+		expect(store.read "grants/n.json"):toBe "new"
+		local locked, lockedReason = store.create("grants/locked.json", "x")
+		expect(locked):toBe(false)
+		expect(lockedReason):toContain "read-only volume"
+		lossy = true
+		local torn, tornReason = store.create("grants/t.json", "whole")
+		expect(torn):toBe(false)
+		expect(tornReason):toContain "did not read back"
+		expect((Test.protectedCall(Store.files, { list = print }))):toBe(false)
+	end)
+end)
+
+return nil

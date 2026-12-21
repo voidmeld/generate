@@ -21,6 +21,7 @@ Run the consumer procedures after a public boundary changes. Record commits, com
 | Needs to briefs, lookup, catalog and coverage | [Needs](../tests/needs.verify.luau) | An address in a lookup or catalog is not checked against the service. |
 | Ordered JSON rendering | [Ordered JSON](../tests/ordered-json.verify.luau) | Values arrive pre-encoded; the renderer does not validate them. |
 | The consumer lint rule's findings and its accepted forms | [Consumer lint](../tests/consumer-lint.lute.verify.luau) | Literal forms only. Computed addresses need the consumer's own check. |
+| The whole grant flow: authority, journal rows, one send per chunk, resume, hold, reconciliation, proof and the two stores | [Permission flow](../tests/permission-flow.lute.verify.luau) | A scripted cloud and reader. No request leaves the process, and no live universe is observed. The file store does not lock. |
 | Ordered journaled grants, refusal before a send and one attempt per chunk | [Permission batches](../tests/permission-batch.lute.verify.luau) | A scripted host. No request leaves the process. |
 | Journal file names, status and path agreement, retained roots | [Permission journal](../tests/permission-journal.verify.luau) | The host's reads and reconciliation checks are trusted. |
 | Disjoint retained proofs and pending IDs | [Grant proofs](../tests/grant-proofs.verify.luau) | The receipt reader decides what a receipt proves. |

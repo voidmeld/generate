@@ -18,6 +18,7 @@ return table.freeze {
 	"tests/needs.verify.luau",
 	"tests/ordered-json.verify.luau",
 	"tests/permission-batch.lute.verify.luau",
+	"tests/permission-flow.lute.verify.luau",
 	"tests/permission-journal.verify.luau",
 	"tests/project-mounts.verify.luau",
 	"tests/project-snapshot.verify.luau",

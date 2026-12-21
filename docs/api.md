@@ -252,6 +252,12 @@ A Lute tool cannot call an MCP server, so the agent makes each call. Generate de
 | Validate and normalize a Roblox destination for a brief | [`Roblox.destination(draft)`](#roblox-destinations) returns a `Generate.Destination` with the adapter `roblox`. |
 | Choose retained receipts that prove grants | [`Roblox.grantProofs`](#retained-grant-proofs) has `select`, `pending`, `idSet` and `pendingIds`. |
 | Run prepared grant chunks through a write-ahead journal | [`Roblox.permissionBatch.run(chunks, outcomes, host)`](#permission-batches) returns `ok, terminal, reason`. |
+| Grant a set of assets from authority check to proof in one call | [`Roblox.permissionFlow.run(config, assetIds)`](#permission-flow) returns a `PermissionFlowResult`. |
+| Digest an ordered grant set as the flow names it | `Roblox.permissionFlow.grantSet(sha256, assetIds)` |
+| Match the flow's journal rows | `Roblox.permissionFlow.CONTRACT` is the default row contract and `Roblox.permissionFlow.COMPLETED` is the batch terminal status. |
+| Check an observation of what a universe may use | [`Roblox.permissionHolds.verify(options, universeId, assetIds)`](#permission-observation) returns a `PermissionHoldsReport`. |
+| Name an observed state | `Roblox.permissionHolds.STATES` has `held` and `absent`. |
+| Keep journal records once each | [`Roblox.permissionStore`](#journal-store) has `memory` and `files`. |
 | Test whether a recorded patch confirms exactly its chunk | `Roblox.permissionBatch.complete(patch, assetIds)` returns a boolean. |
 | Set the decision of a credential record | `Roblox.permissionGrant.CREDENTIAL_DECISION` is `CREDENTIAL_SCOPE_BOUND`. |
 | Match an authority decision | `Roblox.permissionGrant.DECISIONS` has `bound` and `refused`. |
@@ -325,6 +331,14 @@ Public types (definitions in [package source](../src/roblox/init.luau)):
 - `Roblox.GrantProofCandidate`
 - `Roblox.PermissionBatchChunk`
 - `Roblox.PermissionBatchHost`
+- `Roblox.PermissionFlowConfig`
+- `Roblox.PermissionFlowResult`
+- `Roblox.PermissionFlowStatus`
+- `Roblox.PermissionHoldsOptions`
+- `Roblox.PermissionHoldsRead`
+- `Roblox.PermissionHoldsReport`
+- `Roblox.PermissionStore`
+- `Roblox.PermissionStoreHost`
 - `Roblox.PermissionJournalScope`
 - `Roblox.PermissionJournalHost`
 - `Roblox.PermissionJournalPolicy`
@@ -641,7 +655,8 @@ Each module does one job.
 | Read an asset, its owner and its moderation state | [`Roblox.assetReadback`](#asset-readback) |
 | Audit the reference rows of a manifest | [`Roblox.assetAudit`](#asset-audit) |
 | Read a binary instance file | [`Roblox.rbxm`](#binary-instance-files) |
-| Grant in journaled chunks and resume from retained receipts | [`Roblox.permissionBatch`](#permission-batches), [`Roblox.permissionJournal`](#permission-journal) and [`Roblox.grantProofs`](#retained-grant-proofs) |
+| Grant a universe the use of a set of assets, end to end | [`Roblox.permissionFlow`](#permission-flow) |
+| Build your own grant flow from its parts | [`Roblox.permissionBatch`](#permission-batches), [`Roblox.permissionJournal`](#permission-journal), [`Roblox.permissionStore`](#journal-store), [`Roblox.permissionHolds`](#permission-observation) and [`Roblox.grantProofs`](#retained-grant-proofs) |
 | Capture the files a project mounts | [`Roblox.projectMounts`, `Roblox.projectSnapshot` and `Roblox.snapshotModules`](#project-inputs) |
 
 `Roblox.delivery` owns reviewed file uploads and native-object saves, with one-attempt journals, moderation readback and recovery. It needs no brief.
@@ -917,9 +932,94 @@ An empty slot is distinct from an omitted property; neither proves rendering or 
 | Get the path of one instance | `Roblox.rbxm.instancePath(tree, referent)` |
 
 
+### Permission flow
+
+`Roblox.permissionFlow.run(config, assetIds)` grants one universe the use of a set of assets. It joins the steps that every adopter otherwise wires by hand: order the set, check earlier attempts, check the key holder's authority, grant each chunk once through a write-ahead journal, and check an observation of the result.
+
+The `PermissionFlowConfig` has:
+
+| Field | Contract |
+| --- | --- |
+| `universeId`, `groupId` | The universe that receives the grant and the group that owns it. |
+| `credential` | The [credential record](credentials.md#credential-records) the consumer wrote after it checked the key's scopes. |
+| `send`, `decode`, `encode` | The authorized transport and the JSON codec. `encode` must be deterministic; `Generate.orderedJson.value` is. |
+| `sha256` | Returns 64 lowercase hex digits. |
+| `store` | A [`PermissionStore`](#journal-store) that keeps each record once. |
+| `scope` | The [`PermissionJournalScope`](#permission-journal): retention root, source revision and closure digest. |
+| `retained` | Optional. Other retention roots whose earlier attempts also count. |
+| `chunkSize` | Optional, at most `50`, the default. Keep it constant for one source, because earlier rows are checked against it. |
+| `holds` | Optional. The [observation](#permission-observation) to check once the grant is recorded. |
+| `check()` | Optional. Called before each chunk; a returned text stops the flow before that chunk is sent. |
+| `reconciled(path, bytes)` | Optional. Returns `true` for a held terminal file that the consumer has resolved outside Generate. |
+| `contract`, `progress`, `baseUrl`, `allowedVisibilities` | Optional. The row contract name, a progress line per chunk, and the options of `subjectAuthority`. |
+
+The call runs these steps and stops at the first that refuses:
+
+1. It validates the configuration and orders the IDs with `Roblox.permissionGrant.chunks`. The grant set digest is the SHA-256 of the sorted IDs joined by newlines.
+2. It scans the journal with `Roblox.permissionJournal.problem` across `scope.root` and `retained`.
+3. If the batch terminal of this grant set exists, it reads every chunk terminal and sends nothing.
+4. Otherwise it calls `Roblox.permissionGrant.subjectAuthority` and requires a bound decision.
+5. It runs `Roblox.permissionBatch.run`. Each chunk gets a write-ahead row, one PATCH and a terminal row.
+6. It writes the batch terminal row with the chunk receipts and the authority receipt.
+7. With `holds`, it calls `Roblox.permissionHolds.verify` for the whole set.
+
+The `PermissionFlowResult` has `status`, `reason`, `contract`, `universeId`, the ordered `assetIds`, `grantSetSha256`, the `chunks` outcomes, `sent` (the PATCH requests this call made), and when reached `authority`, `terminalPath`, `terminalSha256` and `proof`.
+
+| `status` | Meaning | Next step |
+| --- | --- | --- |
+| `complete` | Every chunk is granted and recorded. With `holds`, the universe was observed to hold every asset. | None. A repeated call returns `complete` and sends nothing. |
+| `unproven` | The grant is recorded, but the observation did not show every asset as held. | Read `proof`. Observe again later, or investigate the absent assets. Do not grant again. |
+| `refused` | The call stopped with no unconfirmed send: malformed input, an earlier attempt that forbids a batch, authority that is not bound, or a `check` refusal. | Fix the cause in `reason` and call again. Chunks already granted are kept. |
+| `hold` | A PATCH was sent and has no confirmed, recorded result. | Find out what the service did, outside Generate. Then accept the terminal file in `reconciled` and run the flow for the assets still pending. |
+
+A chunk is never sent twice. After a hold, the same grant set stays refused, because its attempt files exist; the assets still pending form a new set with its own files.
+
+Each journal row is one JSON object with `contract`, `status`, `source`, `closure`, `universeId`, `grantSetSha256`, `grantAssetIds` and `patch`. A chunk row adds `chunk`; a write-ahead row adds `request` with the endpoint, method, header names and body digest; a chunk terminal adds the write-ahead path and digest; the batch terminal adds `chunks` and `authority`. No row holds a header value.
+
+```luau
+local result = Roblox.permissionFlow.run({
+	universeId = universeId, groupId = groupId, credential = credential,
+	send = sendWithKey, decode = json.deserialize, encode = Generate.orderedJson.value, sha256 = sha256,
+	store = Roblox.permissionStore.files(journalFiles),
+	scope = { root = "ops/grants", source = commit, closure = closureDigest },
+	holds = { source = "studio-load-probe", read = readUniversePermissions },
+}, assetIds)
+```
+
+### Permission observation
+
+`Roblox.permissionHolds.verify(options, universeId, assetIds)` checks a read of what a universe may currently use. A confirmed PATCH proves that the service accepted a grant; this check asks whether the grant holds now.
+
+Open Cloud documents no endpoint that reads asset permissions, so Generate ships no transport for this read. The consumer supplies `options.read(universeId, assetIds)` from a source it trusts, such as a probe that loads each asset inside the universe, and names it in `options.source`.
+
+- `read` returns a map from asset ID to state. `Roblox.permissionHolds.STATES` names the two states, `held` and `absent`.
+- The `PermissionHoldsReport` lists `held`, `absent` and `unknown` IDs, `diagnostics`, the `source` and `closed`.
+- An asset the map leaves out, or gives any other state, is `unknown`. An ID outside the request is a diagnostic. A throw or a result that is not a table makes every asset `unknown`.
+- `closed` is `true` only when every requested asset is `held` and there is no diagnostic.
+- The call raises on an empty or duplicated ID list, an ID or universe that is not a positive numeric string, a missing reader or an empty source.
+
+The report is as true as the reader. It sends nothing, grants nothing and authorizes nothing.
+
+### Journal store
+
+A `PermissionStore` keeps journal records. It has `list(root)`, which returns the sorted paths directly under a root, `read(path)`, and `create(path, bytes)`, which returns `true`, or `false` and a reason. A record is written once and never changed.
+
+- `Roblox.permissionStore.memory(seed?)` keeps records in memory, for tests and dry runs.
+- `Roblox.permissionStore.files(host)` wraps a `PermissionStoreHost` of `list(root)`, `read(path)` and `write(path, bytes)`. `create` refuses an existing path, writes, reads the record back and refuses bytes that differ.
+
+```luau
+local store = Roblox.permissionStore.files {
+	list = function(root) return fs.listDirectoryNames(root) end,
+	read = function(path) return if fs.exists(path) then fs.readFileToString(path) else nil end,
+	write = fs.writeStringToFile,
+}
+```
+
+The file store checks for an existing record and then writes; it does not lock. Run one flow at a time per retention root, or supply a `write` that fails when the path exists. Keep the root in durable, versioned storage.
+
 ### Permission batches
 
-`Roblox.permissionBatch.run(chunks, outcomes, host)` grants prepared chunks in order through a write-ahead journal. It reads every prior chunk before it sends anything, and it never sends a chunk twice. The [permission guide](permissions.md) shows the whole flow.
+`Roblox.permissionBatch.run(chunks, outcomes, host)` grants prepared chunks in order through a write-ahead journal. It reads every prior chunk before it sends anything, and it never sends a chunk twice. [`Roblox.permissionFlow`](#permission-flow) supplies this host; write your own only when the flow does not fit.
 
 The `PermissionBatchHost` supplies every effect:
 

@@ -31,7 +31,8 @@ In a clone of this repository, run `rokit install`, `lute setup` and `lute pkg i
 | Run a Blender recipe through a host | `lute run examples/blender-recipe.luau` |
 | Take a Studio generation from call to accepted receipt | `lute run examples/studio-generation.luau` |
 | Upload a reviewed file and save a native object | `lute run examples/roblox-delivery.luau` |
-| Grant asset permissions in journaled chunks | `lute run examples/permission-batch.luau` |
+| Grant asset permissions from authority check to proof | `lute run examples/permission-flow.luau` |
+| Write your own journaled grant host | `lute run examples/permission-batch.luau` |
 | Turn content needs into briefs and check coverage | `lute run examples/needs-coverage.luau` |
 
 The records in these examples describe work. Consumers supply execution and authority.
