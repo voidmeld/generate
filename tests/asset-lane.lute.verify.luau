@@ -445,6 +445,102 @@ describe("Roblox.assetAudit", function()
 		expect(found[1]):toBe 'references["first_row"] grants eligibility without the terminal disposition and owned rights'
 	end)
 
+	it("audits a manifest whose fields carry the consumer's own names", function()
+		local fields: Roblox.AssetAuditFields = {
+			sourcePath = "originalPath",
+			sourceDigest = "originalSha256",
+			promptPath = "promptFile",
+			prompt = "promptText",
+			promptDigest = "promptSha256",
+			verdictIds = "reviews",
+			imageAssetId = "imageId",
+			rightsBasis = "rights",
+			disposition = "state",
+			referenceDigest = "imageSha256",
+			referenceImageAssetId = "imageId",
+			modelPromptDigest = "promptSha256",
+			comparisonReceipt = "comparison",
+			modelUuid = "uuid",
+			modelAssetId = "assetId",
+		}
+		local function run(references: { [string]: Roblox.AssetAuditReference }, receipts: { string }?): { string }
+			return Audit.referenceViolations {
+				config = {
+					referenceSection = "images",
+					modelSection = "meshes",
+					terminalDisposition = "shipped",
+					ownedProvenance = "ours",
+					eligibilityFields = { "usable" },
+					fields = fields,
+					receiptFields = receipts,
+				},
+				files = files(tree()),
+				digest = digest,
+				references = references,
+				models = {
+					crate = {
+						imageSha256 = digest "image",
+						imageId = 77,
+						promptSha256 = digest "model",
+						comparison = "ops/ab.json",
+						assetId = 901,
+					},
+				},
+			}
+		end
+		local row: Roblox.AssetAuditReference = {
+			originalPath = "assets/image.png",
+			originalSha256 = digest "image",
+			promptText = "prompt",
+			promptSha256 = digest "prompt",
+			reviews = { "review-1" },
+			imageId = 77,
+			rights = "ours",
+			state = "shipped",
+			usable = true,
+		}
+		expect(run { crate = row }):toEqual {}
+		local drifted = table.clone(row)
+		drifted.originalSha256 = digest "other"
+		drifted.rights = nil
+		drifted.readback = "ops/absent.json"
+		expect(run({ crate = drifted }, { "readback" })):toEqual {
+			'images["crate"] grants eligibility without the terminal disposition and owned rights',
+			'images["crate"] missing conditioned-model reverse link by original SHA',
+			'images["crate"] missing rights',
+			'images["crate"] original hash drift',
+			'images["crate"] readback missing at ops/absent.json',
+			'meshes["crate"] imageSha256 does not resolve to a reference image',
+			'meshes["crate"] reference SHA/Image ID pair does not resolve to one reference image',
+		}
+		expect(Audit.FIELDS.sourcePath):toBe "committed_source_path"
+	end)
+
+	it("refuses a field map with an unknown role or two roles on one field", function()
+		local function run(fields: { [string]: string }): boolean
+			return (
+				Test.protectedCall(Audit.referenceViolations, {
+					config = {
+						referenceSection = "images",
+						modelSection = "meshes",
+						terminalDisposition = "shipped",
+						ownedProvenance = "ours",
+						eligibilityFields = {},
+						fields = fields,
+					},
+					files = files(tree()),
+					digest = digest,
+					references = {},
+					models = {},
+				})
+			)
+		end
+		expect(run { sourcePath = "originalPath" }):toBe(true)
+		expect(run { origin = "originalPath" }):toBe(false)
+		expect(run { sourcePath = "" }):toBe(false)
+		expect(run { sourcePath = "x", sourceDigest = "x" }):toBe(false)
+	end)
+
 	it("refuses an input that carries no file reader", function()
 		local ok = Test.protectedCall(
 			Audit.referenceViolations,
@@ -533,6 +629,23 @@ describe("Roblox.rbxm", function()
 			chunk("END\0", "</roblox>"),
 		}
 	end
+
+	it("feeds a binary model's references into the asset closure scan", function()
+		local scanned = Roblox.assetClosure.scan { ["models/prop.rbxm"] = fixture(), ["models/broken.rbxm"] = "plain" }
+		local expected: { string } = {}
+		for _, assetId in Rbxm.read(fixture()).assetIds do
+			table.insert(expected, string.format("%.0f", assetId))
+		end
+		expect(#expected > 3):toBe(true)
+		expect(scanned.assetIds):toEqual(expected)
+		expect(scanned.scanned):toEqual { "models/broken.rbxm", "models/prop.rbxm" }
+		expect(scanned.diagnostics):toEqual { "models/broken.rbxm: rbxm: missing binary signature" }
+		local first = scanned.references[1]
+		expect(first.kind):toBe "instance"
+		expect(first.path):toBe "models/prop.rbxm"
+		expect(first.line):toBe(0)
+		expect(string.find(first.text, ".", 1, true) ~= nil):toBe(true)
+	end)
 
 	it("decompresses lz4 literals, matches, and length extensions", function()
 		local block = "\53" .. "abc" .. string.pack("<I2", 3) .. "\16" .. "X"

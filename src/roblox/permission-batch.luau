@@ -15,6 +15,7 @@ export type Host<T> = {
 	send: (Request.Request) -> Request.Result,
 	terminal: (Chunk, Grant.ChunkOutcome, string, { Grant.ChunkOutcome }?) -> (T?, string),
 	progress: ((string) -> ())?,
+	attempt: number?,
 }
 
 local function complete(value: unknown, ids: { string }): boolean
@@ -92,7 +93,8 @@ local function run<T>(chunks: { { string } }, outcomes: { Grant.ChunkOutcome }, 
 			return false, nil, refusal
 		end
 		local aheadPath, terminalPath = host.paths(index)
-		local chunk = { index = index, count = #chunks, assetIds = ids, attempt = 1 }
+		local attempt = host.attempt or 1
+		local chunk = { index = index, count = #chunks, assetIds = ids, attempt = attempt }
 		local written, digest = host.intent(chunk, prepared, aheadPath)
 		if not written then
 			return false, nil, digest
@@ -100,7 +102,7 @@ local function run<T>(chunks: { { string } }, outcomes: { Grant.ChunkOutcome }, 
 		local patch = send(prepared, host.send, ids)
 		local outcome: Grant.ChunkOutcome = {
 			index = index,
-			attempt = 1,
+			attempt = attempt,
 			assetIds = ids,
 			status = if patch.complete then "GRANTED" else "FAILED",
 			patch = patch,
@@ -134,4 +136,4 @@ local function run<T>(chunks: { { string } }, outcomes: { Grant.ChunkOutcome }, 
 	return true, nil, ""
 end
 
-return { run = run, complete = complete }
+return table.freeze { run = run, complete = complete }

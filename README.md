@@ -5,11 +5,12 @@ Generate owns asset generation end to end for Luau: briefs, generation, measurem
 | Family | Tools | Entry |
 | --- | --- | --- |
 | Records | Briefs, plans, reviews, provenance, receipts, manifests and revisions | [Core](docs/api.md#generate) |
-| Images | Codecs, measurements, deterministic delivery, metrics and review staging | [Image](docs/api.md#image) |
+| Images | Codecs, measurements, deterministic delivery, metrics, provider calls and review staging | [Image](docs/api.md#image) |
+| Audio | Sample rate, channels, duration and PCM loudness of WAV, MP3 and Ogg files | [Audio](docs/api.md#audio) |
 | Meshes | Binary glTF measurement, geometry decoding and runtime mesh data | [Mesh](docs/api.md#mesh) |
 | Blender | Headless mesh generation from a recipe with recorded provenance | [Blender](docs/api.md#blender) |
 | Studio | Roblox Studio generation calls, readback and acceptance with recorded provenance | [Studio](docs/api.md#studio) |
-| Roblox | Reviewed file/native delivery, destinations, readback, permissions, auditing and binary model reading | [Roblox](docs/api.md#roblox) |
+| Roblox | Reviewed file/native delivery, destinations, readback, journaled permission grants, project inputs, asset closure checks, auditing and binary model reading | [Roblox](docs/api.md#roblox) |
 
 ## Example
 
@@ -74,10 +75,13 @@ explains how to connect tools.
 | Run the first fixture | [Quickstart](docs/quickstart.md) |
 | Find public calls, returns and failures | [API reference](docs/api.md) |
 | Connect tools and Roblox operations | [Adapters](docs/adapters.md) |
+| Create an Open Cloud key and map its headers | [Credentials](docs/credentials.md) |
+| Decide which rights facts a brief requires | [Rights policy](docs/rights.md) |
+| Grant a universe the use of assets | [Permissions](docs/permissions.md) |
 | Understand package boundaries | [Architecture](docs/architecture.md) |
 | Look up record terminology | [Terms](docs/terms.md) |
 | Understand what checks establish | [Check coverage and limits](docs/evidence.md) |
-| Diagnose an asset request | [Lint](docs/lint.md) |
+| Diagnose a refused asset request or a literal asset address | [Lint and diagnosis](docs/lint.md) |
 | Preserve editable source and native capabilities | [Native retention](docs/native-codegen.md) |
 | Measure record processing time | [Benchmarks](docs/benchmarks.md) |
 | Change this repository or run its gate | [Maintainer guide](AGENTS.md) |

@@ -4,6 +4,7 @@ local Brief = require "./core/brief"
 local Canonical = require "./core/canonical"
 local Manifest = require "./core/manifest"
 local Needs = require "./core/needs"
+local OrderedJson = require "./core/ordered-json"
 local Plan = require "./core/plan"
 local Provenance = require "./core/provenance"
 local Review = require "./core/review"
@@ -75,6 +76,7 @@ export type NeedCoverage = Needs.Coverage
 
 return {
 	needs = Needs,
+	orderedJson = OrderedJson,
 	RIGHTS_FACT_NAMES = Provenance.FACT_NAMES,
 	brief = Brief.create,
 	briefFingerprint = Brief.fingerprint,

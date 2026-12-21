@@ -1,5 +1,18 @@
 # API reference
-Import the packages from `src/core`, `src/image` and `src/roblox`. All record constructors are pure; effects are confined to injected Roblox adapters. Consumers own execution and provider tooling.
+Generate has seven package roots. Require the ones you use:
+
+```luau
+local Generate = require "@generate/src/core"
+local Image = require "@generate/src/image"
+local Audio = require "@generate/src/audio"
+local Mesh = require "@generate/src/mesh"
+local Blender = require "@generate/src/blender"
+local Studio = require "@generate/src/studio"
+local Roblox = require "@generate/src/roblox"
+```
+
+A module that a root exports is also supported at its own file path, such as `@generate/src/roblox/permission-journal`. `src/roblox/delivery.luau` requires nothing, so the same file loads in Studio. Any other file under `src`, such as `src/core/secret.luau` or `src/roblox/wire.luau`, is internal and may change in any release.
+All record constructors are pure; effects are confined to injected hosts and transports. Consumers own execution and provider tooling.
 Briefs normalize review and provenance requirements before fingerprinting. Plans bind an unchanged brief, order declared dependencies and refuse unsafe mutation declarations. A plan describes work; the consumer executes it.
 Review packets bind one candidate revision, exact digests, requested views, capture environment and rubric. Decisions bind that packet and actor. Resolution excludes stale or ineligible decisions and requires the declared independence. Scores cannot override rejection. Review staging refuses unblinding capture fields and missing requested evidence.
 Receipts preserve schema-v2 stage, artifact, review, derivation, compensation, cost and checkpoint records. Receipt fingerprints cover their declared fields. Manifests require unchanged accepted receipts and exact approved artifact bindings. Canonical encoding, field selection and `gen-fp2` arithmetic are stable evidence formats.
@@ -10,17 +23,18 @@ Image delivery is deterministic: identity at the declared size, area reduction a
 `Generate.RIGHTS_FACT_NAMES` lists the supported provenance rights facts.
 | Public call or value | Contract |
 | --- | --- |
-| `Generate.brief` | Public record value; see the package source. |
-| `Generate.briefFingerprint` | Public record value; see the package source. |
-| `Generate.canonical` | Public record value; see the package source. |
+| Declare one asset and normalize its review, provenance and delivery contracts | [`Generate.brief(draft)`](#generatebrief) returns a `Brief` and raises on an invalid draft. |
+| Recompute the fingerprint of a brief | `Generate.briefFingerprint(brief)` returns its `gen-fp2` string. A changed brief no longer matches earlier receipts. |
+| Encode data in the canonical form that fingerprints cover | [`Generate.canonical(value)`](#canonical-encoding-and-fingerprints) returns text with sorted keys. |
 | Normalize and validate where a candidate came from | `Generate.derivation(draft)` |
-| `Generate.fingerprint` | Public record value; see the package source. |
-| `Generate.manifest` | Public record value; see the package source. |
+| Fingerprint any data value | [`Generate.fingerprint(value)`](#canonical-encoding-and-fingerprints) returns `gen-fp2-` and 32 hex digits. |
+| List the approved artifacts of an accepted receipt for delivery | [`Generate.manifest(receipt, artifactIds)`](#generatemanifest) returns a `DeliveryManifest`. |
 | Turn content needs into briefs and map deliveries back to semantic IDs | [`Generate.needs`](#generateneeds) |
-| `Generate.plan` | Public record value; see the package source. |
-| List the lineage and rights faults that block delivery | `Generate.provenanceFaults(derivation, contract, byArtifactId)` |
+| Render reviewable JSON text in the author's field order | [`Generate.orderedJson`](#generateorderedjson) has `string`, `number`, `strings`, `object`, `array` and `value`. |
+| Order the stages that a brief needs | [`Generate.plan(brief, stages)`](#generateplan) returns a `Plan` bound to the brief fingerprint. |
+| List the lineage and rights faults that block delivery | `Generate.provenanceFaults(derivation, contract, byArtifactId, artifactId)` |
 | Assemble the receipt of one run from its plan stage records | [`Generate.receipt`](#generatereceipt) |
-| `Generate.receiptFingerprint` | Public record value; see the package source. |
+| Recompute the fingerprint of a receipt | `Generate.receiptFingerprint(receipt)` covers every receipt field except `fingerprint`. `Generate.manifest` refuses a receipt that no longer matches. |
 | Resolve the single eligible decision under the declared contract | `Generate.resolveReview(packet, contract, decisions, staleness?)` returns a `ResolvedReview`. |
 | Check that a resolved review binds an artifact digest | `Generate.reviewBinds(review, artifactId, digest)` does not claim that the reviewer is truthful. |
 | Record the identity, context, verdict and reasons of the reviewer | `Generate.reviewDecision(draft)` |
@@ -103,15 +117,16 @@ Public types (definitions in [package source](../src/core/init.luau)):
 | Decode an 8-bit RGB or RGBA PNG | `Image.png.decode(bytes)` |
 | Encode RGBA pixels as a PNG | `Image.png.encodeRgba(width, height, sample)` |
 | Read one channel of a decoded pixel | `Image.png.sample(image, x, y, channel)` |
-| `Image.deliver.run` | Public record value; see the package source. |
-| `Image.measure.MEDIA_TYPE` | Public record value; see the package source. |
-| `Image.measure.artifact` | Public record value; see the package source. |
-| `Image.measure.measure` | Public record value; see the package source. |
-| `Image.measure.pngDimensions` | Public record value; see the package source. |
-| `Image.measure.runStage` | Public record value; see the package source. |
-| `Image.review.DEFAULT_CONFIG` | Stable record constants; see the package source. |
-| `Image.review.runStage` | Public record value; see the package source. |
-| `Image.review.stage` | Public record value; see the package source. |
+| Resample a PNG to its declared size and record both sides | [`Image.deliver.run(config, bytes, declaredWidth, declaredHeight)`](#image-delivery) returns a `DeliverResult`. |
+| Match the media type of a measured image | `Image.measure.MEDIA_TYPE` is `image/png`. |
+| Read the saved size of a PNG from its header | `Image.measure.pngDimensions(bytes)` returns `width, height, reason`. Both numbers are `nil` when the bytes are not a PNG. |
+| Check a PNG against declared bounds and digest it | [`Image.measure.measure(config, bytes)`](#image-measurement) returns a `MeasureOutcome`. |
+| Turn a measurement into an artifact record | `Image.measure.artifact(config, id, locator, measurement, semanticId?)` returns a `Generate.Artifact`. |
+| Measure evidence files as one plan stage | `Image.measure.runStage(config, deps, evidence)` returns a `Generate.StageOutcome`. |
+| Use the default blind-review staging rules | `Image.review.DEFAULT_CONFIG` names the staging adapter and the capture keys that unblind a reviewer. |
+| Stage one candidate and its evidence as a review packet draft | [`Image.review.stage(config, request, artifacts)`](#image-review-staging) returns a `ReviewOutcome`. |
+| Stage a review packet as one plan stage | `Image.review.runStage(config, request, artifacts)` returns a `Generate.StageOutcome`. |
+| Observe tiling, seams, opacity, layout, lighting and resampling artefacts in decoded pixels | [`Image.metrics`](#image-metrics) has eleven measurements. |
 | Call a consumer image provider once and bind its PNG to a measured artifact and a derivation | `Image.provider.run(config, job)` returns a `ProviderResult`. See [image providers](#image-providers). |
 | Match the media type that a provider reply must carry | `Image.provider.MEDIA_TYPE` is `image/png`. |
 | Compose PNG panels into one row for review and digest the result | `Image.sheet(config, panels)` returns a `SheetResult`. See [review sheets](#review-sheets). |
@@ -133,6 +148,8 @@ Public types (definitions in [package source](../src/image/init.luau)):
 - `Image.ReviewConfig`
 - `Image.ReviewOutcome`
 - `Image.ReviewRequest`
+- `Image.MetricThresholds`
+- `Image.MetricHueBand`
 - `Image.ProviderConfig`
 - `Image.ProviderFailure`
 - `Image.ProviderInput`
@@ -148,12 +165,42 @@ Public types (definitions in [package source](../src/image/init.luau)):
 - `Image.SheetPlacement`
 - `Image.SheetResult`
 - `Image.SheetSuccess`
+## Audio
+
+`require "@generate/src/audio"` measures an audio file before review and delivery.
+
+A brief may declare the kinds `audio`, `voice`, `music` and `sound-effect`. Generate does not generate, transcode or normalize audio: the consumer supplies the file. Generate measures it, binds it to review and provenance records, and [uploads](#files) it as `wav`, `mp3` or `ogg`.
+
+- `Audio.measure(config, bytes)` detects the container from its first bytes and returns `{ ok = true, measurement }` or `{ ok = false, reason }`. The `config` has `digest`, which returns the lowercase hex SHA-256 of bytes.
+- The `Audio.Measurement` has `format`, `mediaType`, `digest`, `byteCount`, `sampleRate`, `channels`, `frames` (samples per channel), `durationSeconds`, `skippedBytes` and `unmeasured`. WAV adds `bitDepth` and `loudness`.
+- `Audio.Loudness` has `peak` and `rms` as a fraction of full scale, `peakDbfs` and `rmsDbfs` in decibels relative to full scale, and `fullScaleSamples`. That count holds the samples at either rail: an integer sample whose magnitude reaches the largest positive code, or a float sample of magnitude one or more. Silence reports `Audio.SILENCE_DBFS`, which is `-120`.
+- `Audio.artifact(id, locator, measurement, semanticId?)` returns a `Generate.Artifact` whose metadata records the measurement as strings.
+- `Audio.MEDIA_TYPES` maps `wav`, `mp3` and `ogg` to `audio/wav`, `audio/mpeg` and `audio/ogg`.
+- The types are `Audio.Config`, `Audio.Digest`, `Audio.Format`, `Audio.Loudness`, `Audio.Measurement` and `Audio.Result`.
+
+| Format | Read | Not read |
+| --- | --- | --- |
+| WAV | The format chunk, including the extensible form, and every sample of 8, 16, 24 or 32-bit PCM and 32 or 64-bit float | Compressed WAV codecs are refused, and so is a float sample that is not a finite number. |
+| MP3 | MPEG-1, 2 and 2.5 frame headers in layers I to III, past ID3 tags and an `Xing`, `Info` or `VBRI` header frame | Samples are not decoded, so `loudness` is absent and `unmeasured` lists it. Encoder delay and padding are not subtracted, so the duration can run long by under 0.1 seconds. |
+| Ogg | The Vorbis identification header and the last granule position | Samples are not decoded. Page checksums are not verified, and the duration trusts the last granule position in the file. Opus and chained streams are refused. |
+
+`skippedBytes` counts bytes of an MP3 that belong to no frame; a large count means a damaged file. The peak and RMS are sample levels. They are not a perceptual loudness in LUFS and not a true-peak estimate.
+
+Generate sets no limit. Compare the measurement with your own length, rate and headroom rules, and with the destination's rules:
+
+```luau
+local measured = Audio.measure({ digest = sha256 }, bytes)
+assert(measured.ok, "the file is not WAV, MP3 or Ogg audio")
+local fits = measured.measurement.durationSeconds <= consumerLimits.maxSeconds
+```
+
 ## Mesh
 
 `require "@generate/src/mesh"` reads what a modelling tool exported.
 
 - `Mesh.glb.read(bytes, decode)` reads a version 2 binary glTF. `decode` is the consumer's JSON decoder, such as `json.deserialize`. It returns `{ ok, reading }` with `primitives`, `materials`, `triangles`, `vertices` and `bounds`, or `{ ok = false, reason }`. Only triangle lists are accepted.
 - `Mesh.glb.geometry(bytes, decode)` also decodes each primitive's `positions` and `indices` from the binary chunk, with its material name and base `color`.
+- The reading types are `Mesh.Reading`, `Mesh.Primitive`, `Mesh.Material`, `Mesh.Bounds` and `Mesh.Vector`. `Mesh.Result` and `Mesh.GeometryResult` are the two return unions, `Mesh.Geometry` is one decoded primitive and `Mesh.Decode` is the JSON decoder signature.
 - `Mesh.data.emit(primitives)` writes a strict Luau module that returns those primitives, with numbers rounded to four decimals. A game builds a mesh from the module at runtime, so the geometry needs no asset upload. The output is byte-stable for the same input.
 
 ## Blender
@@ -164,6 +211,8 @@ Public types (definitions in [package source](../src/image/init.luau)):
 - `Blender.validate(recipe)` returns the first problem, or `nil`. `Blender.encode(recipe)` writes the recipe JSON the script reads.
 - `Blender.run(config, job)` validates the recipe, reads the Blender version, writes the script and recipe under `config.scratch`, runs `config.binary --background --factory-startup --python <script> -- <recipe> <locator>`, reads the exported file and measures it. It refuses a model over `job.budget.triangles` or wider than `job.budget.size` on any axis. A success returns `bytes`, `reading`, an `artifact` with media type `model/gltf-binary` and a `derivation` that names `blender`, its version and the recipe fingerprint as a deterministic invocation. A failure returns `stage` (`recipe`, `tool`, `run`, `measure`, `budget` or `record`) and `reason`.
 - `config.host` supplies `run`, `write`, `read`, `digest` and `decode`. Generate holds no process or filesystem of its own, so tests run the same code with a fake host.
+- `Blender.MEDIA_TYPE` is `model/gltf-binary`.
+- The types are `Blender.Recipe`, `Blender.Part` and `Blender.Shape` for the recipe, `Blender.Config`, `Blender.Host` and `Blender.Ran` for the injected host, `Blender.Job` and `Blender.Budget` for one run, and `Blender.Result` with its `Blender.Stage` for the outcome.
 
 ## Studio
 
@@ -178,17 +227,26 @@ A Lute tool cannot call an MCP server, so the agent makes each call. Generate de
 - `Studio.accept(brief, call, facts, job)` checks the readback against the brief. It refuses a call that is not the one the brief makes, and a readback without parts or a Studio version. It also refuses a part without content, a missing named part, and a mesh brief that names no parts but came back in several. For explicit mesh segmentation, each requested part matches one distinct readback name, either the exact name or that name with Studio’s `_geom` suffix. Metadata keeps the readback names. Avatar joints still require exact names. It refuses a size over the brief's size by more than `job.sizeTolerance` (default 10%), and more triangles than the budget. A success returns an `artifact` with media type `application/x-roblox-instance` located at the instance path, and a `derivation` naming `roblox-studio`, its version and the tool, with an argument fingerprint. The artifact's metadata names the content IDs that Studio created; deliver them to another owner with the Roblox family.
 - The accepted artifact's metadata names each part's content as `content.<part>.<field>`, such as `content.body_geom.mesh`, so a consumer reads the delivered address from its manifest entry. Its `size` is the measured model size in studs as three numbers, so a consumer can fit the mesh without distorting it. A run that ends in Studio is one plan stage: record it with the artifact, derivation, review packet and decisions, and pass it to `Generate.receipt`.
 
+- `Studio.MEDIA_TYPE` is `application/x-roblox-instance`.
+- The types are `Studio.Call` and `Studio.Arguments` for the tool call, `Studio.Facts`, `Studio.Part` and `Studio.Clip` for the readback, `Studio.Job` for one acceptance, and `Studio.Result` with its `Studio.Stage` for the outcome.
+
 ## Roblox
 | Public call or value | Contract |
 | --- | --- |
-| `Roblox.assetAudit.referenceViolations` | Public record value; see the package source. |
-| `Roblox.assetReadback.SOURCES` | Stable record constants; see the package source. |
-| `Roblox.assetReadback.UNOBSERVABLE` | Stable record constants; see the package source. |
+| List the violations of a manifest of reference and model rows | [`Roblox.assetAudit.referenceViolations(input)`](#asset-audit) returns sorted violation strings. |
+| Find the asset references in one Luau or JSON source | [`Roblox.assetClosure.references(path, source, options?)`](#asset-closure) returns the references, the places of computed addresses and the diagnostics. |
+| Find the asset references in a captured file map | `Roblox.assetClosure.scan(files, options?)` returns an `AssetClosureScan`. |
+| Check scanned references for owner, moderation, coverage and permission | `Roblox.assetClosure.check(options, scan)` returns an `AssetClosureReport`. |
+| Scan a snapshot and check it in one call | `Roblox.assetClosure.run(snapshot, options)` returns an `AssetClosureReport`. |
+| Match a closure report | `Roblox.assetClosure.CONTRACT` names the report contract. |
+| Match the source of a record | `Roblox.assetReadback.SOURCES` has `record` and `details`. |
+| Match an unobservable field | `Roblox.assetReadback.UNOBSERVABLE` has `privacy` and `moderation`. |
 | Read a root asset and the dependencies that you name | `Roblox.assetReadback.census(options, rootAssetId, dependencyAssetIds)` returns a `Census`. |
 | Read one asset | `Roblox.assetReadback.readback(options, assetId)` returns a `Record`. |
 | Record an operation or asset ID after an ambiguous upload | `Roblox.delivery.attach(config, key, reference)` |
 | Get the store key of an upload | `Roblox.delivery.key(format, sha256, assetType)` |
-| Record an asset that was published outside `save`, after a readback confirms it | `Roblox.delivery.native.adopt(config, host, key, assetId, review, kind)` |
+| Link a delivery record to the manifest entry it delivers | [`Roblox.delivery.provenance(manifest, semanticId)`](#provenance-links) returns a `DeliveryProvenance`, or `nil` and a reason. |
+| Record an asset that was published outside `save`, after a readback confirms it | `Roblox.delivery.native.adopt(config, host, key, assetId, review, kind, provenance?)` |
 | Record an asset ID after an ambiguous native save | `Roblox.delivery.native.attach(config, key, assetId)` |
 | Keep native records on a Studio Instance | `Roblox.delivery.native.attributeStore(instance, httpService)` |
 | Export the native records that you name as plain data | `Roblox.delivery.native.records(store, keys)` returns a `DeliveryNativeExport`. |
@@ -196,27 +254,47 @@ A Lute tool cannot call an MCP server, so the agent makes each call. Generate de
 | Upload several files, stopping at the first refusal | `Roblox.delivery.queue(config, items, options)` |
 | Read an operation or an asset | `Roblox.delivery.status(config, reference, assetType)` |
 | Upload one reviewed file | `Roblox.delivery.upload(config, request)` |
-| `Roblox.destination` | Public record value; see the package source. |
-| `Roblox.permissionGrant.CREDENTIAL_DECISION` | Public record value; see the package source. |
-| `Roblox.permissionGrant.DECISIONS` | Stable record constants; see the package source. |
-| `Roblox.permissionGrant.ENDPOINT` | Public record value; see the package source. |
-| `Roblox.permissionGrant.MAX_ASSETS_PER_REQUEST` | Public record value; see the package source. |
-| `Roblox.permissionGrant.REASONS` | Stable record constants; see the package source. |
+| Validate and normalize a Roblox destination for a brief | [`Roblox.destination(draft)`](#roblox-destinations) returns a `Generate.Destination` with the adapter `roblox`. |
+| Choose retained receipts that prove grants | [`Roblox.grantProofs`](#retained-grant-proofs) has `select`, `pending`, `idSet` and `pendingIds`. |
+| Run prepared grant chunks through a write-ahead journal | [`Roblox.permissionBatch.run(chunks, outcomes, host)`](#permission-batches) returns `ok, terminal, reason`. |
+| Grant a set of assets from authority check to proof in one call | [`Roblox.permissionFlow.run(config, assetIds)`](#permission-flow) returns a `PermissionFlowResult`. |
+| Digest an ordered grant set as the flow names it | `Roblox.permissionFlow.grantSet(sha256, assetIds)` |
+| Match the flow's journal rows | `Roblox.permissionFlow.CONTRACT` is the default row contract and `Roblox.permissionFlow.COMPLETED` is the batch terminal status. |
+| Check an observation of what a universe may use | [`Roblox.permissionHolds.verify(options, universeId, assetIds)`](#permission-observation) returns a `PermissionHoldsReport`. |
+| Name an observed state | `Roblox.permissionHolds.STATES` has `held` and `absent`. |
+| Keep journal records once each | [`Roblox.permissionStore`](#journal-store) has `memory` and `files`. |
+| Test whether a recorded patch confirms exactly its chunk | `Roblox.permissionBatch.complete(patch, assetIds)` returns a boolean. |
+| Set the decision of a credential record | `Roblox.permissionGrant.CREDENTIAL_DECISION` is `CREDENTIAL_SCOPE_BOUND`. |
+| Match an authority decision | `Roblox.permissionGrant.DECISIONS` has `bound` and `refused`. |
+| Compare a prepared request with a stored one | `Roblox.permissionGrant.ENDPOINT` is the asset permissions URL that every prepared request names. |
+| Bound one request | `Roblox.permissionGrant.MAX_ASSETS_PER_REQUEST` is `50`. |
+| Match an authority reason | `Roblox.permissionGrant.REASONS` has `membershipAbsent` and `scopesUncovered`. |
 | Send one request and check that the response confirms exactly the requested assets | `Roblox.permissionGrant.attempt(send, decode, prepared)` |
 | Split asset IDs into groups of one request | `Roblox.permissionGrant.chunks(assetIds, size)` |
 | Build the request for one group | `Roblox.permissionGrant.prepare(encode, universeId, assetIds)` |
 | Read the group membership and roles of the credential owner and record them as facts | `Roblox.permissionGrant.subjectAuthority(options, credential, universeId, groupId)` |
+| Name and check retained permission attempt files | [`Roblox.permissionJournal`](#permission-journal) has `stem`, `chunk`, `terminals`, `attempts` and `problem`. |
+| Resolve the files that a project mounts | [`Roblox.projectMounts`](#project-inputs) has `mounts`, `reachable`, `productPaths` and `replaceMount`. |
+| Capture a project and its mounted files once | [`Roblox.projectSnapshot.capture(project, extra, root, host, memo?)`](#project-inputs) returns a `ProjectFiles`. |
+| Derive a cache key from a captured project | `Roblox.projectSnapshot.digest(files, directories, bindings, hash, hashes?)` returns the hash of the sorted inputs. |
+| Evaluate authored modules from captured files | [`Roblox.snapshotModules.loader(files, sourceRoot, evaluate)`](#project-inputs) returns `load(path)`. |
 | Get the path of one instance | `Roblox.rbxm.instancePath(tree, referent)` |
 | Read the instance tree | `Roblox.rbxm.instances(bytes)` |
 | Test whether bytes are a binary instance file | `Roblox.rbxm.isBinary(bytes)` |
 | Read the classes, the asset references and the asset IDs | `Roblox.rbxm.read(bytes)` |
-| `Roblox.readDestination` | Public record value; see the package source. |
+| Read the typed fields of a normalized destination | [`Roblox.readDestination(destination)`](#roblox-destinations) returns a `Roblox.Destination` and raises on a descriptor that is not normalized. |
 Public types (definitions in [package source](../src/roblox/init.luau)):
 - `Roblox.AssetAuditFiles`
 - `Roblox.AssetAuditConfig`
+- `Roblox.AssetAuditFields`
 - `Roblox.AssetAuditInput`
 - `Roblox.AssetAuditReference`
 - `Roblox.AssetAuditModel`
+- `Roblox.AssetClosureCheckOptions`
+- `Roblox.AssetClosureReference`
+- `Roblox.AssetClosureReport`
+- `Roblox.AssetClosureScan`
+- `Roblox.AssetClosureScanOptions`
 - `Roblox.AssetReadbackOptions`
 - `Roblox.AssetReadbackOwner`
 - `Roblox.AssetRecord`
@@ -227,6 +305,7 @@ Public types (definitions in [package source](../src/roblox/init.luau)):
 - `Roblox.DeliveryConfig`
 - `Roblox.DeliveryResult`
 - `Roblox.DeliveryRecord`
+- `Roblox.DeliveryProvenance`
 - `Roblox.DeliveryStore`
 - `Roblox.DeliveryReview`
 - `Roblox.DeliveryCreator`
@@ -258,6 +337,27 @@ Public types (definitions in [package source](../src/roblox/init.luau)):
 - `Roblox.CloudSend`
 - `Roblox.Destination`
 - `Roblox.DestinationDraft`
+- `Roblox.GrantProof`
+- `Roblox.GrantProofCandidate`
+- `Roblox.PermissionBatchChunk`
+- `Roblox.PermissionBatchHost`
+- `Roblox.PermissionFlowConfig`
+- `Roblox.PermissionFlowResult`
+- `Roblox.PermissionFlowResolution`
+- `Roblox.PermissionFlowStatus`
+- `Roblox.PermissionHoldsOptions`
+- `Roblox.PermissionUniverse`
+- `Roblox.PermissionHoldsRead`
+- `Roblox.PermissionHoldsReport`
+- `Roblox.PermissionStore`
+- `Roblox.PermissionStoreHost`
+- `Roblox.PermissionJournalScope`
+- `Roblox.PermissionJournalHost`
+- `Roblox.PermissionJournalPolicy`
+- `Roblox.ProjectFiles`
+- `Roblox.ProjectMemo`
+- `Roblox.ProjectHost`
+- `Roblox.SnapshotEvaluate`
 ## Record construction
 
 ### `Generate.brief`
@@ -294,6 +394,41 @@ local brief = Generate.brief {
 }
 ```
 
+
+### Canonical encoding and fingerprints
+
+`Generate.canonical(value)` encodes plain data as text. Object keys are sorted, arrays keep their order, strings are quoted and `nil` is `null`. It raises on a function, a cycle, a non-finite number or a key that is not a string.
+
+`Generate.fingerprint(value)` hashes that text into `gen-fp2-` and 32 hex digits. Two values with the same canonical text share one fingerprint. A fingerprint detects a changed record. It is not a cryptographic digest, so bind artifact bytes with SHA-256.
+
+```luau
+assert(Generate.canonical({ b = 1, a = { "x" } }) == '{"a":["x"],"b":1}')
+assert(Generate.fingerprint({ a = 1 }) == Generate.fingerprint({ a = 1 }))
+```
+
+### `Generate.orderedJson`
+
+`Generate.orderedJson` renders JSON text that keeps the author's field order and nested indentation, for a generated document that people review.
+
+| Task | Call |
+| --- | --- |
+| Quote and escape text | `Generate.orderedJson.string(value)` |
+| Render a finite number | `Generate.orderedJson.number(value)` uses fourteen significant digits for a number that is not whole. |
+| Render an inline array of strings | `Generate.orderedJson.strings(values)` |
+| Compose encoded fields into an object block | `Generate.orderedJson.object(entries, depth)` takes `{ key, encoded }` pairs. |
+| Compose encoded values into an array block | `Generate.orderedJson.array(values, depth)` |
+| Render any plain data value, with object keys sorted | `Generate.orderedJson.value(value, depth?)` raises on a function, a cycle, a sparse array, a table that mixes items and named fields, or a non-finite number. An empty table renders as `[]`. |
+
+```luau
+local Json = Generate.orderedJson
+local document = Json.object({
+	{ "label", Json.string(label) },
+	{ "sources", Json.strings(sourceNames) },
+	{ "count", Json.number(#sourceNames) },
+}, 0)
+```
+
+Pass depth one to a nested block inside the root object. Supply pre-encoded values from trusted builders and unique object keys.
 
 ### `Generate.needs`
 
@@ -356,10 +491,11 @@ Revisions keep consecutive candidate revisions. Provenance records lineage and r
 | Draft the next candidate revision from a ledger | `Generate.rollCandidate(ledger, draft)` |
 | Normalize and validate where a candidate came from | `Generate.derivation(draft)` |
 | Normalize the rights facts of a candidate | `Generate.rights(draft)` |
-| List the lineage and rights faults that block delivery | `Generate.provenanceFaults(derivation, contract, byArtifactId)` |
+| List the lineage and rights faults that block delivery | `Generate.provenanceFaults(derivation, contract, byArtifactId, artifactId)` |
 
 An open head cannot roll. To replace an approved head, declare that replacement.
 Derivations and rights do not invent rights facts.
+`provenanceFaults` takes the derivation of one artifact, or `nil` when it has none, the brief's provenance contract, the run's derivations by artifact ID and the artifact ID. It returns fault texts; an empty list permits delivery. [Rights policy](rights.md) explains the facts, the parent rules and each fault.
 
 ### `Generate.receipt`
 
@@ -373,6 +509,74 @@ The receipt collects the stages' artifacts, review packets, decisions and deriva
 
 `Generate.manifest` lists the approved artifacts for delivery. It selects the exact approved semantic delivery with the required provenance. Its entries name `reviewId` and `reviewFingerprint`.
 The consumer owns registry adoption and runtime acceptance.
+
+## Image measurement, delivery and metrics
+
+### Image measurement
+
+`Image.measure.measure(config, bytes)` reads the PNG header, checks the saved size and digests the bytes. The `config` has `digest` and `bounds`, a `MeasureBounds` of `{ minShortSide, maxLongSide }`.
+
+- A success returns `{ ok = true, measurement }`. The `Measurement` has `digest`, `byteCount`, `width`, `height`, `shortSide` and `longSide`.
+- A refusal returns `{ ok = false, diagnostic }`. It covers bytes without a PNG signature or header chunk, and a size outside the bounds.
+- `Image.measure.artifact` copies the measurement into an artifact with media type `image/png`. Its metadata records the size and the bounds it was judged against, as strings.
+- `Image.measure.runStage(config, deps, evidence)` measures each `MeasureEvidence` of `{ id, view, role, path }` through `deps.exists` and `deps.read`. It returns `returned` with one artifact per file, or `rejected` with the first missing or refused file.
+
+### Image review staging
+
+`Image.review.stage(config, request, artifacts)` builds the packet draft that one blind reviewer receives. The `ReviewRequest` names `packetId`, `candidateId`, `revision`, `producer`, `candidateArtifactId`, `evidence`, `rubric`, `requestedViews` and `captureEnvironment`.
+
+- A success returns `{ ok = true, draft }`. Pass the draft to `Generate.reviewPacket`. The draft binds the candidate and each evidence artifact by digest, and adds the staging adapter to the capture environment.
+- A refusal returns `{ ok = false, diagnostic }`. It covers a missing candidate or evidence artifact, no evidence, no requested view, an empty rubric fingerprint, evidence for a view that was not requested and a requested view without evidence.
+- It also refuses a capture environment key listed in `config.unblindingKeys`. The defaults are `producer`, `prompt`, `promptPath`, `brief`, `briefId`, `verdict` and `reviewer`.
+- `Image.review.runStage` returns `returned` with the packet draft and no decisions, or `rejected` with the diagnostic.
+
+### Image delivery
+
+`Image.deliver.run(config, bytes, declaredWidth, declaredHeight)` prepares a PNG at its declared size. It is the main image path from an approved original to the file that ships. The `config` has a `codec` and a `digest`; `Image.png` is a codec for 8-bit RGB and RGBA.
+
+It runs these steps:
+
+1. It refuses a declared width or height that is not a whole positive number.
+2. It decodes the bytes and refuses an image that is not RGB or RGBA.
+3. It resamples each axis on its own: `identity` at the declared size, `area` when reducing and `lanczos3` when enlarging.
+4. It encodes the result and decodes its own output again.
+
+A success returns `bytes`, `resampled`, `preFacts`, `postFacts`, `sha256` with the `pre` and `post` digests, and `parameters` with the two filter names and the declared size. Each `DeliverFacts` has `width`, `height` and `hfScreenPatternPeakRatio`, the screen-pattern observation before and after the resample. A refusal returns `{ ok = false, reason }`.
+
+```luau
+local delivered = Image.deliver.run({ codec = Image.png, digest = sha256 }, originalBytes, 512, 512)
+assert(delivered.ok, "the original did not decode")
+assert(delivered.postFacts.width == 512)
+```
+
+The same input, size and codec give the same output bytes. Deliver the `bytes` that this call returned, under a review of those bytes.
+
+### Image metrics
+
+`Image.metrics` measures decoded pixels for texture and sprite acceptance. Each function takes an `Image.Image` from a codec and returns a table of named numbers. Generate supplies no pass line: `MetricThresholds` carries the consumer's measurement parameters, and the consumer compares each result with its own limit.
+
+| Task | Call | Main results |
+| --- | --- | --- |
+| Compare the wrap seam with interior neighbours, for a tiling texture | `Image.metrics.tileability(image)` | `wrapSeamRatioX`, `wrapSeamRatioY`, `wrapSeamRatio` |
+| Find a visible straight seam inside the image | `Image.metrics.interiorSeams(image)` | `maxInteriorColumnRatio`, `maxInteriorRowRatio`, `fractionalColumnRatio`, `fractionalRowRatio` and their positions |
+| Count opaque, transparent and partly transparent texels, key-colour residue and edge halo | `Image.metrics.opacityCensus(image, limits)` | `hasOpacityChannel`, `opaqueFraction`, `transparentFraction`, `semiTransparentFraction`, `keyResidueFraction`, `haloRatio` |
+| Count panels separated by flat gutters, for a sheet | `Image.metrics.layout(image, limits)` | `rowPanels`, `columnPanels`, `panelCount`, `borderBandRows`, `borderBandColumns` |
+| Measure baked lighting: vignette, gradient and luminance spread | `Image.metrics.register(image, limits)` | `vignetteRatio`, `lightingGradient`, `luma5`, `luma50`, `luma95`, `lumaSpread` |
+| Count texels at or above a bright limit | `Image.metrics.brightMaxima(image, limits)` | `brightMaximaTexels`, `brightMaximaFraction` |
+| Measure mean hue and saturation, and the share of texels in a hue band | `Image.metrics.chroma(image, limits, band?)` | `meanHue`, `meanSaturation`, and `hueBandFraction` with a `MetricHueBand` |
+| Compare detail near the edge with the interior | `Image.metrics.edgeBlur(image)` | `edgeBlurRatio`, `edgeLocalStd`, `interiorLocalStd` |
+| Count edge rows and columns copied or mirrored from a neighbour | `Image.metrics.edgeCopies(image)` | `duplicatedEdgeRows`, `mirroredEdgeRows`, `duplicatedEdgeColumns`, `mirroredEdgeColumns` |
+| Correlate each edge band with its mirror | `Image.metrics.edgeMirror(image)` | `edgeMirrorCorrelation` and its row and column parts |
+| Find a periodic screen pattern from resampling | `Image.metrics.highFrequencyScreen(image)` | `hfScreenPatternPeakRatio`, `hfScreenPatternPeak`, `hfScreenPatternMedian` |
+
+```luau
+local decoded = Image.png.decode(textureBytes)
+assert(decoded.ok, "the texture did not decode")
+local seam = Image.metrics.tileability(decoded.image)
+local tiles = seam.wrapSeamRatio <= consumerLimits.maxWrapSeamRatio
+```
+
+These are byte observations of one image. They do not judge a frame or a clip of a running scene; score those with Verify.
 
 ## Image providers and review sheets
 
@@ -461,8 +665,12 @@ Each module does one job.
 | Describe a Roblox destination | `Roblox.destination` and `Roblox.readDestination` |
 | Let a universe use assets that your creator owns | [`Roblox.permissionGrant`](#permission-grants) |
 | Read an asset, its owner and its moderation state | [`Roblox.assetReadback`](#asset-readback) |
+| Find every asset a project references and check that it can ship | [`Roblox.assetClosure`](#asset-closure) |
 | Audit the reference rows of a manifest | [`Roblox.assetAudit`](#asset-audit) |
 | Read a binary instance file | [`Roblox.rbxm`](#binary-instance-files) |
+| Grant a universe the use of a set of assets, end to end | [`Roblox.permissionFlow`](#permission-flow) |
+| Build your own grant flow from its parts | [`Roblox.permissionBatch`](#permission-batches), [`Roblox.permissionJournal`](#permission-journal), [`Roblox.permissionStore`](#journal-store), [`Roblox.permissionHolds`](#permission-observation) and [`Roblox.grantProofs`](#retained-grant-proofs) |
+| Capture the files a project mounts | [`Roblox.projectMounts`, `Roblox.projectSnapshot` and `Roblox.snapshotModules`](#project-inputs) |
 
 `Roblox.delivery` owns reviewed file uploads and native-object saves, with one-attempt journals, moderation readback and recovery. It needs no brief.
 
@@ -534,7 +742,7 @@ The function runs these steps:
 4. It polls the operation.
 5. It reads the asset back for creator, type, version and moderation.
 
-The record under the SHA-256 of the bytes holds the source label, hash, size, reviewer, creator, privacy, authority evidence, operation, asset ID, version and moderation.
+The record under the SHA-256 of the bytes holds the source label, hash, size, reviewer, creator, privacy, authority evidence, [provenance link](#provenance-links), operation, asset ID, version and moderation.
 A repeated call resumes from the record.
 
 A record is kept per bytes and asset type. The default type of a format keeps the bare SHA-256 as its key. Another type uses `<sha256>_<assetType>`. `Roblox.delivery.key(format, sha256, assetType)` returns the key, or `nil` for an unsupported type. Pass that key to `attach`.
@@ -582,7 +790,7 @@ If the host cannot read moderation, return `moderation = nil`. The result then h
 
 ##### Adopt an asset published by hand
 
-`Roblox.delivery.native.adopt(config, host, key, assetId, review, kind)` records an asset that was created outside `save`, for example by a manual `CreateAssetAsync` call.
+`Roblox.delivery.native.adopt(config, host, key, assetId, review, kind, provenance?)` records an asset that was created outside `save`, for example by a manual `CreateAssetAsync` call.
 Use it when no record exists, so `attach` cannot help.
 
 - It refuses an unreviewed adoption, an empty key or kind and an ID that is not numeric before any readback.
@@ -598,15 +806,38 @@ Use it when no record exists, so `attach` cannot help.
 Each record is a copy that holds only data, so the host can encode it to a file before the store goes away. The store has no listing, so name every key that you saved.
 An exported record is recovery data. It proves moderation only when the host read moderation from the service.
 
+#### Provenance links
+
+A delivery record and a Generate receipt describe the same asset from two sides. A `DeliveryProvenance` joins them: put it in `request.provenance` and the record keeps it from the write-ahead onward, so a reader can go from an asset ID to the receipt, review and derivation that produced it.
+
+- `Roblox.delivery.provenance(manifest, semanticId)` builds the link from one entry of a `Generate.manifest`. It names the `artifactId`, `semanticId`, `sha256`, the receipt and manifest IDs and fingerprints, the `reviewId` and `reviewFingerprint`, and the `derivationFingerprint` when the entry has one.
+- A link made by hand needs `artifactId` and at least one of `receiptFingerprint` and `derivationFingerprint`. Use the derivation alone for an asset that has no receipt.
+- `upload` stops as `invalid` before any send when the link is malformed, carries an unknown field, or names a `sha256` other than the bytes'.
+- `native.save` takes the link in its request and `native.adopt` takes it as an optional last argument. A native record has no bytes to compare.
+- A resumed call keeps the link written by the first attempt. Compare `result.record.provenance` when a later run delivers the same bytes.
+
+```luau
+local manifest = Generate.manifest(receipt, { artifact.id })
+local link, reason = Roblox.delivery.provenance(manifest, "inventory.icon")
+assert(link, reason)
+local result = Roblox.delivery.upload(config, {
+	label = "art/icon.png", bytes = bytes, name = "inventory_icon", format = "png",
+	review = review, provenance = link,
+})
+```
+
+The link is the consumer's statement. The adapter checks its shape and the byte digest. It does not read the receipt or prove that the review happened.
+
 | Task | Call |
 | --- | --- |
 | Upload one reviewed file | `Roblox.delivery.upload(config, request)` |
 | Read an operation or an asset | `Roblox.delivery.status(config, reference, assetType)` |
 | Upload several files, stopping at the first refusal | `Roblox.delivery.queue(config, items, options)` |
 | Get the store key of an upload | `Roblox.delivery.key(format, sha256, assetType)` |
+| Link a delivery record to the manifest entry it delivers | [`Roblox.delivery.provenance(manifest, semanticId)`](#provenance-links) returns a `DeliveryProvenance`, or `nil` and a reason. |
 | Record an operation or asset ID after an ambiguous upload | `Roblox.delivery.attach(config, key, reference)` |
 | Save one native object | `Roblox.delivery.native.save(config, host, request)` |
-| Record an asset that was published outside `save`, after a readback confirms it | `Roblox.delivery.native.adopt(config, host, key, assetId, review, kind)` |
+| Record an asset that was published outside `save`, after a readback confirms it | `Roblox.delivery.native.adopt(config, host, key, assetId, review, kind, provenance?)` |
 | Record an asset ID after an ambiguous native save | `Roblox.delivery.native.attach(config, key, assetId)` |
 | Export the native records that you name as plain data | `Roblox.delivery.native.records(store, keys)` returns a `DeliveryNativeExport`. |
 | Keep native records on a Studio Instance | `Roblox.delivery.native.attributeStore(instance, httpService)` |
@@ -614,7 +845,7 @@ An exported record is recovery data. It proves moderation only when the host rea
 
 ### Permission grants
 
-`Roblox.permissionGrant` checks the credential subject, prepares ordered asset requests and sends one request per call. The consumer owns authorization, write-ahead records, recovery and destination proof.
+`Roblox.permissionGrant` checks the credential subject, prepares ordered asset requests and sends one request per call. The consumer owns authorization and the credential; [credentials](credentials.md) lists the key scopes.
 
 | Task | Call |
 | --- | --- |
@@ -650,18 +881,110 @@ A `Census` reports foreign owners, unapproved moderation, unresolved IDs and whe
 Readback retries only HTTP 429 and 503, within `maxRetries`. A rate-limit reset is capped at 60 seconds. HTTP 401 stops immediately. The optional public-details read after HTTP 403 remains an observation; missing moderation stays unknown.
 `options` has `send`, `decode` and `owner`. Optional fields are `sendPublic`, `sleep`, `clock`, `paced`, `baseUrl`, `detailsBaseUrl`, `maxRetries` (default `5`) and `minIntervalSeconds` (default `0.55`).
 
+### Asset closure
+
+`Roblox.assetClosure` answers one question about a project: which assets do its sources reference, and can a universe ship with them? It scans a captured file map, then checks each asset for owner, moderation and permission, and each semantic ID for a resolved address.
+
+#### Scan
+
+`Roblox.assetClosure.scan(files, options?)` reads a map of path to bytes, such as `snapshot.files` from `Roblox.projectSnapshot.capture`. It chooses a reader by file extension:
+
+| Files | Reader |
+| --- | --- |
+| `.luau`, `.lua` | Text, with line and block comments removed first. Strings, including long strings, are kept. |
+| `.json`, `.rbxmx`, `.rbxlx` | Text as written. |
+| `.rbxm`, `.rbxl` | `Roblox.rbxm.read`; a file it cannot read adds a diagnostic. |
+| Anything else | Listed in `skipped`. |
+
+It reports five kinds of `AssetClosureReference`, each with `path`, `line`, `kind` and `text`:
+
+- `uri`: a literal asset URI, an `asset/?id=` web address, or a thumbnail address whose `type` is `Asset`. A thumbnail of a user, group or other type is not an asset reference.
+- `field`: a whole number assigned to a field whose name ends in asset, mesh, texture, animation, sound, image, model or cage ID. It reads `name = 123`, `name: number = 123`, `["name"] = 123` and `"name": 123`, with or without quotes around the number and with `_` digit separators.
+- `call`: a whole number passed as the only argument of a function whose name ends in `Asset`, `AssetAsync` or `AssetId`, such as `LoadAsset(123)`. Luau files only; a function declaration is skipped, and so is anything inside a string, including a call inside a backtick interpolation.
+- `semantic`: a quoted `asset:<semantic-id>`.
+- `instance`: a content property of a binary model, with `line` zero.
+
+The `AssetClosureScan` has sorted unique `assetIds` and `semanticIds`, every reference, `computed`, `diagnostics`, `scanned` and `skipped`. `computed` lists each `path:line` where an asset URI prefix is followed by something other than digits. Such an address is assembled at run time, so the scan cannot name its asset. `diagnostics` lists each unreadable model and each `path:line` whose ID is 2^53 or more, which no record can hold exactly. Zero is ignored.
+
+`options.include(path)` selects the files to read, for example the paths from `Roblox.projectMounts.reachable`. `options.field(name)` replaces the rule that decides which field names hold IDs, and `options.call(name)` the rule for function names. `Roblox.assetClosure.references` returns the references, the computed places and the diagnostics of one source.
+
+#### Check
+
+`Roblox.assetClosure.check(options, scan)` composes the existing readers:
+
+1. `Generate.needs.coverage` compares the scanned semantic IDs with `options.resolved`, a map from `Generate.needs.lookup` or `Generate.needs.catalog`.
+2. The asset ID of each resolved address joins the scanned IDs. An address without an asset ID is `unverifiable`.
+3. `Roblox.assetReadback.census` reads every asset through `options.readback`.
+4. With `options.holds` and `options.universeId`, `Roblox.permissionHolds.verify` checks what the universe may use. An unusable reader or universe raises before any read, and so does a `universeId` given without a reader that is not a positive whole number below 2^53.
+
+The `AssetClosureReport` has `assetIds`, the `scan`, `coverage`, `unverifiable`, the `census` and `permissions` when assets exist, `open` and `closed`. `closed` is `true` only when `open` is empty. A closure with assets never closes without `options.holds`, because nothing then shows that the universe may use them. `open` lists every reason the closure is not proven, sorted:
+
+- a scan that read no file, a scan diagnostic or a computed address;
+- an unresolved semantic ID or an address without an asset ID;
+- a foreign owner, a moderation state that is not approved or an unresolved asset;
+- an absent or unknown universe permission, a permission read diagnostic, or assets with no permission reader supplied.
+
+```luau
+local snapshot = Roblox.projectSnapshot.capture("place.project.json", {}, checkout, files)
+local report = Roblox.assetClosure.run(snapshot, {
+	readback = { send = sendWithKey, decode = json.deserialize, owner = owner },
+	resolved = Generate.needs.lookup(manifest, address),
+	universeId = universeId,
+	holds = { source = "studio-load-probe", read = readUniversePermissions },
+})
+assert(report.closed, table.concat(report.open, "\n"))
+```
+
+The scan is lexical. It does not evaluate code. It does not find an ID that arrives from a variable, a table of IDs keyed by other names, a remote value or a model loaded at run time. It also misses a literal number passed with other arguments, or to a function with another name, unless `options.call` names that function. A closed report covers the references the scan can read; it does not prove that the running universe loads nothing else.
+
 ### Asset audit
 
-`Roblox.assetAudit.referenceViolations(input)` lists the violations of a manifest. It checks that each reference row carries the required fields, a committed original with the recorded digest, a recorded readback and one reviewer verdict.
-It also checks that each model row resolves to exactly one reference by SHA-256 and image asset ID.
-The `config` may name `requiredReferenceFields` and `receiptFields`. Without them, the audit requires these reference fields:
+`Roblox.assetAudit.referenceViolations(input)` lists the violations of a manifest that links generated reference images to the models conditioned on them. It returns sorted text, one line per violation, and an empty list for a closed manifest.
 
-- `committed_source_path`, `source_sha256` and `prompt_sha256`
-- `lineage_path`, `reviewer_verdict_receipt` and `reviewer_verdict_anchor`
-- `image_readback_receipt`, `subject`, `family` and `group`
-- `rights_basis` and `disposition`
+The `input` has `config`, `files` with `read` and `exists`, a `digest` function, and the `references` and `models` rows by name. The audit checks that:
 
-It checks receipt fields `lineage_path`, `reviewer_verdict_receipt` and `image_readback_receipt`.
+- each reference row carries the required fields, an image asset ID and a list of reviewer verdict IDs;
+- its committed original exists and matches the recorded digest, and no two rows share an original or an image;
+- its prompt, a file or inline text, matches the recorded prompt digest;
+- each receipt field names an existing path that is not hidden;
+- a row that sets an eligibility field has the terminal disposition and the owned rights basis;
+- each model row resolves to exactly one reference by digest and image asset ID, names a prompt digest, an existing comparison receipt and a UUID or asset ID, and shares no identity with another model;
+- each reference with the terminal disposition has a model that links back to it.
+
+The `config` names `referenceSection` and `modelSection`, the labels used in violation text, plus `terminalDisposition`, `ownedProvenance` and `eligibilityFields`.
+
+#### Manifest field names
+
+`config.fields` maps each role the audit reads to the field name in your manifest. `Roblox.assetAudit.FIELDS` holds the default names. An `AssetAuditFields` may name any subset; an unknown role, an empty name or two roles of one row on the same field raises.
+
+| Role | Default field | Row |
+| --- | --- | --- |
+| `sourcePath`, `sourceDigest` | `committed_source_path`, `source_sha256` | Reference |
+| `promptPath`, `prompt`, `promptDigest` | `prompt_path`, `prompt`, `prompt_sha256` | Reference |
+| `verdictIds`, `imageAssetId` | `reviewer_verdict_ids`, `image_asset_id` | Reference |
+| `rightsBasis`, `disposition` | `rights_basis`, `disposition` | Reference |
+| `referenceDigest`, `referenceImageAssetId` | `reference_sha256`, `reference_image_asset_id` | Model |
+| `modelPromptDigest`, `comparisonReceipt` | `model_prompt_sha256`, `comparison_verdict_receipt` | Model |
+| `modelUuid`, `modelAssetId` | `model_uuid`, `durable_model_asset_id` | Model |
+
+`config.requiredReferenceFields` lists the text fields every reference must carry, and `config.receiptFields` lists the fields that hold receipt paths.
+
+- With `fields`, the required fields default to the mapped source path, source digest, prompt digest, rights basis and disposition, and no receipt field is checked unless you list it.
+- Without `fields`, the audit keeps its original defaults. It requires `committed_source_path`, `source_sha256`, `prompt_sha256`, `lineage_path`, `reviewer_verdict_receipt`, `reviewer_verdict_anchor`, `image_readback_receipt`, `subject`, `family`, `group`, `rights_basis` and `disposition`. It checks the receipt fields `lineage_path`, `reviewer_verdict_receipt` and `image_readback_receipt`.
+
+```luau
+local violations = Roblox.assetAudit.referenceViolations {
+	config = {
+		referenceSection = "images", modelSection = "meshes",
+		terminalDisposition = "shipped", ownedProvenance = "ours", eligibilityFields = { "usable" },
+		fields = { sourcePath = "originalPath", sourceDigest = "originalSha256", imageAssetId = "imageId" },
+		receiptFields = { "readbackReceipt" },
+	},
+	files = files, digest = sha256, references = manifest.images, models = manifest.meshes,
+}
+```
+
+A violation names its section, row and field with the configured names.
 
 ### Binary instance files
 
@@ -678,54 +1001,214 @@ An empty slot is distinct from an omitted property; neither proves rendering or 
 | Get the path of one instance | `Roblox.rbxm.instancePath(tree, referent)` |
 
 
+### Permission flow
+
+`Roblox.permissionFlow.run(config, assetIds)` grants one universe the use of a set of assets. It joins the steps that every adopter otherwise wires by hand: order the set, check earlier attempts, check the key holder's authority, grant each chunk once through a write-ahead journal, and check an observation of the result.
+
+The `PermissionFlowConfig` has:
+
+| Field | Contract |
+| --- | --- |
+| `universeId`, `groupId` | The universe that receives the grant and the group that owns it. The universe is a positive whole number below 2^53 or its decimal string. |
+| `credential` | The [credential record](credentials.md#credential-records) the consumer wrote after it checked the key's scopes. |
+| `send`, `decode`, `encode` | The authorized transport and the JSON codec. `encode` must be deterministic; `Generate.orderedJson.value` is. |
+| `sha256` | Returns 64 lowercase hex digits. |
+| `store` | A [`PermissionStore`](#journal-store) that keeps each record once. |
+| `scope` | The [`PermissionJournalScope`](#permission-journal): retention root, source revision and closure digest. The source is one path segment of letters, digits, underscores and hyphens. A dot is refused, because journal files are found by the prefix `<source>.` and a dotted source would read the files of a shorter one. |
+| `retained` | Optional. Other retention roots whose earlier attempts also count. |
+| `chunkSize` | Optional, at most `50`, the default. Keep it constant for one source, because earlier rows are checked against it. |
+| `holds` | Optional. The [observation](#permission-observation) to check once the grant is recorded. A reader without `read` or `source` refuses the call before any send. |
+| `check()` | Optional. Called before each chunk; a returned text stops the flow before that chunk is sent. |
+| `reconciled(path, bytes)` | Optional. Returns `true` for the journal file of a held chunk that the consumer has resolved outside Generate. See [recover from a hold](#recover-from-a-hold). |
+| `confirmed(path, bytes)` | Optional. Returns the asset IDs of that held chunk which the consumer confirmed the service granted. It must return a list of unique IDs from that chunk, and the same list on every call. |
+| `contract`, `progress`, `baseUrl`, `allowedVisibilities` | Optional. The row contract name, a progress line per chunk, and the options of `subjectAuthority`. |
+
+The call runs these steps and stops at the first that refuses:
+
+1. It validates the configuration and orders the IDs with `Roblox.permissionGrant.chunks`. The grant set digest is the SHA-256 of the sorted IDs joined by newlines.
+2. If the batch terminal of this grant set exists, it sends nothing. It requires that row, every chunk receipt and every reconciled file to carry this contract, source, closure, universe and asset set, and to cover every asset exactly once. If a chunk of this set was attempted without a confirmed result and `reconciled` does not accept it, it returns `hold`.
+3. It scans the journal with `Roblox.permissionJournal.problem` across `scope.root` and `retained`.
+4. When a chunk is still to be sent, it calls `Roblox.permissionGrant.subjectAuthority` and requires a bound decision.
+5. It runs `Roblox.permissionBatch.run`. Each chunk gets a write-ahead row, one PATCH and a terminal row.
+6. It writes the batch terminal row with the chunk receipts and the authority receipt.
+7. With `holds`, it calls `Roblox.permissionHolds.verify` for the whole set.
+
+The `PermissionFlowResult` has `status`, `reason`, `contract`, `universeId`, the ordered `assetIds`, `grantSetSha256`, the `chunks` outcomes, `reconciled`, `attempt`, `sent` (the PATCH requests this call made), and when reached `authority`, `terminalPath`, `terminalSha256` and `proof`.
+
+| `status` | Meaning | Next step |
+| --- | --- | --- |
+| `complete` | Every asset is covered: by a recorded chunk grant in `chunks`, or by the consumer's own confirmation in `reconciled`. With `holds`, the universe was also observed to hold every asset. | None. A repeated call returns `complete` and sends nothing. |
+| `unproven` | The grant is recorded, but the observation did not show every asset as held. | Read `proof`. Observe again later, or investigate the absent assets. Do not grant again. |
+| `refused` | The call stopped with no unconfirmed send: malformed input, an earlier attempt that forbids a batch, authority that is not bound, or a `check` refusal. | Fix the cause in `reason` and call again. Chunks already granted are kept. |
+| `hold` | A PATCH of this grant set was sent and has no confirmed, recorded result. A repeated call returns `hold` again and sends nothing until the chunk is reconciled. | [Recover from a hold](#recover-from-a-hold). |
+
+A chunk file is written once, and an attempt is never repeated: a retry is a new attempt with its own files, and only after a reconciliation.
+
+The journal of one root binds a source to one closure, one universe, one contract and one chunk size. These changes refuse instead of granting, and each has one exit:
+
+| Change | Result | Do this instead |
+| --- | --- | --- |
+| The same asset set for another universe or under another contract, after `complete` | `refused`: the batch terminal is not a record of this universe or contract | Use another root for the other universe or contract. |
+| Another universe, contract or closure for a source that has journal files | `refused` for every set of that source | Use another root. |
+| A changed `chunkSize` | `refused` for every set of that source that is not already complete, because earlier chunk rows no longer match | Restore the earlier chunk size, or start a new source revision or root. |
+
+One source revision has one closure digest per root: a row of the same source with another closure refuses a new batch, so give a second closure its own root.
+
+#### Recover from a hold
+
+A held chunk has a write-ahead file and either a terminal file with status `HOLD` or no terminal file at all. While it is unresolved, the flow returns `hold` for that grant set and `refused` for every other set of the same source.
+
+1. Find out what the service did with the held chunk. Generate cannot tell. Fix the cause, such as a key without the write scope.
+2. Return `true` from `reconciled(path, bytes)` for that chunk's file: its terminal file, or its write-ahead file when no terminal file was written.
+3. If the service did grant some assets of that chunk, return their IDs from `confirmed(path, bytes)`. Without `confirmed`, every asset of the chunk counts as still pending.
+4. Run the flow again with the same asset IDs.
+
+The rerun starts the next attempt. It collects the assets still pending, the held chunk's minus the confirmed ones plus any chunk that was never sent, orders them into new chunks and sends each once as attempt `2`. Its rows carry `pendingAssetIds`. A held chunk of attempt `2` is resolved the same way and leads to attempt `3`.
+
+- `result.chunks` holds the grants that a service reply confirmed. `result.reconciled` holds one `PermissionFlowResolution` per resolved file, and its `grantedAssetIds` rest on the consumer's word alone. Pass `holds` whenever you use `confirmed`, so an observation checks those assets.
+- `confirmed` must give the same answer for a file on every call. The assets pending in an attempt are computed from it, and a call whose answer no longer matches that attempt's files is refused; nothing is sent.
+- Only a `HOLD` terminal or a write-ahead without a terminal is offered to `reconciled`. A journal file of this set that carries another contract, source, closure, universe, asset set, chunk size or pending list refuses the call. So does a file of a later attempt that the answers of this call no longer lead to.
+- A grant set stops at 20 attempts: a set held on attempt 20 with assets still pending is refused, while one that `confirmed` settles in full completes. Each attempt needs a reconciliation by a person, so a set that reaches the limit needs a new source revision and a look at why it keeps failing.
+- Keep returning `true` for a resolved file on every later call. A call without it refuses the whole source again, because the held file is still in the journal.
+- When nothing is left pending, the rerun sends nothing and reads no authority. It writes the batch terminal row and returns `complete`.
+- The batch terminal row lists each resolved file under `reconciled`, with its attempt, chunk index, path, digest and `grantedAssetIds`. Those IDs are the consumer's statement; no chunk receipt backs them.
+- `result.attempt` is the attempt the call ended on.
+
+Each journal row is one JSON object with `contract`, `status`, `source`, `closure`, `universeId`, `grantSetSha256`, `grantAssetIds` and `patch`. A chunk row adds `chunk`; a write-ahead row adds `request` with the endpoint, method, header names and body digest; a chunk terminal adds the write-ahead path and digest; the batch terminal adds `chunks`, `reconciled` and `authority`. No row holds a header value.
+
+```luau
+local result = Roblox.permissionFlow.run({
+	universeId = universeId, groupId = groupId, credential = credential,
+	send = sendWithKey, decode = json.deserialize, encode = Generate.orderedJson.value, sha256 = sha256,
+	store = Roblox.permissionStore.files(journalFiles),
+	scope = { root = "ops/grants", source = commit, closure = closureDigest },
+	holds = { source = "studio-load-probe", read = readUniversePermissions },
+}, assetIds)
+```
+
+### Permission observation
+
+`Roblox.permissionHolds.verify(options, universeId, assetIds)` checks a read of what a universe may currently use. A confirmed PATCH proves that the service accepted a grant; this check asks whether the grant holds now.
+
+Open Cloud documents no endpoint that reads asset permissions, so Generate ships no transport for this read. The consumer supplies `options.read(universeId, assetIds)` from a source it trusts, such as a probe that loads each asset inside the universe, and names it in `options.source`.
+
+- `universeId` is a positive whole number below 2^53 or its decimal string; the report and the reader receive the string. A larger ID is refused, because a number cannot carry it exactly into the grant request.
+- `read` returns a map from asset ID to state. `Roblox.permissionHolds.STATES` names the two states, `held` and `absent`.
+- The `PermissionHoldsReport` lists `held`, `absent` and `unknown` IDs, `diagnostics`, the `source` and `closed`.
+- An asset the map leaves out, or gives any other state, is `unknown`. An ID outside the request is a diagnostic. A throw or a result that is not a table makes every asset `unknown`.
+- `closed` is `true` only when every requested asset is `held` and there is no diagnostic.
+- The call raises on an empty or duplicated ID list, an ID or universe that is not a positive numeric string, a missing reader or an empty source.
+
+`Roblox.permissionHolds.problem(options)` returns the reason a reader is unusable, or `nil`, and `Roblox.permissionHolds.universe(value)` returns the normalized universe string, or `nil`. The flow and the closure check call both before any request.
+
+The report is as true as the reader. It sends nothing, grants nothing and authorizes nothing.
+
+### Journal store
+
+A `PermissionStore` keeps journal records. It has `list(root)`, which returns the sorted paths directly under a root, `read(path)`, and `create(path, bytes)`, which returns `true`, or `false` and a reason. A record is written once and never changed.
+
+- `Roblox.permissionStore.memory(seed?)` keeps records in memory, for tests and dry runs.
+- `Roblox.permissionStore.files(host)` wraps a `PermissionStoreHost` of `list(root)`, `read(path)` and `write(path, bytes)`. `create` refuses an existing path, writes, reads the record back and refuses bytes that differ. `list` accepts bare file names or paths under the root, ignores nested files and raises on a path outside the root.
+
+```luau
+local store = Roblox.permissionStore.files {
+	list = function(root) return fs.listDirectoryNames(root) end,
+	read = function(path) return if fs.exists(path) then fs.readFileToString(path) else nil end,
+	write = fs.writeStringToFile,
+}
+```
+
+The file store checks for an existing record and then writes; it does not lock. Two flows that start the same chunk together write identical bytes, so the read-back cannot detect the race and both may send. Run one flow at a time per retention root, or supply a `write` that fails when the path exists. Keep the root in durable, versioned storage.
+
+### Permission batches
+
+`Roblox.permissionBatch.run(chunks, outcomes, host)` grants prepared chunks in order through a write-ahead journal. It reads every prior chunk before it sends anything, and it never sends a chunk twice. [`Roblox.permissionFlow`](#permission-flow) supplies this host; write your own only when the flow does not fit.
+
+The `PermissionBatchHost` supplies every effect:
+
+| Field | Contract |
+| --- | --- |
+| `read(index, assetIds)` | Returns the retained `PermissionChunkOutcome` of a granted chunk, or `nil` and a reason. Only the reason `chunk unattempted` lets the chunk run; any other reason stops the batch before a send. |
+| `prepare(assetIds)`, `universeId`, `encode` | The runner rebuilds the request from `universeId` and `encode`, and refuses a prepared request whose endpoint, method, header names, asset IDs or body differ. |
+| `check()` | Returns a refusal text when the source or authority changed since the batch began, or `nil`. |
+| `paths(index)` | Returns the write-ahead path and the terminal path of the chunk. |
+| `intent(chunk, request, path)` | Writes the write-ahead record and returns `true` and its digest, or `false` and a reason. |
+| `send(request)` | Sends one PATCH, for example through `Roblox.permissionGrant.attempt`. |
+| `terminal(chunk, outcome, path, granted?)` | Writes the terminal record and returns a value and its digest, or `nil` and a reason. A failed chunk also receives the chunks granted so far. |
+| `progress(text)` | Optional. Receives one line per chunk that runs. |
+| `attempt` | Optional. The attempt number recorded in each chunk and outcome; the default is `1`. |
+
+The call appends one outcome per chunk to `outcomes`. It returns `true` when every chunk is granted. Otherwise it returns `false`, the terminal value of a failed chunk when one was written, and the reason. A throw from `send`, a response that does not confirm exactly the chunk, and a terminal record that cannot be written all end the batch; none permits a retry.
+
+### Permission journal
+
+`Roblox.permissionJournal` names the retained files of a batch and checks earlier attempts before a new one starts. A `PermissionJournalScope` is `{ root, source, closure }`: the retention directory, the source revision and the digest of the asset closure.
+
+Every path starts with the stem `<root>/<source>.<first 16 hex digits of closure>`. A grant set adds the first 16 hex digits of its SHA-256.
+
+| File | Path | Written |
+| --- | --- | --- |
+| Chunk write-ahead | `<stem>.<grantSet>.chunk-<NNN>.attempt-<A>.write-ahead.json` | Before the PATCH of chunk `NNN`, with status `WRITE_AHEAD`. |
+| Chunk terminal | `<stem>.<grantSet>.chunk-<NNN>.attempt-<A>.terminal.json` | After the PATCH, with status `CHUNK_GRANTED` or `HOLD`. |
+| Batch terminal | `<stem>.<grantSet>.terminal.json` | Once every chunk is granted, with the consumer's completed status and no `chunk`. |
+
+`NNN` is the chunk index, padded to three digits. `A` is the attempt, a whole number from `1`. A row may carry `pendingAssetIds` only as a subset of its `grantAssetIds`. `Roblox.permissionBatch.run` writes attempt `1` unless its host sets `attempt`; a later attempt numbers the chunks of the row's `pendingAssetIds`, as the [permission flow](#recover-from-a-hold) does after a reconciliation.
+
+| Task | Call |
+| --- | --- |
+| Get the stem of a scope, or of one grant set | `Roblox.permissionJournal.stem(scope, grantSet?)` |
+| Get the path prefix of one chunk | `Roblox.permissionJournal.chunk(scope, grantSet, index)` |
+| Select the batch terminals of a scope from listed paths | `Roblox.permissionJournal.terminals(scope, paths)` |
+| Select the write-ahead and terminal files of one chunk | `Roblox.permissionJournal.attempts(chunkStem, paths)` returns two sorted lists. |
+| Find the first reason that forbids a new batch | `Roblox.permissionJournal.problem(scope, roots, policy, host)` returns a reason, or `nil`. |
+
+`problem` reads every journal file of the source under each root. It selects them by the prefix `<root>/<source>.`, so keep a dot out of a source name: source `v1` would read the files of source `v1.5`. A row must carry the policy's `contract`, a 64-digit `grantSetSha256`, a `patch` table and the status that matches its file name, at the exact path its content implies. A write-ahead file needs its terminal file. A `HOLD` terminal refuses a new batch until `host.reconciled(path, bytes)` accepts it. The `PermissionJournalPolicy` is `{ contract, completed, chunkSize }`.
+
+The `PermissionJournalHost` supplies `list(root)`, `read(path)`, `decode(bytes)`, `reconciled(path, bytes)` and `sourceMatches(row)`. With the optional `grantMatches(row)`, the scan also recomputes the ordered chunks from the row's `pendingAssetIds` or `grantAssetIds` and compares them with the recorded chunk.
+
 ### Retained grant proofs
 
-To resume a partially proven permission batch, supply the wanted asset IDs and a reader that checks each retained receipt's digest and destination. The result preserves request order and rejects overlapping, missing or out-of-scope evidence.
+`Roblox.grantProofs` resumes a partially proven batch from retained receipts, so that proven assets are not granted again.
+
+| Task | Call |
+| --- | --- |
+| Choose disjoint receipts in path order | `Roblox.grantProofs.select(wantedIds, paths, open, onVisit?, onError?)` returns the proofs, the pending IDs and the rejected paths with reasons. |
+| Check chosen proofs and list what is still pending | `Roblox.grantProofs.pending(proofs, wantedIds, readVerified)` returns the pending IDs in request order, or `nil` and a reason. |
+| Index IDs | `Roblox.grantProofs.idSet(ids)` |
+| Keep the wanted IDs that an index lacks, in order | `Roblox.grantProofs.pendingIds(wantedIds, verifiedSet)` |
+
+- `open(path)` returns a `GrantProofCandidate`, or `nil` to skip the path. The candidate has `claimed` IDs, `digest()`, `readVerified(proof)` and an optional `witnessed()`.
+- `readVerified` checks the receipt's digest and destination and returns the IDs it proves, or `nil`. A throw rejects the path and calls `onError`.
+- A `GrantProof` is `{ path, sha256, assetIds }`. Each wanted ID is proven by at most one receipt.
+- `witnessed()` names IDs that the receipt observed without granting. They end the search early but stay in the pending list.
+- `pending` rejects a list that is not dense, a repeated path, an asset outside the wanted IDs, an asset proven twice and a receipt that `readVerified` refuses.
 
 ```luau
-local Proofs = require("@generate/src/roblox/grant-proofs")
-local pending, reason = Proofs.pending(receipts, wantedIds, readVerifiedReceipt)
-assert(pending, reason)
+local proofs, pendingIds, rejected = Roblox.grantProofs.select(wantedIds, receiptPaths, openReceipt)
+local stillPending, reason = Roblox.grantProofs.pending(proofs, wantedIds, readVerifiedReceipt)
+assert(stillPending, reason)
 ```
 
-### Enumerate project inputs for an asset audit
+### Project inputs
 
-Resolve a project against a frozen file map before scanning for asset references. Directory mounts include descendants, duplicate references collapse and missing mounts produce diagnostics. The caller supplies its path exclusion rule.
+These modules resolve which files a Rojo-style project mounts, so that a check reads one frozen set of inputs. The [adapters guide](adapters.md#capture-asset-inputs-from-a-project) shows a capture.
 
-```luau
-local Mounts = require("@generate/src/roblox/project-mounts")
-local paths, problems = Mounts.reachable(projectPath, project, files, directories, excluded)
-```
+| Task | Call |
+| --- | --- |
+| Collect every `$path` of a decoded project | `Roblox.projectMounts.mounts(project, out)` appends to `out`. |
+| List the files a project reaches | `Roblox.projectMounts.reachable(projectPath, project, files, directories, excluded)` returns sorted paths and diagnostics. |
+| Drop the project file and one binding file from a path list | `Roblox.projectMounts.productPaths(paths, project, binding)` returns a sorted copy. |
+| Rewrite one mount in a decoded tree | `Roblox.projectMounts.replaceMount(tree, path, replacement)` returns a fresh tree and the number of matches. |
+| Read a project, its extra files and its mounts | `Roblox.projectSnapshot.capture(project, extra, root, host, memo?)` |
+| Hash a captured set with consumer bindings | `Roblox.projectSnapshot.digest(files, directories, bindings, hash, hashes?)` |
+| Load authored modules from the captured files | `Roblox.snapshotModules.loader(files, sourceRoot, evaluate)` |
 
-Use `Proofs.select(wantedIds, paths, open, onVisit, onError)` to choose disjoint receipts in path order.
-Each opened candidate supplies claimed IDs, its digest and a reader that verifies the underlying receipt.
-An optional witness callback can end a search once all outstanding IDs have observations. Witness-only IDs stay in the pending grant list.
-
-### Run a journaled permission batch
-
-Prepare the grant chunks, bind the host to one authorized destination, and supply the project's immutable receipt store. The runner inspects every prior chunk before sending anything. For each new chunk it checks the exact prepared request, rechecks source policy, records intent and attempts one PATCH. A missing terminal record or incomplete response stops the batch.
-
-```luau
-local Batch = require("@generate/src/roblox/permission-batch")
-local outcomes = {}
-local ok, terminal, reason = Batch.run(chunks, outcomes, host)
-if not ok then
-	reportHold(terminal, reason)
-end
-```
-
-The permission journal discovers terminal and chunk attempt files and checks prior attempts across retained roots before a new batch. Its [quickstart](quickstart.md#inspect-retained-permission-attempts) shows the injected reads, snapshot bindings and reconciliation check.
-
-Grant proof consumers can index verified IDs with `grant-proofs.idSet(ids)` and obtain the ordered remainder with `grant-proofs.pendingIds(wanted, verifiedSet)`. Both operations are shared with the retained-proof selector.
-
-The project mount module also exposes `productPaths(paths, project, binding)`, which returns a sorted copy excluding those two paths, and `replaceMount(tree, path, replacement)`, which returns a fresh tree with every matching `$path` rewritten and the number of matches. See [project comparison](quickstart.md#compare-projects-with-different-destination-bindings).
-
-`project-snapshot.digest(files, directories, bindings, hash, hashes?)` derives an analysis cache key. The optional memo maps file bytes to their digest and must be scoped to one hash function.
-
-The [ordered JSON quickstart](quickstart.md#render-ordered-manifest-fields) shows how to render deterministic manifest text. `string` escapes text, `number` renders a finite number, `strings` renders inline string arrays, and `object(entries, depth)` and `array(values, depth)` compose already encoded fragments.
+- `reachable` includes the descendants of a directory mount, collapses duplicate references and reports `missing project mount: <path>` for a mount with no file or directory. The caller supplies the `excluded(path)` rule.
+- A project whose tree mounts `.` behind the ignore pair `*` and `!*/*` contributes only its nested mounts.
+- `capture` returns a `ProjectFiles` of `{ files, directories }`. The `ProjectHost` supplies `read`, `exists`, `list` and `decode`. An unreadable mounted file raises. A `ProjectMemo` of `{ read = {}, mounted = {} }` shares reads across projects in one frozen checkout.
+- `digest` hashes the sorted file paths with their content hashes, the directories and then the bindings in the order given. The optional `hashes` memo maps file bytes to their digest and must stay with one hash function.
+- `loader` returns `load(path)`. The `SnapshotEvaluate` function receives the source bytes, the source path and an import function, and owns the execution environment. Imports resolve relative paths, directory initializers and the `@root/` and `@self/` aliases within the supplied files. A cyclic import or any other alias raises.
 
 ## Optional consumer lint
 
-Add the installed `src/checks/lint-rules/generate_boundaries.luau` to Lute's `rulepaths` for authored code and designs. Keep provider records, delivery manifests and native adapter fixtures outside that scope. The `asset` category reports literal numeric asset URIs and numeric constants or properties ending in asset, mesh, model, cage, texture, animation, sound or image ID. It recognizes direct entries in maps such as `ASSET_IDS` and `modelByKey`. For ambiguous fields such as `color`, `mesh` and `texture`, it checks only integers with at least nine digits. It permits a runtime address assembled from delivered data. Computed strings and manifest coverage require a separate check.
-
-Write `asset:inventory.map` in the design. Pass the result of `Generate.needs.lookup(manifest, address)` to the renderer through a resolver and run `Generate.needs.coverage` on the requested IDs.
+The package ships a Lute lint rule that reports literal delivery addresses in authored code. [Lint and diagnosis](lint.md#consumer-lint-rule) owns its setup, its findings and their fix.

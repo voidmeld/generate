@@ -17,6 +17,19 @@ export type Review = { by: string, verdict: string, shows: string, sha256: strin
 
 export type Authority = { [string]: unknown }
 
+export type Provenance = {
+	artifactId: string,
+	semanticId: string?,
+	sha256: string?,
+	receiptId: string?,
+	receiptFingerprint: string?,
+	manifestId: string?,
+	manifestFingerprint: string?,
+	reviewId: string?,
+	reviewFingerprint: string?,
+	derivationFingerprint: string?,
+}
+
 export type Record = {
 	creator: Creator?,
 	review: Review?,
@@ -32,6 +45,7 @@ export type Record = {
 	authority: Authority?,
 	kind: string?,
 	identity: { [string]: string }?,
+	provenance: Provenance?,
 	operation: string?,
 	assetId: string?,
 	version: string?,
@@ -97,6 +111,7 @@ export type UploadRequest = {
 	format: string,
 	assetType: string?,
 	review: Review,
+	provenance: Provenance?,
 }
 
 export type Item = {
@@ -148,6 +163,7 @@ export type NativeRequest = {
 	name: string,
 	review: Review,
 	identity: { [string]: string }?,
+	provenance: Provenance?,
 }
 
 export type NativeEntry = { key: string, record: Record }
@@ -260,6 +276,7 @@ local function copyRecord(value: Record): Record
 	result.creator = if value.creator then table.clone(value.creator) else nil
 	result.review = if value.review then table.clone(value.review) else nil
 	result.identity = if value.identity then table.clone(value.identity) else nil
+	result.provenance = if value.provenance then table.clone(value.provenance) else nil
 	if value.authority then
 		local authority: Authority = {}
 		for key, item in value.authority do
@@ -317,6 +334,92 @@ local function reviewRefusal(review: Review, digest: string?): string?
 		return "the review does not match these bytes"
 	end
 	return nil
+end
+
+local PROVENANCE_FIELDS: { string } = {
+	"artifactId",
+	"semanticId",
+	"sha256",
+	"receiptId",
+	"receiptFingerprint",
+	"manifestId",
+	"manifestFingerprint",
+	"reviewId",
+	"reviewFingerprint",
+	"derivationFingerprint",
+}
+
+local function provenanceRefusal(link: unknown, digest: string?): string?
+	if link == nil then
+		return nil
+	end
+	if type(link) ~= "table" then
+		return "the provenance link must be a record"
+	end
+	for key, value in link do
+		if type(key) ~= "string" or table.find(PROVENANCE_FIELDS, key) == nil then
+			return "the provenance link carries the unknown field " .. tostring(key)
+		end
+		if type(value) ~= "string" or value == "" then
+			return "the provenance link field " .. key .. " must be a non-empty string"
+		end
+	end
+	if field(link, "artifactId") == nil then
+		return "the provenance link names no artifact"
+	end
+	if field(link, "receiptFingerprint") == nil and field(link, "derivationFingerprint") == nil then
+		return "the provenance link names neither a receipt nor a derivation"
+	end
+	local linked = field(link, "sha256")
+	if digest ~= nil and linked ~= nil and linked ~= digest then
+		return "the provenance link names other bytes"
+	end
+	return nil
+end
+
+local function provenanceOf(manifest: unknown, semanticId: string): (Provenance?, string)
+	local entries = field(manifest, "entries")
+	local receiptId, receiptFingerprint = field(manifest, "receiptId"), field(manifest, "receiptFingerprint")
+	local manifestId, manifestFingerprint = field(manifest, "id"), field(manifest, "fingerprint")
+	if
+		type(entries) ~= "table"
+		or type(receiptId) ~= "string"
+		or type(receiptFingerprint) ~= "string"
+		or type(manifestId) ~= "string"
+		or type(manifestFingerprint) ~= "string"
+	then
+		return nil, "the manifest is not a delivery manifest"
+	end
+	for _, entry in entries do
+		if field(entry, "semanticId") == semanticId then
+			local artifactId, digest = field(entry, "artifactId"), field(entry, "digest")
+			local reviewId, reviewFingerprint = field(entry, "reviewId"), field(entry, "reviewFingerprint")
+			local derivation = field(entry, "derivationFingerprint")
+			if
+				type(artifactId) ~= "string"
+				or type(digest) ~= "string"
+				or type(reviewId) ~= "string"
+				or type(reviewFingerprint) ~= "string"
+				or (derivation ~= nil and type(derivation) ~= "string")
+			then
+				return nil, "the manifest entry for " .. semanticId .. " is malformed"
+			end
+			return {
+				artifactId = artifactId,
+				semanticId = semanticId,
+				sha256 = digest,
+				receiptId = receiptId,
+				receiptFingerprint = receiptFingerprint,
+				manifestId = manifestId,
+				manifestFingerprint = manifestFingerprint,
+				reviewId = reviewId,
+				reviewFingerprint = reviewFingerprint,
+				derivationFingerprint = if type(derivation) == "string" then derivation else nil,
+			},
+				""
+		end
+	end
+	return nil, "the manifest delivers no entry for " .. semanticId
 end
 
 local function refusalText(text: string): boolean
@@ -634,6 +737,10 @@ local function deliver(config: Config, request: UploadRequest, beforePost: (() -
 	if unreviewed then
 		return stop("unreviewed", unreviewed)
 	end
+	local unlinked = provenanceRefusal(request.provenance, digest)
+	if unlinked then
+		return stop("invalid", unlinked)
+	end
 	local key = recordKey(format, digest, assetType)
 	local existing = config.store.read(key)
 	if existing then
@@ -684,6 +791,7 @@ local function deliver(config: Config, request: UploadRequest, beforePost: (() -
 		privacy = config.privacy or "restricted",
 		review = { by = request.review.by, verdict = request.review.verdict, shows = request.review.shows },
 		authority = evidence,
+		provenance = if request.provenance then table.clone(request.provenance) else nil,
 		startedAt = now(config),
 		attempt = "sending",
 	}
@@ -909,6 +1017,10 @@ local function nativeSave(config: Config, host: NativeHost, request: NativeReque
 	if unreviewed then
 		return stop("unreviewed", unreviewed)
 	end
+	local unlinked = provenanceRefusal(request.provenance, nil)
+	if unlinked then
+		return stop("invalid", unlinked)
+	end
 	local key = request.key
 	local existing = config.store.read(key)
 	if existing then
@@ -942,6 +1054,7 @@ local function nativeSave(config: Config, host: NativeHost, request: NativeReque
 		creator = table.clone(config.creator),
 		review = { by = request.review.by, verdict = request.review.verdict, shows = request.review.shows },
 		identity = if request.identity then table.clone(request.identity) else nil,
+		provenance = if request.provenance then table.clone(request.provenance) else nil,
 		startedAt = now(config),
 		attempt = "started",
 	}
@@ -986,7 +1099,8 @@ local function nativeAdopt(
 	key: string,
 	assetId: string,
 	review: Review,
-	kind: string
+	kind: string,
+	provenance: Provenance?
 ): Result
 	local invalid = validateConfig(config)
 	if invalid then
@@ -995,6 +1109,10 @@ local function nativeAdopt(
 	local unreviewed = reviewRefusal(review, nil)
 	if unreviewed then
 		return stop("unreviewed", unreviewed)
+	end
+	local unlinked = provenanceRefusal(provenance, nil)
+	if unlinked then
+		return stop("invalid", unlinked)
 	end
 	if type(key) ~= "string" or key == "" then
 		return stop("invalid", "a record key is required")
@@ -1037,6 +1155,7 @@ local function nativeAdopt(
 		kind = kind,
 		creator = table.clone(config.creator),
 		review = { by = review.by, verdict = review.verdict, shows = review.shows },
+		provenance = if provenance then table.clone(provenance) else nil,
 		startedAt = now(config),
 		attempt = "adopted",
 		assetId = assetId,
@@ -1072,6 +1191,7 @@ end
 
 return table.freeze {
 	upload = upload,
+	provenance = provenanceOf,
 	key = storeKey,
 	status = status,
 	attach = attach,

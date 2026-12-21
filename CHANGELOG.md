@@ -3,6 +3,38 @@
 Generate follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.16.0
+
+- `Roblox.grantProofs`, `Roblox.permissionBatch`, `Roblox.permissionJournal`, `Roblox.projectMounts`, `Roblox.projectSnapshot` and `Roblox.snapshotModules` are exported from the Roblox root with their types. Their file paths stay supported.
+- `Image.metrics` exports the tiling, seam, opacity, layout, lighting and resampling measurements for texture acceptance.
+- `Generate.orderedJson` is exported from the core root. `Generate.orderedJson.value` renders any plain data value with sorted keys.
+- `Roblox.assetClosure` finds the asset references in the Luau, JSON and model files of a project snapshot, then checks each asset's owner, moderation and universe permission and each semantic ID's resolved address. Its report lists every reason a closure stays open.
+- `Roblox.permissionFlow.run` grants a universe the use of a set of assets in one call: it orders the set, checks earlier attempts, checks the key holder's authority, grants each chunk once through a write-ahead journal and checks an observation of the result.
+- After a hold, `reconciled` and the optional `confirmed` let a plain rerun finish the set: the flow sends only the assets still pending as a new numbered attempt. `Roblox.permissionBatch` accepts `host.attempt`, and the journal accepts attempt numbers above `1`.
+- `Roblox.permissionHolds.verify` checks a consumer-supplied read of what a universe may use, and closes only when every asset is observed as held.
+- `Roblox.permissionStore` supplies an in-memory journal store and a create-once wrapper for a file host. The API reference documents the journal file names and row fields.
+- `Roblox.assetAudit.referenceViolations` accepts `config.fields`, which maps each audited role to the field name in the consumer's manifest. `Roblox.assetAudit.FIELDS` lists the defaults, and a call without `fields` behaves as before.
+- Delivery records link to their provenance. `Roblox.delivery.upload`, `native.save` and `native.adopt` accept a `provenance` link and keep it in the record, and `Roblox.delivery.provenance(manifest, semanticId)` builds one from a manifest entry.
+- `src/audio` measures the audio files that delivery accepts. `Audio.measure` reads the sample rate, channels and duration of WAV, MP3 and Ogg Vorbis, and the peak and RMS level of PCM WAV. `Audio.artifact` records the measurement. Generate still generates no audio.
+- The package metadata lists the `Audio`, `Mesh`, `Blender` and `Studio` exports, and the gate checks their documentation.
+- The API reference describes every public call. New pages cover [credentials](docs/credentials.md), [rights policy](docs/rights.md), [permissions](docs/permissions.md) and [diagnosis](docs/lint.md).
+- Eleven new examples run the image provider, texture metrics, audio, mesh, Blender, Studio, delivery, permission, asset closure and needs paths with fakes.
+- The consumer skill routes image, mesh, Blender and Studio briefs.
+- Verify, the development dependency, moves to 0.20.0.
+
+Migration notes:
+
+- No call changed its signature or default behaviour, so an existing consumer needs no change.
+- `Roblox.delivery.upload` and `native.save` now validate a `provenance` field in the request. A request that already carried a field of that name with another shape stops as `invalid`; rename that field or pass a provenance link.
+- `Roblox.permissionJournal.problem` now asks `host.reconciled` about a write-ahead file that has no terminal file, so a consumer can resolve an attempt whose result was never recorded. A `reconciled` that expects only terminal paths should return `false` for a write-ahead path it has not resolved.
+- `Roblox.permissionJournal.problem` now accepts chunk rows with an attempt number above `1` at the matching `attempt-<A>` path. Before, any attempt but `1` was malformed.
+- `Roblox.permissionJournal.problem` now refuses a row whose `pendingAssetIds` names an asset outside its `grantAssetIds`.
+- The tables returned by `src/roblox/permission-journal.luau` and `src/roblox/permission-batch.luau` are now frozen. A consumer that added or replaced fields on either table now gets an error; keep such helpers in a table of your own.
+- A delivery record can now hold a `provenance` table. A store that copies records field by field must keep it.
+- The permission, project and ordered JSON recipes moved from the quickstart to [permissions](docs/permissions.md), [adapters](docs/adapters.md) and the [API reference](docs/api.md#generateorderedjson). Links to the old quickstart anchors no longer resolve.
+- The lint rule's description moved from the API reference to [lint and diagnosis](docs/lint.md#consumer-lint-rule).
+- To adopt the new flow, replace hand-written glue around `permissionBatch` with `Roblox.permissionFlow.run`. Keep your existing journal files in their own root: the flow's rows use its own contract name and refuse rows of another contract for the same source.
+
 ## 0.15.0
 
 - Studio mesh briefs accept a reference image through `constraints.hintImage`. Studio acceptance rejects changes to any requested argument, including the reference and triangle budget.
@@ -53,6 +85,54 @@ release may change a public contract.
 ## 0.7.0
 
 - `Generate.needs` connects a scene's content needs to generation. `needs.briefs` turns a list of semantic asset needs, such as Compose's `Design.assets.needs`, into one brief per asset. `needs.lookup` maps a delivery manifest back to semantic IDs. `needs.coverage` reports needed assets that are not yet delivered and delivered assets that nothing needs.
+
+## 0.6.3
+
+- Verify, the development dependency, moves to 0.15.0. The repository loads its maintainer guide and exposes the consumer skill to agent sessions.
+
+## 0.6.2
+
+- Verify, the development dependency, moves to 0.11.0.
+
+## 0.6.1
+
+- `src/roblox/delivery.luau` requires nothing again, so the same file loads in Studio. `Roblox.delivery.attach` and `Roblox.delivery.queue` no longer share state with a single upload.
+
+## 0.6.0
+
+- `Image.provider.run` calls a consumer image provider once and binds its PNG to a measured artifact, a derivation and the stated rights.
+- `Image.sheet` composes PNG panels into one review sheet and digests it.
+- `Roblox.delivery.native.adopt` records an asset that was published outside `save` after a readback confirms it, and `Roblox.delivery.native.records` exports native records as plain data. `Animation` is documented as a native kind.
+- The permission journal accepts a valid receipt kept in a secondary retention root.
+
+## 0.5.0
+
+- `project-mounts.productPaths` and `replaceMount` compare projects that mount different destination bindings.
+- `project-snapshot.digest` derives an analysis cache key from captured files, directories and consumer bindings.
+- `core/ordered-json` renders manifest fields in the author's order.
+
+## 0.4.0
+
+- `project-snapshot.capture` reads a project, its extra files and its mounts once, with a memo shared across projects.
+- `snapshot-modules.loader` evaluates authored modules from the captured files.
+
+## 0.3.0
+
+- `permission-journal` names retained permission attempt files and checks earlier attempts across retention roots before a new batch.
+
+## 0.2.0
+
+- `permission-batch` runs prepared grant chunks through a write-ahead journal, one attempt per chunk.
+- `grant-proofs` selects retained receipts and lists the assets still pending.
+- `project-mounts.reachable` lists the files that a project mounts.
+
+## 0.1.3
+
+- The gate checks contributor navigation and the skill contracts.
+
+## 0.1.2
+
+- All maintained source is linted with the shared checks.
 
 ## 0.1.1
 

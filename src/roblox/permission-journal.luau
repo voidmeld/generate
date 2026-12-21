@@ -69,6 +69,9 @@ local function check(scope: Scope, policy: Policy, host: Host, path: string, ahe
 		local terminal = path:gsub("write%-ahead%.json$", "terminal.json")
 		local outcome = host.read(terminal)
 		if outcome == nil then
+			if host.reconciled(path, bytes or "") then
+				return nil
+			end
 			return "chunk has a write-ahead without a terminal outcome; retry refused"
 		end
 		if host.reconciled(terminal, outcome) then
@@ -94,7 +97,15 @@ local function check(scope: Scope, policy: Policy, host: Host, path: string, ahe
 		expected = Journal.stem(scope, hash) .. ".terminal.json"
 	else
 		local index = Wire.field(row.chunk, "index")
-		if type(index) ~= "number" or index < 1 or index % 1 ~= 0 or Wire.field(row.chunk, "attempt") ~= 1 then
+		local attempt = Wire.field(row.chunk, "attempt")
+		if
+			type(index) ~= "number"
+			or index < 1
+			or index % 1 ~= 0
+			or type(attempt) ~= "number"
+			or attempt < 1
+			or attempt % 1 ~= 0
+		then
 			return malformed
 		end
 		if
@@ -102,6 +113,21 @@ local function check(scope: Scope, policy: Policy, host: Host, path: string, ahe
 			or (not ahead and row.status ~= "CHUNK_GRANTED" and row.status ~= "HOLD")
 		then
 			return malformed
+		end
+		local pendingIds, grantIds = row.pendingAssetIds, row.grantAssetIds
+		if pendingIds ~= nil then
+			if type(pendingIds) ~= "table" or type(grantIds) ~= "table" then
+				return malformed
+			end
+			local granted: { [unknown]: boolean } = {}
+			for _, id in grantIds do
+				granted[id] = true
+			end
+			for _, id in pendingIds do
+				if not granted[id] then
+					return malformed
+				end
+			end
 		end
 		if full then
 			local ids = row.pendingAssetIds or row.grantAssetIds
@@ -119,7 +145,7 @@ local function check(scope: Scope, policy: Policy, host: Host, path: string, ahe
 			end
 		end
 		expected = Journal.chunk(scope, hash, index)
-			.. ".attempt-1."
+			.. (".attempt-%d."):format(attempt)
 			.. (if ahead then "write-ahead" else "terminal")
 			.. ".json"
 	end
@@ -149,4 +175,4 @@ function Journal.problem(scope: Scope, roots: { string }, policy: Policy, host: 
 	return nil
 end
 
-return Journal
+return table.freeze(Journal)

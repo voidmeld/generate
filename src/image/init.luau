@@ -5,6 +5,7 @@ local Deliver = require "./image/deliver"
 local Measure = require "./image/measure"
 local Png = require "./image/png"
 local Provider = require "./image/provider"
+local Metrics = require "./image/qa-metrics"
 local Review = require "./image/review"
 local Sheet = require "./image/sheet"
 
@@ -22,6 +23,8 @@ export type MeasureConfig = Measure.Config
 export type MeasureOutcome = Measure.Outcome
 export type MeasureEvidence = Measure.Evidence
 export type Measurement = Measure.Measurement
+export type MetricThresholds = Metrics.Thresholds
+export type MetricHueBand = Metrics.HueBand
 export type ProviderConfig = Provider.Config
 export type ProviderFailure = Provider.Failure
 export type ProviderInput = Provider.Input
@@ -52,6 +55,7 @@ return {
 		artifact = Measure.artifact,
 		runStage = Measure.runStage,
 	},
+	metrics = Metrics,
 	provider = { MEDIA_TYPE = Provider.MEDIA_TYPE, run = Provider.run },
 	review = { DEFAULT_CONFIG = Review.DEFAULT_CONFIG, stage = Review.stage, runStage = Review.runStage },
 	sheet = Sheet.sheet,

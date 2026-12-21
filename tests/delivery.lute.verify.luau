@@ -999,4 +999,130 @@ describe("native records", function()
 	end)
 end)
 
+describe("provenance link", function()
+	local manifest = {
+		id = "fixture.brief.v1/delivery",
+		receiptId = "fixture.run",
+		receiptFingerprint = "gen-fp2-receipt",
+		fingerprint = "gen-fp2-manifest",
+		entries = {
+			{
+				semanticId = "fixture.icon",
+				artifactId = "fixture.icon.v1",
+				digest = DIGEST,
+				reviewId = "fixture.review",
+				reviewFingerprint = "gen-fp2-review",
+				derivationFingerprint = "gen-fp2-derivation",
+			},
+		},
+	}
+
+	it("builds a link from a manifest entry and refuses an entry the manifest does not deliver", function()
+		local link = assert((Delivery.provenance(manifest, "fixture.icon")))
+		expect(link):toEqual {
+			artifactId = "fixture.icon.v1",
+			semanticId = "fixture.icon",
+			sha256 = DIGEST,
+			receiptId = "fixture.run",
+			receiptFingerprint = "gen-fp2-receipt",
+			manifestId = "fixture.brief.v1/delivery",
+			manifestFingerprint = "gen-fp2-manifest",
+			reviewId = "fixture.review",
+			reviewFingerprint = "gen-fp2-review",
+			derivationFingerprint = "gen-fp2-derivation",
+		}
+		local absent, reason = Delivery.provenance(manifest, "fixture.other")
+		expect(absent):toBeNil()
+		expect(reason):toContain "fixture.other"
+		expect((Delivery.provenance({ entries = {} }, "fixture.icon"))):toBeNil()
+	end)
+
+	it("keeps the link in the upload record from the write-ahead onward", function()
+		local r = rig()
+		r.push(created())
+		r.push(operationDone())
+		r.push(approvedAsset())
+		local linked = request()
+		linked.provenance = Delivery.provenance(manifest, "fixture.icon")
+		local outcome = Delivery.upload(r.config, linked)
+		expect(outcome.verdict):toBe "approved"
+		local stored = assert(r.records[DIGEST].provenance)
+		expect(stored.receiptFingerprint):toBe "gen-fp2-receipt"
+		expect(stored.derivationFingerprint):toBe "gen-fp2-derivation"
+		expect(assert(assert(outcome.record).provenance).artifactId):toBe "fixture.icon.v1"
+		assert(linked.provenance).receiptId = "changed after the call"
+		expect(stored.receiptId):toBe "fixture.run"
+	end)
+
+	it("refuses a link to other bytes or to no record before anything is sent", function()
+		local cases: { { link: { [string]: unknown }, detail: string } } = {
+			{
+				link = { artifactId = "a", receiptFingerprint = "r", sha256 = string.rep("0", 64) },
+				detail = "other bytes",
+			},
+			{ link = { artifactId = "a" }, detail = "neither a receipt nor a derivation" },
+			{ link = { receiptFingerprint = "r" }, detail = "names no artifact" },
+			{ link = { artifactId = "a", receiptFingerprint = "r", apiKey = "x" }, detail = "unknown field" },
+			{ link = { artifactId = "a", derivationFingerprint = 7 }, detail = "non-empty string" },
+		}
+		for _, case in cases do
+			local r = rig()
+			local upload: { [string]: unknown } = {
+				label = "icons/fixture.png",
+				bytes = BYTES,
+				name = "fixture",
+				format = "png",
+				review = review(),
+				provenance = case.link,
+			}
+			local ok, outcome = Test.protectedCall(Delivery.upload, r.config, upload)
+			expect(ok):toBe(true)
+			expect(field(outcome, "verdict")):toBe "stop"
+			expect(field(outcome, "reason")):toBe "invalid"
+			expect(field(outcome, "detail")):toContain(case.detail)
+			expect(r.posts()):toBe(0)
+			expect(next(r.records)):toBeNil()
+		end
+	end)
+
+	it("records a derivation link on a native save and on an adoption", function()
+		local r = rig()
+		local host: Roblox.DeliveryNativeHost = {
+			create = function()
+				return { result = "Success", assetId = 555 }
+			end,
+			readback = function(assetId)
+				return {
+					assetId = assetId,
+					creator = GROUP,
+					assetType = "Model",
+					version = "1",
+					moderation = "Approved",
+				}
+			end,
+		}
+		local link: Roblox.DeliveryProvenance =
+			{ artifactId = "fixture.model.v1", derivationFingerprint = "gen-fp2-derivation" }
+		local saved = Delivery.native.save(r.config, host, {
+			key = "model-1",
+			object = {},
+			kind = "Model",
+			name = "fixture_model",
+			review = review(),
+			provenance = link,
+		})
+		expect(saved.verdict):toBe "approved"
+		expect(assert(r.records["model-1"].provenance)):toEqual(link)
+		local adopted = Delivery.native.adopt(r.config, host, "model-2", "777", review(), "Model", link)
+		expect(adopted.verdict):toBe "approved"
+		expect(assert(assert(adopted.record).provenance).artifactId):toBe "fixture.model.v1"
+		local exported = Delivery.native.records(r.config.store, { "model-1" })
+		expect(assert(exported.records[1].record.provenance).derivationFingerprint):toBe "gen-fp2-derivation"
+		local unlinked =
+			Delivery.native.adopt(r.config, host, "model-3", "778", review(), "Model", { artifactId = "x" })
+		expect(unlinked.reason):toBe "invalid"
+		expect(r.records["model-3"]):toBeNil()
+	end)
+end)
+
 return nil
