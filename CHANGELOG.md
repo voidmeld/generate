@@ -8,6 +8,7 @@ release may change a public contract.
 - `Roblox.grantProofs`, `Roblox.permissionBatch`, `Roblox.permissionJournal`, `Roblox.projectMounts`, `Roblox.projectSnapshot` and `Roblox.snapshotModules` are exported from the Roblox root with their types. Their file paths stay supported.
 - `Image.metrics` exports the tiling, seam, opacity, layout, lighting and resampling measurements for texture acceptance.
 - `Generate.orderedJson` is exported from the core root. `Generate.orderedJson.value` renders any plain data value with sorted keys.
+- `Roblox.assetClosure` finds the asset references in the Luau, JSON and model files of a project snapshot, then checks each asset's owner, moderation and universe permission and each semantic ID's resolved address. Its report lists every reason a closure stays open.
 - `Roblox.permissionFlow.run` grants a universe the use of a set of assets in one call: it orders the set, checks earlier attempts, checks the key holder's authority, grants each chunk once through a write-ahead journal and checks an observation of the result.
 - `Roblox.permissionHolds.verify` checks a consumer-supplied read of what a universe may use, and closes only when every asset is observed as held.
 - `Roblox.permissionStore` supplies an in-memory journal store and a create-once wrapper for a file host. The API reference documents the journal file names and row fields.

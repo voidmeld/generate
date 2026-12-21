@@ -10,7 +10,7 @@ Generate owns asset generation end to end: records, generation through its own t
 | `src/mesh` | Binary glTF reading, measurement, geometry decoding and runtime mesh data. Pure data; no filesystem or process. |
 | `src/blender` | The owned Blender modelling script, recipe validation and the headless run through an injected host, with measured artifacts and derivations. |
 | `src/studio` | The Roblox Studio generation call a brief makes, the readback script and the acceptance of what Studio made. Pure data; the agent runs the calls. |
-| `src/roblox` | Reviewed file/native delivery, destinations, readback, permissions, auditing and binary model reading. |
+| `src/roblox` | Reviewed file/native delivery, destinations, readback, journaled permission grants, project inputs, asset closure checks, auditing and binary model reading. |
 
 Core imports no provider, filesystem, engine or scene framework. `tools/check-boundary.luau` enforces this rule.
 Canonical `gen-fp2` fingerprints bind records; SHA-256 digests bind artifact bytes. Neither establishes truth, rights or authority.

@@ -630,6 +630,23 @@ describe("Roblox.rbxm", function()
 		}
 	end
 
+	it("feeds a binary model's references into the asset closure scan", function()
+		local scanned = Roblox.assetClosure.scan { ["models/prop.rbxm"] = fixture(), ["models/broken.rbxm"] = "plain" }
+		local expected: { string } = {}
+		for _, assetId in Rbxm.read(fixture()).assetIds do
+			table.insert(expected, string.format("%.0f", assetId))
+		end
+		expect(#expected > 3):toBe(true)
+		expect(scanned.assetIds):toEqual(expected)
+		expect(scanned.scanned):toEqual { "models/broken.rbxm", "models/prop.rbxm" }
+		expect(scanned.diagnostics):toEqual { "models/broken.rbxm: rbxm: missing binary signature" }
+		local first = scanned.references[1]
+		expect(first.kind):toBe "instance"
+		expect(first.path):toBe "models/prop.rbxm"
+		expect(first.line):toBe(0)
+		expect(string.find(first.text, ".", 1, true) ~= nil):toBe(true)
+	end)
+
 	it("decompresses lz4 literals, matches, and length extensions", function()
 		local block = "\53" .. "abc" .. string.pack("<I2", 3) .. "\16" .. "X"
 		local decoded = Rbxm.decompressLz4(buffer.fromstring(block), 13)

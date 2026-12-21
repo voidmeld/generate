@@ -10,7 +10,7 @@ Generate owns asset generation end to end for Luau: briefs, generation, measurem
 | Meshes | Binary glTF measurement, geometry decoding and runtime mesh data | [Mesh](docs/api.md#mesh) |
 | Blender | Headless mesh generation from a recipe with recorded provenance | [Blender](docs/api.md#blender) |
 | Studio | Roblox Studio generation calls, readback and acceptance with recorded provenance | [Studio](docs/api.md#studio) |
-| Roblox | Reviewed file/native delivery, destinations, readback, journaled permission grants, project inputs, auditing and binary model reading | [Roblox](docs/api.md#roblox) |
+| Roblox | Reviewed file/native delivery, destinations, readback, journaled permission grants, project inputs, asset closure checks, auditing and binary model reading | [Roblox](docs/api.md#roblox) |
 
 ## Example
 

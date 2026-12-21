@@ -20,6 +20,8 @@ local load = Modules.loader(snapshot.files, "", evaluateAuthoredModule)
 local catalog = load("content/catalog.luau")
 ```
 
+Pass `snapshot.files` to [`Roblox.assetClosure`](api.md#asset-closure) to find and check the assets those files reference.
+
 The evaluator receives source bytes, source path and an import function. It owns the execution environment for trusted authored modules. Imports resolve within the supplied files, including directory initializers, sibling paths and root or self aliases. Empty mount directories are retained for reachability checks.
 
 For a process-local analysis cache, derive a key from the captured paths, their bytes, empty directories and the consumer inputs that affect the result.

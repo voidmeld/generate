@@ -1,6 +1,7 @@
 --!strict
 
 local AssetAudit = require "./roblox/asset-audit"
+local AssetClosure = require "./roblox/asset-closure"
 local AssetReadback = require "./roblox/asset-readback"
 local Delivery = require "./roblox/delivery"
 local PermissionGrant = require "./roblox/permission-grant"
@@ -24,6 +25,11 @@ export type AssetAuditFields = AssetAudit.Fields
 export type AssetAuditInput = AssetAudit.Input
 export type AssetAuditReference = AssetAudit.Reference
 export type AssetAuditModel = AssetAudit.Model
+export type AssetClosureCheckOptions = AssetClosure.CheckOptions
+export type AssetClosureReference = AssetClosure.Reference
+export type AssetClosureReport = AssetClosure.Report
+export type AssetClosureScan = AssetClosure.Scan
+export type AssetClosureScanOptions = AssetClosure.ScanOptions
 export type AssetReadbackOptions = AssetReadback.Options
 export type AssetReadbackOwner = AssetReadback.Owner
 export type AssetRecord = AssetReadback.Record
@@ -87,6 +93,7 @@ export type ProjectHost = ProjectSnapshot.Host
 export type SnapshotEvaluate = SnapshotModules.Evaluate
 return {
 	assetAudit = AssetAudit,
+	assetClosure = AssetClosure,
 	assetReadback = {
 		SOURCES = AssetReadback.SOURCES,
 		UNOBSERVABLE = AssetReadback.UNOBSERVABLE,

@@ -234,6 +234,11 @@ A Lute tool cannot call an MCP server, so the agent makes each call. Generate de
 | Public call or value | Contract |
 | --- | --- |
 | List the violations of a manifest of reference and model rows | [`Roblox.assetAudit.referenceViolations(input)`](#asset-audit) returns sorted violation strings. |
+| Find the asset references in one Luau or JSON source | [`Roblox.assetClosure.references(path, source, options?)`](#asset-closure) returns the references and the places of computed addresses. |
+| Find the asset references in a captured file map | `Roblox.assetClosure.scan(files, options?)` returns an `AssetClosureScan`. |
+| Check scanned references for owner, moderation, coverage and permission | `Roblox.assetClosure.check(options, scan)` returns an `AssetClosureReport`. |
+| Scan a snapshot and check it in one call | `Roblox.assetClosure.run(snapshot, options)` returns an `AssetClosureReport`. |
+| Match a closure report | `Roblox.assetClosure.CONTRACT` names the report contract. |
 | Match the source of a record | `Roblox.assetReadback.SOURCES` has `record` and `details`. |
 | Match an unobservable field | `Roblox.assetReadback.UNOBSERVABLE` has `privacy` and `moderation`. |
 | Read a root asset and the dependencies that you name | `Roblox.assetReadback.census(options, rootAssetId, dependencyAssetIds)` returns a `Census`. |
@@ -285,6 +290,11 @@ Public types (definitions in [package source](../src/roblox/init.luau)):
 - `Roblox.AssetAuditInput`
 - `Roblox.AssetAuditReference`
 - `Roblox.AssetAuditModel`
+- `Roblox.AssetClosureCheckOptions`
+- `Roblox.AssetClosureReference`
+- `Roblox.AssetClosureReport`
+- `Roblox.AssetClosureScan`
+- `Roblox.AssetClosureScanOptions`
 - `Roblox.AssetReadbackOptions`
 - `Roblox.AssetReadbackOwner`
 - `Roblox.AssetRecord`
@@ -653,6 +663,7 @@ Each module does one job.
 | Describe a Roblox destination | `Roblox.destination` and `Roblox.readDestination` |
 | Let a universe use assets that your creator owns | [`Roblox.permissionGrant`](#permission-grants) |
 | Read an asset, its owner and its moderation state | [`Roblox.assetReadback`](#asset-readback) |
+| Find every asset a project references and check that it can ship | [`Roblox.assetClosure`](#asset-closure) |
 | Audit the reference rows of a manifest | [`Roblox.assetAudit`](#asset-audit) |
 | Read a binary instance file | [`Roblox.rbxm`](#binary-instance-files) |
 | Grant a universe the use of a set of assets, end to end | [`Roblox.permissionFlow`](#permission-flow) |
@@ -867,6 +878,61 @@ A `Census` reports foreign owners, unapproved moderation, unresolved IDs and whe
 
 Readback retries only HTTP 429 and 503, within `maxRetries`. A rate-limit reset is capped at 60 seconds. HTTP 401 stops immediately. The optional public-details read after HTTP 403 remains an observation; missing moderation stays unknown.
 `options` has `send`, `decode` and `owner`. Optional fields are `sendPublic`, `sleep`, `clock`, `paced`, `baseUrl`, `detailsBaseUrl`, `maxRetries` (default `5`) and `minIntervalSeconds` (default `0.55`).
+
+### Asset closure
+
+`Roblox.assetClosure` answers one question about a project: which assets do its sources reference, and can a universe ship with them? It scans a captured file map, then checks each asset for owner, moderation and permission, and each semantic ID for a resolved address.
+
+#### Scan
+
+`Roblox.assetClosure.scan(files, options?)` reads a map of path to bytes, such as `snapshot.files` from `Roblox.projectSnapshot.capture`. It chooses a reader by file extension:
+
+| Files | Reader |
+| --- | --- |
+| `.luau`, `.lua` | Text, with line and block comments removed first. Strings, including long strings, are kept. |
+| `.json`, `.rbxmx`, `.rbxlx` | Text as written. |
+| `.rbxm`, `.rbxl` | `Roblox.rbxm.read`; a file it cannot read adds a diagnostic. |
+| Anything else | Listed in `skipped`. |
+
+In text it reports four kinds of `AssetClosureReference`, each with `path`, `line`, `kind` and `text`:
+
+- `uri`: a literal asset URI, an `asset/?id=` web address or a thumbnail address with an `id`.
+- `field`: a whole number assigned to a field whose name ends in asset, mesh, texture, animation, sound, image, model or cage ID. It reads `name = 123`, `["name"] = 123` and `"name": 123`, with or without quotes around the number.
+- `semantic`: a quoted `asset:<semantic-id>`.
+- `instance`: a content property of a binary model, with `line` zero.
+
+The `AssetClosureScan` has sorted unique `assetIds` and `semanticIds`, every reference, `computed`, `diagnostics`, `scanned` and `skipped`. `computed` lists each `path:line` where an asset URI prefix is followed by something other than digits. Such an address is assembled at run time, so the scan cannot name its asset.
+
+`options.include(path)` selects the files to read, for example the paths from `Roblox.projectMounts.reachable`. `options.field(name)` replaces the rule that decides which field names hold IDs.
+
+#### Check
+
+`Roblox.assetClosure.check(options, scan)` composes the existing readers:
+
+1. `Generate.needs.coverage` compares the scanned semantic IDs with `options.resolved`, a map from `Generate.needs.lookup` or `Generate.needs.catalog`.
+2. The asset ID of each resolved address joins the scanned IDs. An address without an asset ID is `unverifiable`.
+3. `Roblox.assetReadback.census` reads every asset through `options.readback`.
+4. With `options.holds` and `options.universeId`, `Roblox.permissionHolds.verify` checks what the universe may use.
+
+The `AssetClosureReport` has `assetIds`, the `scan`, `coverage`, `unverifiable`, the `census` and `permissions` when assets exist, `open` and `closed`. `closed` is `true` only when `open` is empty. `open` lists every reason the closure is not proven, sorted:
+
+- an unreadable source or a computed address;
+- an unresolved semantic ID or an address without an asset ID;
+- a foreign owner, a moderation state that is not approved or an unresolved asset;
+- an absent or unknown universe permission, or a permission read diagnostic.
+
+```luau
+local snapshot = Roblox.projectSnapshot.capture("place.project.json", {}, checkout, files)
+local report = Roblox.assetClosure.run(snapshot, {
+	readback = { send = sendWithKey, decode = json.deserialize, owner = owner },
+	resolved = Generate.needs.lookup(manifest, address),
+	universeId = universeId,
+	holds = { source = "studio-load-probe", read = readUniversePermissions },
+})
+assert(report.closed, table.concat(report.open, "\n"))
+```
+
+The scan is lexical. It does not evaluate code, so an ID that arrives from a variable, a table of IDs keyed by other names, a remote value or a model loaded at run time is not found. A closed report covers the references the scan can read; it does not prove that the running universe loads nothing else.
 
 ### Asset audit
 

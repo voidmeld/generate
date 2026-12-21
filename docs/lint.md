@@ -39,7 +39,7 @@ Keep provider records, delivery manifests and native adapter fixtures outside th
 - a direct entry in a map such as `ASSET_IDS` or `modelByKey`;
 - an integer of at least nine digits in an ambiguous field such as `color`, `mesh` or `texture`.
 
-It permits a runtime address assembled from delivered data. Computed strings and manifest coverage require a separate check.
+It permits a runtime address assembled from delivered data. Computed strings and manifest coverage require a separate check; [`Roblox.assetClosure`](api.md#asset-closure) reports both for a whole project.
 
 To fix a finding, write `asset:inventory.map` in the design. Pass the result of `Generate.needs.lookup(manifest, address)` to the renderer through a resolver and run `Generate.needs.coverage` on the requested IDs.
 
