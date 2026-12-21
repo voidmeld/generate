@@ -210,7 +210,8 @@ A Lute tool cannot call an MCP server, so the agent makes each call. Generate de
 | Read one asset | `Roblox.assetReadback.readback(options, assetId)` returns a `Record`. |
 | Record an operation or asset ID after an ambiguous upload | `Roblox.delivery.attach(config, key, reference)` |
 | Get the store key of an upload | `Roblox.delivery.key(format, sha256, assetType)` |
-| Record an asset that was published outside `save`, after a readback confirms it | `Roblox.delivery.native.adopt(config, host, key, assetId, review, kind)` |
+| Link a delivery record to the manifest entry it delivers | [`Roblox.delivery.provenance(manifest, semanticId)`](#provenance-links) returns a `DeliveryProvenance`, or `nil` and a reason. |
+| Record an asset that was published outside `save`, after a readback confirms it | `Roblox.delivery.native.adopt(config, host, key, assetId, review, kind, provenance?)` |
 | Record an asset ID after an ambiguous native save | `Roblox.delivery.native.attach(config, key, assetId)` |
 | Keep native records on a Studio Instance | `Roblox.delivery.native.attributeStore(instance, httpService)` |
 | Export the native records that you name as plain data | `Roblox.delivery.native.records(store, keys)` returns a `DeliveryNativeExport`. |
@@ -258,6 +259,7 @@ Public types (definitions in [package source](../src/roblox/init.luau)):
 - `Roblox.DeliveryConfig`
 - `Roblox.DeliveryResult`
 - `Roblox.DeliveryRecord`
+- `Roblox.DeliveryProvenance`
 - `Roblox.DeliveryStore`
 - `Roblox.DeliveryReview`
 - `Roblox.DeliveryCreator`
@@ -682,7 +684,7 @@ The function runs these steps:
 4. It polls the operation.
 5. It reads the asset back for creator, type, version and moderation.
 
-The record under the SHA-256 of the bytes holds the source label, hash, size, reviewer, creator, privacy, authority evidence, operation, asset ID, version and moderation.
+The record under the SHA-256 of the bytes holds the source label, hash, size, reviewer, creator, privacy, authority evidence, [provenance link](#provenance-links), operation, asset ID, version and moderation.
 A repeated call resumes from the record.
 
 A record is kept per bytes and asset type. The default type of a format keeps the bare SHA-256 as its key. Another type uses `<sha256>_<assetType>`. `Roblox.delivery.key(format, sha256, assetType)` returns the key, or `nil` for an unsupported type. Pass that key to `attach`.
@@ -730,7 +732,7 @@ If the host cannot read moderation, return `moderation = nil`. The result then h
 
 ##### Adopt an asset published by hand
 
-`Roblox.delivery.native.adopt(config, host, key, assetId, review, kind)` records an asset that was created outside `save`, for example by a manual `CreateAssetAsync` call.
+`Roblox.delivery.native.adopt(config, host, key, assetId, review, kind, provenance?)` records an asset that was created outside `save`, for example by a manual `CreateAssetAsync` call.
 Use it when no record exists, so `attach` cannot help.
 
 - It refuses an unreviewed adoption, an empty key or kind and an ID that is not numeric before any readback.
@@ -746,15 +748,38 @@ Use it when no record exists, so `attach` cannot help.
 Each record is a copy that holds only data, so the host can encode it to a file before the store goes away. The store has no listing, so name every key that you saved.
 An exported record is recovery data. It proves moderation only when the host read moderation from the service.
 
+#### Provenance links
+
+A delivery record and a Generate receipt describe the same asset from two sides. A `DeliveryProvenance` joins them: put it in `request.provenance` and the record keeps it from the write-ahead onward, so a reader can go from an asset ID to the receipt, review and derivation that produced it.
+
+- `Roblox.delivery.provenance(manifest, semanticId)` builds the link from one entry of a `Generate.manifest`. It names the `artifactId`, `semanticId`, `sha256`, the receipt and manifest IDs and fingerprints, the `reviewId` and `reviewFingerprint`, and the `derivationFingerprint` when the entry has one.
+- A link made by hand needs `artifactId` and at least one of `receiptFingerprint` and `derivationFingerprint`. Use the derivation alone for an asset that has no receipt.
+- `upload` stops as `invalid` before any send when the link is malformed, carries an unknown field, or names a `sha256` other than the bytes'.
+- `native.save` takes the link in its request and `native.adopt` takes it as an optional last argument. A native record has no bytes to compare.
+- A resumed call keeps the link written by the first attempt. Compare `result.record.provenance` when a later run delivers the same bytes.
+
+```luau
+local manifest = Generate.manifest(receipt, { artifact.id })
+local link, reason = Roblox.delivery.provenance(manifest, "inventory.icon")
+assert(link, reason)
+local result = Roblox.delivery.upload(config, {
+	label = "art/icon.png", bytes = bytes, name = "inventory_icon", format = "png",
+	review = review, provenance = link,
+})
+```
+
+The link is the consumer's statement. The adapter checks its shape and the byte digest. It does not read the receipt or prove that the review happened.
+
 | Task | Call |
 | --- | --- |
 | Upload one reviewed file | `Roblox.delivery.upload(config, request)` |
 | Read an operation or an asset | `Roblox.delivery.status(config, reference, assetType)` |
 | Upload several files, stopping at the first refusal | `Roblox.delivery.queue(config, items, options)` |
 | Get the store key of an upload | `Roblox.delivery.key(format, sha256, assetType)` |
+| Link a delivery record to the manifest entry it delivers | [`Roblox.delivery.provenance(manifest, semanticId)`](#provenance-links) returns a `DeliveryProvenance`, or `nil` and a reason. |
 | Record an operation or asset ID after an ambiguous upload | `Roblox.delivery.attach(config, key, reference)` |
 | Save one native object | `Roblox.delivery.native.save(config, host, request)` |
-| Record an asset that was published outside `save`, after a readback confirms it | `Roblox.delivery.native.adopt(config, host, key, assetId, review, kind)` |
+| Record an asset that was published outside `save`, after a readback confirms it | `Roblox.delivery.native.adopt(config, host, key, assetId, review, kind, provenance?)` |
 | Record an asset ID after an ambiguous native save | `Roblox.delivery.native.attach(config, key, assetId)` |
 | Export the native records that you name as plain data | `Roblox.delivery.native.records(store, keys)` returns a `DeliveryNativeExport`. |
 | Keep native records on a Studio Instance | `Roblox.delivery.native.attributeStore(instance, httpService)` |

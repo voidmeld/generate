@@ -31,6 +31,7 @@ export type DeliveryAttributeJson = Delivery.AttributeJson
 export type DeliveryConfig = Delivery.Config
 export type DeliveryResult = Delivery.Result
 export type DeliveryRecord = Delivery.Record
+export type DeliveryProvenance = Delivery.Provenance
 export type DeliveryStore = Delivery.Store
 export type DeliveryReview = Delivery.Review
 export type DeliveryCreator = Delivery.Creator

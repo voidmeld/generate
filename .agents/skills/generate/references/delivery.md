@@ -4,6 +4,7 @@ For a reviewed file or a native object, follow [direct delivery](../../../../doc
 It provides write-ahead recovery, moderation readback and a stop on the first refusal.
 The consumer supplies the creator, destination, transport and authorization.
 
+- Pass the [provenance link](../../../../docs/api.md#provenance-links) of the manifest entry, so the record names its receipt.
 - A `hold` or `stop` result ends the action.
 - An `ambiguous` result needs a reconciled operation or asset identity, and then attach.
 - Status alone does not update the stored record.

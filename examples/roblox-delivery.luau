@@ -84,12 +84,19 @@ local review: Roblox.DeliveryReview = {
 	shows = "a wooden crate icon",
 	sha256 = sha256(bytes),
 }
+local link: Roblox.DeliveryProvenance = {
+	artifactId = "example.crate.v1",
+	semanticId = "example.crate",
+	sha256 = sha256(bytes),
+	derivationFingerprint = Generate.fingerprint { artifactId = "example.crate.v1" },
+}
 local upload: Roblox.DeliveryUpload = {
 	label = "art/crate.png",
 	bytes = bytes,
 	name = "example_crate",
 	format = "png",
 	review = review,
+	provenance = link,
 }
 
 local unreviewed = Roblox.delivery.upload(config, {
@@ -107,6 +114,7 @@ assert(first.verdict == "approved" and first.assetId == "70001", "the upload is 
 assert(purposes[1] == "create" and purposes[2] == "read", "the create and the reads ask for their own headers")
 local key = assert(Roblox.delivery.key("png", sha256(bytes)))
 assert(records[key].assetId == "70001", "the record under the bytes' digest keeps the asset")
+assert(assert(records[key].provenance).artifactId == "example.crate.v1", "the record links back to its artifact")
 
 local posts = 0
 local again = Roblox.delivery.upload(config, upload)
