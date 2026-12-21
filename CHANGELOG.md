@@ -20,7 +20,7 @@ release may change a public contract.
 - The API reference describes every public call. New pages cover [credentials](docs/credentials.md), [rights policy](docs/rights.md), [permissions](docs/permissions.md) and [diagnosis](docs/lint.md).
 - Seven examples run the image provider, mesh, Blender, Studio, delivery, permission and needs paths with fakes.
 - The consumer skill routes image, mesh, Blender and Studio briefs.
-- Verify, the development dependency, moves to 0.19.0.
+- Verify, the development dependency, moves to 0.20.0.
 
 ## 0.15.0
 
