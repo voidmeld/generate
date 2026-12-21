@@ -12,9 +12,10 @@ Create the key for the creator that owns the assets: the group for group-owned a
 | `Roblox.delivery.upload`, `queue`, `status`, `attach` | `GET assets/v1/operations/<id>` | `asset:write`. The reference lists the operation read under the write scope, not under `asset:read`. |
 | `Roblox.delivery.upload`, `status`, `attach` | `GET assets/v1/assets/<id>` | `asset:read` |
 | `Roblox.assetReadback.readback`, `census` | `GET assets/v1/assets/<id>` | `asset:read` |
+| The same operation read | `GET assets/v1/operations/<id>` | The reference also lists it under `universe-places:write` and `universe:publish`. Untested with Generate. |
 | `Roblox.permissionGrant.attempt` | `PATCH asset-permissions-api/v1/assets/permissions` | `asset-permissions:write` |
 | `Roblox.permissionGrant.subjectAuthority` | `GET cloud/v2/groups/<id>/roles` | `group:read` |
-| `Roblox.permissionGrant.subjectAuthority` | `GET cloud/v2/universes/<id>`, `GET cloud/v2/groups/<id>/memberships` | The reference lists neither read under any scope. Generate does not guess one: prove both reads with your key before you rely on them. |
+| `Roblox.permissionGrant.subjectAuthority` | `GET cloud/v2/universes/<id>`, `GET cloud/v2/groups/<id>/memberships` | The reference lists neither read under any scope. It does name a `group.membership:read` scope, but for another membership search route; whether it covers this read is untested. Generate does not guess: prove both reads with your key before you rely on them. |
 
 A key without `asset-permissions:write` can receive a success reply that changed nothing. `Roblox.permissionGrant.attempt` therefore accepts only a reply that confirms exactly the requested asset IDs.
 

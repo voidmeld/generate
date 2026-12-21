@@ -10,6 +10,7 @@ release may change a public contract.
 - `Generate.orderedJson` is exported from the core root. `Generate.orderedJson.value` renders any plain data value with sorted keys.
 - `Roblox.assetClosure` finds the asset references in the Luau, JSON and model files of a project snapshot, then checks each asset's owner, moderation and universe permission and each semantic ID's resolved address. Its report lists every reason a closure stays open.
 - `Roblox.permissionFlow.run` grants a universe the use of a set of assets in one call: it orders the set, checks earlier attempts, checks the key holder's authority, grants each chunk once through a write-ahead journal and checks an observation of the result.
+- After a hold, `reconciled` and the optional `confirmed` let a plain rerun finish the set: the flow sends only the assets still pending as a new numbered attempt. `Roblox.permissionBatch` accepts `host.attempt`, and the journal accepts attempt numbers above `1`.
 - `Roblox.permissionHolds.verify` checks a consumer-supplied read of what a universe may use, and closes only when every asset is observed as held.
 - `Roblox.permissionStore` supplies an in-memory journal store and a create-once wrapper for a file host. The API reference documents the journal file names and row fields.
 - `Roblox.assetAudit.referenceViolations` accepts `config.fields`, which maps each audited role to the field name in the consumer's manifest. `Roblox.assetAudit.FIELDS` lists the defaults, and a call without `fields` behaves as before.

@@ -47,7 +47,7 @@ Without `holds`, `complete` means that the service confirmed each grant when it 
 
 ## Resume after a hold
 
-A `hold` means a grant was sent and its result is not recorded. Follow [recover from a hold](api.md#recover-from-a-hold) before any new grant.
+A `hold` means a grant was sent and its result is not recorded. Follow [recover from a hold](api.md#recover-from-a-hold); once the chunk is reconciled, a plain rerun finishes the set.
 
 ## Build your own flow
 

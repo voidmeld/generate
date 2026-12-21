@@ -97,7 +97,15 @@ local function check(scope: Scope, policy: Policy, host: Host, path: string, ahe
 		expected = Journal.stem(scope, hash) .. ".terminal.json"
 	else
 		local index = Wire.field(row.chunk, "index")
-		if type(index) ~= "number" or index < 1 or index % 1 ~= 0 or Wire.field(row.chunk, "attempt") ~= 1 then
+		local attempt = Wire.field(row.chunk, "attempt")
+		if
+			type(index) ~= "number"
+			or index < 1
+			or index % 1 ~= 0
+			or type(attempt) ~= "number"
+			or attempt < 1
+			or attempt % 1 ~= 0
+		then
 			return malformed
 		end
 		if
@@ -122,7 +130,7 @@ local function check(scope: Scope, policy: Policy, host: Host, path: string, ahe
 			end
 		end
 		expected = Journal.chunk(scope, hash, index)
-			.. ".attempt-1."
+			.. (".attempt-%d."):format(attempt)
 			.. (if ahead then "write-ahead" else "terminal")
 			.. ".json"
 	end
@@ -152,4 +160,4 @@ function Journal.problem(scope: Scope, roots: { string }, policy: Policy, host: 
 	return nil
 end
 
-return Journal
+return table.freeze(Journal)

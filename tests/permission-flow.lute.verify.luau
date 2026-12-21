@@ -124,6 +124,17 @@ local function world(): World
 	}
 end
 
+local function first(value: unknown): unknown
+	if type(value) == "table" then
+		for key, item in value do
+			if key == 1 then
+				return item
+			end
+		end
+	end
+	return nil
+end
+
 local function count(files: { [string]: string }, suffix: string): number
 	local found = 0
 	for path in files do
@@ -227,13 +238,120 @@ describe("permission flow", function()
 			w.config.reconciled = function(path)
 				return string.find(path, "chunk-001", 1, true) ~= nil
 			end
+			local sentBefore = #w.patches
 			local same = Flow.run(w.config, { "9001", "9002", "9003" })
-			expect(same.status):toBe "hold"
-			expect(same.reason):toContain "attempted without a confirmed grant"
+			expect(same.status):toBe "complete"
+			expect(same.attempt):toBe(2)
+			expect(same.sent):toBe(2)
+			expect(#w.patches):toBe(sentBefore + 2)
+			expect(w.patches[#w.patches - 1]):toEqual { "9001", "9002" }
+			expect(w.patches[#w.patches]):toEqual { "9003" }
+			expect(count(w.files, ".attempt-2.terminal.json")):toBe(2)
 			local rest = Flow.run(w.config, { "9003" })
 			expect(rest.status):toBe "complete"
 			expect(rest.assetIds):toEqual { "9003" }
 		end
+	end)
+
+	it("recovers a held single-chunk set on a plain rerun once it is reconciled", function()
+		local w = world()
+		w.state.patchStatus = 403
+		local held = Flow.run(w.config, { "9001" })
+		expect(held.status):toBe "hold"
+		expect(held.attempt):toBe(1)
+		w.state.patchStatus = 200
+		expect(Flow.run(w.config, { "9001" }).status):toBe "hold"
+		expect(#w.patches):toBe(1)
+
+		w.config.reconciled = function()
+			return true
+		end
+		local recovered = Flow.run(w.config, { "9001" })
+		expect(recovered.status):toBe "complete"
+		expect(recovered.reason):toBe ""
+		expect(recovered.attempt):toBe(2)
+		expect(recovered.sent):toBe(1)
+		expect(w.patches):toEqual { { "9001" }, { "9001" } }
+		expect(recovered.chunks[1].attempt):toBe(2)
+		local second = Journal.chunk(SCOPE, recovered.grantSetSha256, 1) .. ".attempt-2."
+		expect(recovered.chunks[1].terminalPath):toBe(second .. "terminal.json")
+		local ahead = json.deserialize(w.files[second .. "write-ahead.json"])
+		expect(field(ahead, "pendingAssetIds")):toEqual { "9001" }
+		expect(field(field(ahead, "chunk"), "attempt")):toBe(2)
+		local terminal = json.deserialize(w.files[assert(recovered.terminalPath)])
+		local resolved = field(terminal, "reconciled")
+		expect(field(first(resolved), "attempt")):toBe(1)
+		expect(field(first(resolved), "grantedAssetIds")):toEqual {}
+		expect(string.find(tostring(field(first(resolved), "path")), "attempt-1.terminal.json", 1, true) ~= nil):toBe(
+			true
+		)
+
+		local requests = #w.requests
+		local again = Flow.run(w.config, { "9001" })
+		expect(again.status):toBe "complete"
+		expect(again.attempt):toBe(2)
+		expect(again.sent):toBe(0)
+		expect(#w.requests):toBe(requests)
+
+		w.config.reconciled = nil
+		expect(Flow.run(w.config, { "9001" }).status):toBe "complete"
+		local other = Flow.run(w.config, { "9002" })
+		expect(other.status):toBe "refused"
+		expect(other.reason):toBe "chunk was attempted; retry refused: 1"
+	end)
+
+	it("sends only what a reconciliation leaves pending and records a set with nothing left", function()
+		local w = world()
+		w.state.patchStatus = 403
+		expect(Flow.run(w.config, { "9001", "9002", "9003" }).status):toBe "hold"
+		w.state.patchStatus = 200
+		w.config.reconciled = function()
+			return true
+		end
+		w.config.confirmed = function()
+			return { "9001" }
+		end
+		local partial = Flow.run(w.config, { "9001", "9002", "9003" })
+		expect(partial.status):toBe "complete"
+		expect(w.patches[#w.patches]):toEqual { "9002", "9003" }
+		expect(partial.sent):toBe(1)
+		expect(#partial.chunks):toBe(1)
+		expect(Flow.run(w.config, { "9001", "9002", "9003" }).sent):toBe(0)
+
+		local done = world()
+		done.state.patchStatus = 403
+		expect(Flow.run(done.config, { "9001" }).status):toBe "hold"
+		done.config.reconciled = function()
+			return true
+		end
+		done.config.confirmed = function()
+			return { "9001" }
+		end
+		local requests = #done.requests
+		local settled = Flow.run(done.config, { "9001" })
+		expect(settled.status):toBe "complete"
+		expect(settled.sent):toBe(0)
+		expect(#settled.chunks):toBe(0)
+		expect(settled.authority):toBeNil()
+		expect(#done.requests):toBe(requests)
+		local row = json.deserialize(done.files[assert(settled.terminalPath)])
+		expect(field(row, "status")):toBe(Flow.COMPLETED)
+		expect(field(row, "chunks")):toEqual {}
+		expect(field(first(field(row, "reconciled")), "grantedAssetIds")):toEqual { "9001" }
+		expect(Flow.run(done.config, { "9001" }).status):toBe "complete"
+
+		local stray = world()
+		stray.state.patchStatus = 403
+		expect(Flow.run(stray.config, { "9001" }).status):toBe "hold"
+		stray.config.reconciled = function()
+			return true
+		end
+		stray.config.confirmed = function()
+			return { "9009" }
+		end
+		local refused = Flow.run(stray.config, { "9001" })
+		expect(refused.status):toBe "refused"
+		expect(refused.reason):toContain "outside chunk 1"
 	end)
 
 	it("holds when the terminal record cannot be written and refuses the orphaned write-ahead", function()
@@ -254,10 +372,12 @@ describe("permission flow", function()
 		w.config.reconciled = function(path)
 			return string.find(path, "write-ahead.json", 1, true) ~= nil
 		end
-		expect(Flow.run(w.config, { "9001" }).status):toBe "hold"
+		local retried = Flow.run(w.config, { "9001" })
+		expect(retried.status):toBe "complete"
+		expect(retried.attempt):toBe(2)
 		local pending = Flow.run(w.config, { "9002" })
 		expect(pending.status):toBe "complete"
-		expect(w.patches):toEqual { { "9001" }, { "9002" } }
+		expect(w.patches):toEqual { { "9001" }, { "9001" }, { "9002" } }
 
 		local late = world()
 		late.state.refuseCreate = ".terminal.json"
@@ -394,7 +514,7 @@ describe("permission flow inputs", function()
 		expect(result.status):toBe "complete"
 		expect(result.universeId):toBe "4242"
 		expect(string.find(w.files[assert(result.terminalPath)], '"universeId": "4242"', 1, true) ~= nil):toBe(true)
-		for _, universe in { "04242", "x", "-1", 1.5 } do
+		for _, universe in { "04242", "x", "-1", 1.5, "9007199254740993", 2 ^ 53 } do
 			local bad = world()
 			bad.config.universeId = universe
 			expect(Flow.run(bad.config, { "9001" }).status):toBe "refused"
@@ -479,6 +599,9 @@ describe("permission holds", function()
 		expect((Test.protectedCall(Holds.verify, read {}, "4242", { "2", "2" }))):toBe(false)
 		expect((Test.protectedCall(Holds.verify, read {}, "4242", {}))):toBe(false)
 		expect((Test.protectedCall(Holds.verify, read {}, "x", { "2" }))):toBe(false)
+		expect((Test.protectedCall(Holds.verify, read {}, "9007199254740993", { "2" }))):toBe(false)
+		expect(Holds.universe "9007199254740991"):toBe "9007199254740991"
+		expect(Holds.universe(2 ^ 53)):toBeNil()
 		expect((Test.protectedCall(Holds.verify, read {}, "4242", { "02" }))):toBe(false)
 		expect((Test.protectedCall(Holds.verify, { source = "", read = print }, "4242", { "2" }))):toBe(false)
 	end)

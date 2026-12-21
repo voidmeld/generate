@@ -58,14 +58,16 @@ local TEXT_KINDS: { [string]: "luau" | "data" } = {
 }
 local BINARY_KINDS: { [string]: boolean } = { rbxm = true, rbxl = true }
 local THUMBNAIL_PATTERN = "rbxthumb:" .. "//([^\"'`%s]+)"
+local CALL_SUFFIXES: { string } = { "Asset", "AssetAsync", "AssetId" }
 local ID_SUFFIXES: { string } =
 	{ "assetid", "meshid", "textureid", "animationid", "soundid", "imageid", "modelid", "cageid" }
 
 local function classify(raw: string): (string?, boolean)
-	local digits = string.gsub(raw, "_", "")
-	if string.match(digits, "^%d+$") == nil then
+	local unpadded = string.gsub(string.gsub(raw, "_", ""), "^0+", "")
+	if string.match(raw, "^[%d_]+$") == nil or unpadded == "" then
 		return nil, false
 	end
+	local digits = unpadded
 	local value = tonumber(digits)
 	if #digits > 16 or value == nil or value >= MAX_SAFE_ID then
 		return nil, true
@@ -81,7 +83,12 @@ local function canonicalId(raw: string): string?
 end
 
 local function assetCall(name: string): boolean
-	return string.find(string.lower(name), "asset", 1, true) ~= nil
+	for _, suffix in CALL_SUFFIXES do
+		if string.sub(name, -#suffix) == suffix then
+			return true
+		end
+	end
+	return false
 end
 
 local function contentField(name: string): boolean
@@ -99,7 +106,7 @@ local function longBracket(source: string, at: number): number?
 	return if level then #level else nil
 end
 
-local function stripComments(source: string): string
+local function stripComments(source: string, strings: boolean): string
 	local out: { string } = {}
 	local index, size = 1, #source
 	local function keep(first: number, last: number)
@@ -144,12 +151,20 @@ local function stripComments(source: string): string
 				end
 				cursor += 1
 			end
-			keep(index, math.min(cursor, size))
+			if strings then
+				blank(index, math.min(cursor, size))
+			else
+				keep(index, math.min(cursor, size))
+			end
 			index = cursor + 1
 		elseif character == "[" and longBracket(source, index) ~= nil then
 			local level = assert(longBracket(source, index))
 			local finish = closeLong(index + 2 + level, level)
-			keep(index, finish)
+			if strings then
+				blank(index, finish)
+			else
+				keep(index, finish)
+			end
 			index = finish + 1
 		else
 			keep(index, index)
@@ -162,7 +177,13 @@ end
 local function references(path: string, source: string, options: ScanOptions?): ({ Reference }, { string }, { string })
 	local extension = string.lower(string.match(path, "%.([%w]+)$") or "")
 	local luau = TEXT_KINDS[extension] == "luau"
-	local text = if luau then stripComments(source) else source
+	local text = if luau then stripComments(source, false) else source
+	local code: { string } = {}
+	if luau then
+		for content in string.gmatch(stripComments(source, true) .. "\n", "([^\n]*)\n") do
+			table.insert(code, content)
+		end
+	end
 	local isField = if options and options.field then options.field else contentField
 	local isCall = if options and options.call then options.call else assetCall
 	local found: { Reference } = {}
@@ -219,12 +240,18 @@ local function references(path: string, source: string, options: ScanOptions?): 
 				end
 			end
 		end
-		if luau then
-			for name, digits in string.gmatch(content, "([%a_][%w_]*)%s*%(%s*(%d[%d_]*)%s*[,%)]") do
-				if name and digits and isCall(name) then
-					add("call", digits, name .. "(" .. digits .. ")")
-				end
+		local statement = code[line]
+		local cursor = 1
+		while statement ~= nil do
+			local first, last, name, digits = string.find(statement, "([%a_][%w_]*)%s*%(%s*(%d[%d_]*)%s*%)", cursor)
+			if first == nil or last == nil then
+				break
 			end
+			local declared = string.match(string.sub(statement, 1, first - 1), "function%s+[%w_%.:]*$") ~= nil
+			if type(name) == "string" and type(digits) == "string" and not declared and isCall(name) then
+				add("call", digits, name .. "(" .. digits .. ")")
+			end
+			cursor = last + 1
 		end
 		local named: { [string]: boolean } = {}
 		for semanticId in string.gmatch(content, "[\"'`]asset:([%w][%w%._%-]*)[\"'`]") do
@@ -342,6 +369,9 @@ local function check(options: CheckOptions, scanned: Scan): Report
 		error("Generate asset closure requires readback options", 2)
 	end
 	local universeId = ""
+	if options.universeId ~= nil and Holds.universe(options.universeId) == nil then
+		error("Generate asset closure requires a positive numeric universe id", 2)
+	end
 	if options.holds ~= nil then
 		local unreadable = Holds.problem(options.holds)
 		if unreadable then

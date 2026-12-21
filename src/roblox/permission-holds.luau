@@ -19,6 +19,7 @@ export type Report = {
 }
 
 local CONTRACT = "generate.roblox.permission-holds.v1"
+local MAX_SAFE_ID = 9007199254740992
 local HELD = "held"
 local ABSENT = "absent"
 local BOUNDARY: { string } = {
@@ -42,7 +43,12 @@ local function universe(value: unknown): string?
 	if type(value) == "string" and Wire.numericId(value) ~= value then
 		return nil
 	end
-	return Wire.numericId(value)
+	local id = Wire.numericId(value)
+	local numeric = if id then tonumber(id) else nil
+	if id == nil or numeric == nil or #id > 16 or numeric >= MAX_SAFE_ID or string.format("%.0f", numeric) ~= id then
+		return nil
+	end
+	return id
 end
 
 local function verify(options: Options, universeValue: Universe, assetIds: { string }): Report

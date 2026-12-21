@@ -34,6 +34,11 @@ local LUAU = table.concat({
 	"local model = InsertService:LoadAsset(1011)",
 	"local wait = task.wait(5) + math.max(1012, 2)",
 	"local typed: { modelId: number? } = { modelId = 1013 }",
+	"loadAssets(3) preloadAssets(20, true) waitForAssets(10) assetCount(2) setAssetQuality(2) retryAsset(3, id)",
+	"local function loadAsset(123) end function M.LoadAsset(124) end",
+	"local hint = 'call LoadAsset(55)' .. [[ LoadAsset(56) ]]",
+	"local a, b, c = M.LoadAssetAsync(1014), getAssetId(1015), M:LoadAsset( 1_016 )",
+	"local padded = { imageId = 00000000000000001017 }",
 }, "\n")
 
 local JSON = '{\n  "imageId": 2001,\n  "label": "' .. uri(2002) .. '",\n  "meshId": "2003",\n  "count": 2004\n}'
@@ -108,6 +113,10 @@ describe("asset closure scan", function()
 			"18 field 1010",
 			"19 call 1011",
 			"21 field 1013",
+			"25 call 1014",
+			"25 call 1015",
+			"25 call 1016",
+			"26 field 1017",
 		}
 		expect(computed):toEqual { "src/ui.luau:11" }
 		expect(found[1].text):toBe(uri(1001))
@@ -128,6 +137,10 @@ describe("asset closure scan", function()
 			"1010",
 			"1011",
 			"1013",
+			"1014",
+			"1015",
+			"1016",
+			"1017",
 			"2001",
 			"2002",
 			"2003",
@@ -260,6 +273,8 @@ describe("asset closure check", function()
 				{ readback = world.options, universeId = universe, holds = holds }
 			expect((Test.protectedCall(Closure.run, files, options))):toBe(false)
 		end
+		local unread: Roblox.AssetClosureCheckOptions = { readback = world.options, universeId = "x" }
+		expect((Test.protectedCall(Closure.run, files, unread))):toBe(false)
 		local sourceless: { [string]: unknown } =
 			{ readback = world.options, universeId = FIXTURE_UNIVERSE, holds = { read = print } }
 		expect((Test.protectedCall(Closure.run, files, sourceless))):toBe(false)
