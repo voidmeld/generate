@@ -12,6 +12,7 @@ Run the consumer procedures after a public boundary changes. Record commits, com
 | PNG measurement and blind review staging | [Image records](../tests/image-lane.lute.verify.luau) | Byte facts do not establish perceptual quality. |
 | Deterministic resampling, delivery facts and review sheets | [Transforms](../tests/image-transforms.lute.verify.luau) | Fixture codecs do not prove all formats. A sheet does not prove that a reviewer looked at it. |
 | One provider call, request refusals, derivation and rights binding | [Image providers](../tests/image-provider.lute.verify.luau) | A fixture provider does not prove any real provider's output, terms or cost. |
+| Tiling, seam, opacity, hue, bright-texel and screen-pattern measurements | [Image metrics](../tests/image-metrics.verify.luau) | Synthetic images. A number is an observation; the consumer sets every limit, and no metric judges a rendered scene. |
 | PNG decoding and encoding of 8-bit RGB and RGBA | [PNG codec](../tests/image-png.lute.verify.luau) | Other bit depths, palettes and interlacing are refused, not decoded. |
 | Binary glTF measurement, geometry decoding and mesh data output | [Meshes](../tests/mesh.lute.verify.luau) | One fixture model. Only triangle lists are read; skins, animations and textures are not. |
 | Recipe validation, the headless command line, budgets and the recorded derivation | [Blender](../tests/blender.lute.verify.luau) | A fake host. No Blender process runs, so the modelling script's output is not proven here. |
