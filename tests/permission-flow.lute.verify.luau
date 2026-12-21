@@ -217,15 +217,18 @@ describe("permission flow", function()
 			w.state.patchStatus, w.state.patchThrows = 200, false
 			local requests = #w.requests
 			local again = Flow.run(w.config, { "9001", "9002", "9003" })
-			expect(again.status):toBe "refused"
-			expect(again.reason):toBe "chunk was attempted; retry refused: 1"
+			expect(again.status):toBe "hold"
+			expect(again.reason):toBe "chunk 1 was attempted without a confirmed grant; retry refused"
+			local other = Flow.run(w.config, { "9003" })
+			expect(other.status):toBe "refused"
+			expect(other.reason):toBe "chunk was attempted; retry refused: 1"
 			expect(#w.requests):toBe(requests)
 
 			w.config.reconciled = function(path)
 				return string.find(path, "chunk-001", 1, true) ~= nil
 			end
 			local same = Flow.run(w.config, { "9001", "9002", "9003" })
-			expect(same.status):toBe "refused"
+			expect(same.status):toBe "hold"
 			expect(same.reason):toContain "attempted without a confirmed grant"
 			local rest = Flow.run(w.config, { "9003" })
 			expect(rest.status):toBe "complete"
@@ -242,9 +245,19 @@ describe("permission flow", function()
 		expect(result.reason):toContain "disk full"
 		w.state.refuseCreate = nil
 		local again = Flow.run(w.config, { "9001" })
-		expect(again.status):toBe "refused"
-		expect(again.reason):toBe "chunk has a write-ahead without a terminal outcome; retry refused"
+		expect(again.status):toBe "hold"
+		expect(again.reason):toBe "chunk 1 has a write-ahead without a terminal outcome; retry refused"
 		expect(#w.patches):toBe(1)
+		local blocked = Flow.run(w.config, { "9002" })
+		expect(blocked.status):toBe "refused"
+		expect(blocked.reason):toBe "chunk has a write-ahead without a terminal outcome; retry refused"
+		w.config.reconciled = function(path)
+			return string.find(path, "write-ahead.json", 1, true) ~= nil
+		end
+		expect(Flow.run(w.config, { "9001" }).status):toBe "hold"
+		local pending = Flow.run(w.config, { "9002" })
+		expect(pending.status):toBe "complete"
+		expect(w.patches):toEqual { { "9001" }, { "9002" } }
 
 		local late = world()
 		late.state.refuseCreate = ".terminal.json"
@@ -342,8 +355,79 @@ describe("permission flow", function()
 		local duplicate = world()
 		local refused = Flow.run(duplicate.config, { "9001", "9001" })
 		expect(refused.status):toBe "refused"
-		expect(refused.reason):toContain "duplicate asset id"
+		expect(refused.reason):toBe "Generate universe-use grant refuses a duplicate asset id 9001"
 		expect(Flow.run(duplicate.config, {}).status):toBe "refused"
+	end)
+end)
+
+describe("permission flow inputs", function()
+	it("refuses an unusable permission reader before anything is sent", function()
+		for _, holds in { { read = print }, { source = "fixture-observer" }, { source = "", read = print } } do
+			local w = world()
+			local base = w.config
+			local config: { [string]: unknown } = {
+				universeId = base.universeId,
+				groupId = base.groupId,
+				credential = base.credential,
+				send = base.send,
+				decode = base.decode,
+				encode = base.encode,
+				sha256 = base.sha256,
+				store = base.store,
+				scope = base.scope,
+				chunkSize = base.chunkSize,
+				holds = holds,
+			}
+			local ok, result = Test.protectedCall(Flow.run, config, { "9001", "9002", "9003" })
+			expect(ok):toBe(true)
+			expect(field(result, "status")):toBe "refused"
+			expect(field(result, "reason")):toContain "reader and the name of its source"
+			expect(#w.requests):toBe(0)
+			expect(next(w.files)):toBeNil()
+		end
+	end)
+
+	it("takes the universe as a number or a numeric string and refuses anything else", function()
+		local w = world()
+		w.config.universeId = "4242"
+		local result = Flow.run(w.config, { "9001" })
+		expect(result.status):toBe "complete"
+		expect(result.universeId):toBe "4242"
+		expect(string.find(w.files[assert(result.terminalPath)], '"universeId": "4242"', 1, true) ~= nil):toBe(true)
+		for _, universe in { "04242", "x", "-1", 1.5 } do
+			local bad = world()
+			bad.config.universeId = universe
+			expect(Flow.run(bad.config, { "9001" }).status):toBe "refused"
+			expect(#bad.requests):toBe(0)
+		end
+	end)
+
+	it("keeps the journal source to one plain path segment", function()
+		for _, source in { "..\\x", "a..b", "a b", "a/b", "" } do
+			local w = world()
+			w.config.scope = { root = "grants", source = source, closure = SCOPE.closure }
+			expect(Flow.run(w.config, { "9001" }).status):toBe "refused"
+			expect(#w.requests):toBe(0)
+		end
+		local plain = world()
+		plain.config.scope = { root = "grants", source = "v1.2_rc-3", closure = SCOPE.closure }
+		expect(Flow.run(plain.config, { "9001" }).status):toBe "complete"
+	end)
+
+	it("refuses instead of raising when the journal cannot be read", function()
+		local w = world()
+		local store = w.config.store
+		w.config.store = {
+			list = store.list,
+			create = store.create,
+			read = function(_: string): string?
+				error "volume offline"
+			end,
+		}
+		local ok, result = Test.protectedCall(Flow.run, w.config, { "9001" })
+		expect(ok):toBe(true)
+		expect(field(result, "status")):toBe "refused"
+		expect(#w.requests):toBe(0)
 	end)
 end)
 
@@ -363,6 +447,8 @@ describe("permission holds", function()
 		expect(report.assetIds):toEqual { "10", "2" }
 		expect(report.source):toBe "fixture-observer"
 		expect(report.universeId):toBe "4242"
+		expect(Holds.verify(read { ["2"] = "held" }, 4242, { "2" }).universeId):toBe "4242"
+		expect(Holds.verify(read { ["2"] = "held" }, 4242, { "2" }).closed):toBe(true)
 		local open = Holds.verify(read { ["2"] = "held", ["10"] = true, ["11"] = "held" }, "4242", { "10", "2", "3" })
 		expect(open.closed):toBe(false)
 		expect(open.held):toEqual { "2" }
@@ -430,6 +516,16 @@ describe("permission store", function()
 			end,
 		}
 		expect(store.list "grants"):toEqual { "grants/a.json", "grants/b.json" }
+		local stray = Store.files {
+			list = function()
+				return { "elsewhere/a.json" }
+			end,
+			read = function()
+				return nil
+			end,
+			write = function() end,
+		}
+		expect((Test.protectedCall(stray.list, "grants"))):toBe(false)
 		expect((store.create("grants/a.json", "new"))):toBe(false)
 		expect(disk["grants/a.json"]):toBe "kept"
 		expect((store.create("grants/n.json", "new"))):toBe(true)

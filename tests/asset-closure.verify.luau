@@ -5,6 +5,7 @@ local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Closure = Roblox.assetClosure
 local URI = "rbxassetid://"
+local FIXTURE_UNIVERSE = 4242
 local OWNER: Roblox.AssetReadbackOwner = { creatorType = "Group", creatorId = "77" }
 
 local function uri(id: number): string
@@ -27,6 +28,12 @@ local LUAU = table.concat({
 	"local same = " .. '"' .. uri(1001) .. " and " .. uri(1001) .. '"',
 	"local big = { soundId = 99999999999999999999, modelId = 1.5, cageId = 0 }",
 	"if assetId == 55 then end",
+	'local head = "rbxthumb:' .. '//type=AvatarHeadShot&id=1008&w=150&h=150"',
+	"local soundId: number = 1009",
+	"local assetId = 1_010",
+	"local model = InsertService:LoadAsset(1011)",
+	"local wait = task.wait(5) + math.max(1012, 2)",
+	"local typed: { modelId: number? } = { modelId = 1013 }",
 }, "\n")
 
 local JSON = '{\n  "imageId": 2001,\n  "label": "' .. uri(2002) .. '",\n  "meshId": "2003",\n  "count": 2004\n}'
@@ -77,7 +84,8 @@ end
 
 describe("asset closure scan", function()
 	it("finds literal addresses, content fields and semantic IDs outside comments", function()
-		local found, computed = Closure.references("src/ui.luau", LUAU)
+		local found, computed, diagnostics = Closure.references("src/ui.luau", LUAU)
+		expect(diagnostics):toEqual { "src/ui.luau:14: asset id out of range: 99999999999999999999" }
 		local seen: { string } = {}
 		for _, reference in found do
 			table.insert(
@@ -96,6 +104,10 @@ describe("asset closure scan", function()
 			"10 semantic town.door-2",
 			"12 uri 1007",
 			"13 uri 1001",
+			"17 field 1009",
+			"18 field 1010",
+			"19 call 1011",
+			"21 field 1013",
 		}
 		expect(computed):toEqual { "src/ui.luau:11" }
 		expect(found[1].text):toBe(uri(1001))
@@ -112,6 +124,10 @@ describe("asset closure scan", function()
 			"1005",
 			"1006",
 			"1007",
+			"1009",
+			"1010",
+			"1011",
+			"1013",
 			"2001",
 			"2002",
 			"2003",
@@ -121,7 +137,7 @@ describe("asset closure scan", function()
 		expect(scanned.scanned):toEqual { "data/catalog.json", "models/sign.rbxmx", "src/ui.luau" }
 		expect(scanned.skipped):toEqual { "notes/readme.md" }
 		expect(scanned.computed):toEqual { "src/ui.luau:11" }
-		expect(scanned.diagnostics):toEqual {}
+		expect(scanned.diagnostics):toEqual { "src/ui.luau:14: asset id out of range: 99999999999999999999" }
 		expect(Closure.scan({ ["a.luau"] = "local x = " .. '"' .. uri(20) .. uri(100) .. '"' }).assetIds):toEqual {
 			"20",
 			"100",
@@ -137,6 +153,12 @@ describe("asset closure scan", function()
 				return name == "count"
 			end,
 		})
+		local calls = Closure.scan({ ["a.luau"] = "fetch(77) LoadAsset(78)" }, {
+			call = function(name)
+				return name == "fetch"
+			end,
+		})
+		expect(calls.assetIds):toEqual { "77" }
 		expect(scanned.assetIds):toEqual { "2002", "2004", "3001" }
 		expect(scanned.skipped):toEqual { "notes/readme.md", "src/ui.luau" }
 		expect((Test.protectedCall(Closure.scan, "not files"))):toBe(false)
@@ -199,13 +221,49 @@ describe("asset closure check", function()
 			"foreign owner: 1001: Group 88",
 			"moderation not approved: 1002: Rejected",
 			"permission read: the permission read named an asset outside the request: 5",
+			"scan diagnostic: m.rbxm: rbxm: missing binary signature",
 			"universe permission absent: 1002",
-			"unreadable source: m.rbxm: rbxm: missing binary signature",
 			"unresolved semantic id: town.sign",
 		}
 		expect(report.coverage):toEqual { missing = { "town.sign" }, unused = { "town.well" } }
 		expect(report.unverifiable):toEqual { "town.door: store://door" }
 		expect(report.assetIds):toEqual { "1001", "1002" }
+	end)
+
+	it("stays open when nothing was scanned or no permission was checked", function()
+		local world = cloud()
+		local unchecked = Closure.run({ files = { ["src/ui.luau"] = "return '" .. uri(1001) .. "'" } }, {
+			readback = world.options,
+		})
+		expect(unchecked.closed):toBe(false)
+		expect(unchecked.open):toEqual { "universe permission not checked: no permission reader was supplied" }
+		local empty = Closure.run({ files = { ["notes.md"] = "nothing" } }, { readback = world.options })
+		expect(empty.closed):toBe(false)
+		expect(empty.open):toEqual { "no file was scanned" }
+	end)
+
+	it("takes the universe as a number and refuses a bad one before any read", function()
+		local world = cloud()
+		local holds: Roblox.PermissionHoldsOptions = {
+			source = "fixture-observer",
+			read = function(): unknown
+				return { ["1001"] = "held" }
+			end,
+		}
+		local files = { files = { ["src/ui.luau"] = "return '" .. uri(1001) .. "'" } }
+		local report = Closure.run(files, { readback = world.options, universeId = FIXTURE_UNIVERSE, holds = holds })
+		expect(report.closed):toBe(true)
+		expect(assert(report.permissions).universeId):toBe "4242"
+		local reads = #world.read
+		for _, universe in { "x", "042", 0 } do
+			local options: Roblox.AssetClosureCheckOptions =
+				{ readback = world.options, universeId = universe, holds = holds }
+			expect((Test.protectedCall(Closure.run, files, options))):toBe(false)
+		end
+		local sourceless: { [string]: unknown } =
+			{ readback = world.options, universeId = FIXTURE_UNIVERSE, holds = { read = print } }
+		expect((Test.protectedCall(Closure.run, files, sourceless))):toBe(false)
+		expect(#world.read):toBe(reads)
 	end)
 
 	it("reads nothing for a closure without assets and refuses a reader without a universe", function()

@@ -69,6 +69,9 @@ local function check(scope: Scope, policy: Policy, host: Host, path: string, ahe
 		local terminal = path:gsub("write%-ahead%.json$", "terminal.json")
 		local outcome = host.read(terminal)
 		if outcome == nil then
+			if host.reconciled(path, bytes or "") then
+				return nil
+			end
 			return "chunk has a write-ahead without a terminal outcome; retry refused"
 		end
 		if host.reconciled(terminal, outcome) then

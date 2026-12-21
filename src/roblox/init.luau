@@ -81,6 +81,7 @@ export type PermissionFlowResult = PermissionFlow.Result
 export type PermissionFlowStatus = PermissionFlow.Status
 export type PermissionHoldsOptions = PermissionHolds.Options
 export type PermissionHoldsRead = PermissionHolds.Read
+export type PermissionUniverse = PermissionHolds.Universe
 export type PermissionHoldsReport = PermissionHolds.Report
 export type PermissionStore = PermissionStore.Store
 export type PermissionStoreHost = PermissionStore.Host

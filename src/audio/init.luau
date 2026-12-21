@@ -147,13 +147,18 @@ local function wav(bytes: string): (Stream?, string)
 	end
 	local frames = dataSize // blockAlign
 	local width = bits // 8
+	local scale = 2 ^ (bits - 1)
+	local limit = if formatTag == WAVE_PCM then (scale - 1) / scale else 1
 	local peak, sum, fullScale = 0, 0, 0
 	for index = 0, frames * channels - 1 do
 		local value = math.abs(read(dataOffset + index * width))
+		if value ~= value or value == math.huge then
+			return nil, ("the WAVE float sample %d is not a finite number"):format(index)
+		end
 		if value > peak then
 			peak = value
 		end
-		if value >= 1 then
+		if value >= limit then
 			fullScale += 1
 		end
 		sum += value * value
@@ -229,7 +234,9 @@ local function mpegFrame(data: buffer, offset: number, size: number): MpegFrame?
 	if length < 4 then
 		return nil
 	end
-	local sideInfo = if layer ~= 3 then 0 elseif first then (if mono then 17 else 32) else (if mono then 9 else 17)
+	local protected = bit32.band(b2, 1) == 0
+	local sideInfo = (if layer ~= 3 then 0 elseif first then (if mono then 17 else 32) else (if mono then 9 else 17))
+		+ (if protected then 2 else 0)
 	return {
 		length = length,
 		samples = samples,
@@ -275,9 +282,10 @@ local function mp3(bytes: string): (Stream?, string)
 		sampleRate, channels = frame.sampleRate, frame.channels
 		offset += frame.length
 		if opening then
-			local marker = offset - frame.length + 4 + frame.sideInfo
+			local start = offset - frame.length
+			local marker = start + 4 + frame.sideInfo
 			local name = string.sub(bytes, marker + 1, marker + 4)
-			if name == "Xing" or name == "Info" then
+			if name == "Xing" or name == "Info" or string.sub(bytes, start + 37, start + 40) == "VBRI" then
 				continue
 			end
 		end

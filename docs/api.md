@@ -173,16 +173,16 @@ A brief may declare the kinds `audio`, `voice`, `music` and `sound-effect`. Gene
 
 - `Audio.measure(config, bytes)` detects the container from its first bytes and returns `{ ok = true, measurement }` or `{ ok = false, reason }`. The `config` has `digest`, which returns the lowercase hex SHA-256 of bytes.
 - The `Audio.Measurement` has `format`, `mediaType`, `digest`, `byteCount`, `sampleRate`, `channels`, `frames` (samples per channel), `durationSeconds`, `skippedBytes` and `unmeasured`. WAV adds `bitDepth` and `loudness`.
-- `Audio.Loudness` has `peak` and `rms` as a fraction of full scale, `peakDbfs` and `rmsDbfs` in decibels relative to full scale, and `fullScaleSamples`, the number of samples at or beyond full scale. Silence reports `Audio.SILENCE_DBFS`, which is `-120`.
+- `Audio.Loudness` has `peak` and `rms` as a fraction of full scale, `peakDbfs` and `rmsDbfs` in decibels relative to full scale, and `fullScaleSamples`. That count holds the samples at either rail: an integer sample whose magnitude reaches the largest positive code, or a float sample of magnitude one or more. Silence reports `Audio.SILENCE_DBFS`, which is `-120`.
 - `Audio.artifact(id, locator, measurement, semanticId?)` returns a `Generate.Artifact` whose metadata records the measurement as strings.
 - `Audio.MEDIA_TYPES` maps `wav`, `mp3` and `ogg` to `audio/wav`, `audio/mpeg` and `audio/ogg`.
 - The types are `Audio.Config`, `Audio.Digest`, `Audio.Format`, `Audio.Loudness`, `Audio.Measurement` and `Audio.Result`.
 
 | Format | Read | Not read |
 | --- | --- | --- |
-| WAV | The format chunk, including the extensible form, and every sample of 8, 16, 24 or 32-bit PCM and 32 or 64-bit float | Compressed WAV codecs are refused. |
-| MP3 | MPEG-1, 2 and 2.5 frame headers in layers I to III, past ID3 tags and an `Xing` or `Info` frame | Samples are not decoded, so `loudness` is absent and `unmeasured` lists it. Encoder delay and padding are not subtracted, so the duration can run long by under 0.1 seconds. |
-| Ogg | The Vorbis identification header and the last granule position | Samples are not decoded. Page checksums are not verified. Opus and chained streams are refused. |
+| WAV | The format chunk, including the extensible form, and every sample of 8, 16, 24 or 32-bit PCM and 32 or 64-bit float | Compressed WAV codecs are refused, and so is a float sample that is not a finite number. |
+| MP3 | MPEG-1, 2 and 2.5 frame headers in layers I to III, past ID3 tags and an `Xing`, `Info` or `VBRI` header frame | Samples are not decoded, so `loudness` is absent and `unmeasured` lists it. Encoder delay and padding are not subtracted, so the duration can run long by under 0.1 seconds. |
+| Ogg | The Vorbis identification header and the last granule position | Samples are not decoded. Page checksums are not verified, and the duration trusts the last granule position in the file. Opus and chained streams are refused. |
 
 `skippedBytes` counts bytes of an MP3 that belong to no frame; a large count means a damaged file. The peak and RMS are sample levels. They are not a perceptual loudness in LUFS and not a true-peak estimate.
 
@@ -234,7 +234,7 @@ A Lute tool cannot call an MCP server, so the agent makes each call. Generate de
 | Public call or value | Contract |
 | --- | --- |
 | List the violations of a manifest of reference and model rows | [`Roblox.assetAudit.referenceViolations(input)`](#asset-audit) returns sorted violation strings. |
-| Find the asset references in one Luau or JSON source | [`Roblox.assetClosure.references(path, source, options?)`](#asset-closure) returns the references and the places of computed addresses. |
+| Find the asset references in one Luau or JSON source | [`Roblox.assetClosure.references(path, source, options?)`](#asset-closure) returns the references, the places of computed addresses and the diagnostics. |
 | Find the asset references in a captured file map | `Roblox.assetClosure.scan(files, options?)` returns an `AssetClosureScan`. |
 | Check scanned references for owner, moderation, coverage and permission | `Roblox.assetClosure.check(options, scan)` returns an `AssetClosureReport`. |
 | Scan a snapshot and check it in one call | `Roblox.assetClosure.run(snapshot, options)` returns an `AssetClosureReport`. |
@@ -345,6 +345,7 @@ Public types (definitions in [package source](../src/roblox/init.luau)):
 - `Roblox.PermissionFlowResult`
 - `Roblox.PermissionFlowStatus`
 - `Roblox.PermissionHoldsOptions`
+- `Roblox.PermissionUniverse`
 - `Roblox.PermissionHoldsRead`
 - `Roblox.PermissionHoldsReport`
 - `Roblox.PermissionStore`
@@ -415,7 +416,7 @@ assert(Generate.fingerprint({ a = 1 }) == Generate.fingerprint({ a = 1 }))
 | Render an inline array of strings | `Generate.orderedJson.strings(values)` |
 | Compose encoded fields into an object block | `Generate.orderedJson.object(entries, depth)` takes `{ key, encoded }` pairs. |
 | Compose encoded values into an array block | `Generate.orderedJson.array(values, depth)` |
-| Render any plain data value, with object keys sorted | `Generate.orderedJson.value(value, depth?)` raises on a function, a cycle, a sparse array, a table that mixes items and named fields, or a non-finite number. |
+| Render any plain data value, with object keys sorted | `Generate.orderedJson.value(value, depth?)` raises on a function, a cycle, a sparse array, a table that mixes items and named fields, or a non-finite number. An empty table renders as `[]`. |
 
 ```luau
 local Json = Generate.orderedJson
@@ -896,14 +897,15 @@ Readback retries only HTTP 429 and 503, within `maxRetries`. A rate-limit reset 
 
 In text it reports four kinds of `AssetClosureReference`, each with `path`, `line`, `kind` and `text`:
 
-- `uri`: a literal asset URI, an `asset/?id=` web address or a thumbnail address with an `id`.
-- `field`: a whole number assigned to a field whose name ends in asset, mesh, texture, animation, sound, image, model or cage ID. It reads `name = 123`, `["name"] = 123` and `"name": 123`, with or without quotes around the number.
+- `uri`: a literal asset URI, an `asset/?id=` web address, or a thumbnail address whose `type` is `Asset`. A thumbnail of a user, group or other type is not an asset reference.
+- `field`: a whole number assigned to a field whose name ends in asset, mesh, texture, animation, sound, image, model or cage ID. It reads `name = 123`, `name: number = 123`, `["name"] = 123` and `"name": 123`, with or without quotes around the number and with `_` digit separators.
+- `call`: a whole number passed as the first argument of a function whose name contains `Asset`, such as `LoadAsset(123)`. Luau files only.
 - `semantic`: a quoted `asset:<semantic-id>`.
 - `instance`: a content property of a binary model, with `line` zero.
 
-The `AssetClosureScan` has sorted unique `assetIds` and `semanticIds`, every reference, `computed`, `diagnostics`, `scanned` and `skipped`. `computed` lists each `path:line` where an asset URI prefix is followed by something other than digits. Such an address is assembled at run time, so the scan cannot name its asset.
+The `AssetClosureScan` has sorted unique `assetIds` and `semanticIds`, every reference, `computed`, `diagnostics`, `scanned` and `skipped`. `computed` lists each `path:line` where an asset URI prefix is followed by something other than digits. Such an address is assembled at run time, so the scan cannot name its asset. `diagnostics` lists each unreadable model and each `path:line` whose ID is 2^53 or more, which no record can hold exactly. Zero is ignored.
 
-`options.include(path)` selects the files to read, for example the paths from `Roblox.projectMounts.reachable`. `options.field(name)` replaces the rule that decides which field names hold IDs.
+`options.include(path)` selects the files to read, for example the paths from `Roblox.projectMounts.reachable`. `options.field(name)` replaces the rule that decides which field names hold IDs, and `options.call(name)` the rule for function names. `Roblox.assetClosure.references` returns the references, the computed places and the diagnostics of one source.
 
 #### Check
 
@@ -912,14 +914,14 @@ The `AssetClosureScan` has sorted unique `assetIds` and `semanticIds`, every ref
 1. `Generate.needs.coverage` compares the scanned semantic IDs with `options.resolved`, a map from `Generate.needs.lookup` or `Generate.needs.catalog`.
 2. The asset ID of each resolved address joins the scanned IDs. An address without an asset ID is `unverifiable`.
 3. `Roblox.assetReadback.census` reads every asset through `options.readback`.
-4. With `options.holds` and `options.universeId`, `Roblox.permissionHolds.verify` checks what the universe may use.
+4. With `options.holds` and `options.universeId`, `Roblox.permissionHolds.verify` checks what the universe may use. An unusable reader or universe raises before any read.
 
 The `AssetClosureReport` has `assetIds`, the `scan`, `coverage`, `unverifiable`, the `census` and `permissions` when assets exist, `open` and `closed`. `closed` is `true` only when `open` is empty. `open` lists every reason the closure is not proven, sorted:
 
-- an unreadable source or a computed address;
+- a scan that read no file, a scan diagnostic or a computed address;
 - an unresolved semantic ID or an address without an asset ID;
 - a foreign owner, a moderation state that is not approved or an unresolved asset;
-- an absent or unknown universe permission, or a permission read diagnostic.
+- an absent or unknown universe permission, a permission read diagnostic, or assets with no permission reader supplied.
 
 ```luau
 local snapshot = Roblox.projectSnapshot.capture("place.project.json", {}, checkout, files)
@@ -932,7 +934,7 @@ local report = Roblox.assetClosure.run(snapshot, {
 assert(report.closed, table.concat(report.open, "\n"))
 ```
 
-The scan is lexical. It does not evaluate code, so an ID that arrives from a variable, a table of IDs keyed by other names, a remote value or a model loaded at run time is not found. A closed report covers the references the scan can read; it does not prove that the running universe loads nothing else.
+The scan is lexical. It does not evaluate code. It does not find an ID that arrives from a variable, a table of IDs keyed by other names, a remote value or a model loaded at run time. It also misses a literal number passed to a function whose name does not contain `Asset`, unless `options.call` names that function. A closed report covers the references the scan can read; it does not prove that the running universe loads nothing else.
 
 ### Asset audit
 
@@ -1006,24 +1008,24 @@ The `PermissionFlowConfig` has:
 
 | Field | Contract |
 | --- | --- |
-| `universeId`, `groupId` | The universe that receives the grant and the group that owns it. |
+| `universeId`, `groupId` | The universe that receives the grant and the group that owns it. The universe is a positive whole number or its decimal string. |
 | `credential` | The [credential record](credentials.md#credential-records) the consumer wrote after it checked the key's scopes. |
 | `send`, `decode`, `encode` | The authorized transport and the JSON codec. `encode` must be deterministic; `Generate.orderedJson.value` is. |
 | `sha256` | Returns 64 lowercase hex digits. |
 | `store` | A [`PermissionStore`](#journal-store) that keeps each record once. |
-| `scope` | The [`PermissionJournalScope`](#permission-journal): retention root, source revision and closure digest. |
+| `scope` | The [`PermissionJournalScope`](#permission-journal): retention root, source revision and closure digest. The source is one path segment of letters, digits, dots, underscores and hyphens. |
 | `retained` | Optional. Other retention roots whose earlier attempts also count. |
 | `chunkSize` | Optional, at most `50`, the default. Keep it constant for one source, because earlier rows are checked against it. |
-| `holds` | Optional. The [observation](#permission-observation) to check once the grant is recorded. |
+| `holds` | Optional. The [observation](#permission-observation) to check once the grant is recorded. A reader without `read` or `source` refuses the call before any send. |
 | `check()` | Optional. Called before each chunk; a returned text stops the flow before that chunk is sent. |
-| `reconciled(path, bytes)` | Optional. Returns `true` for a held terminal file that the consumer has resolved outside Generate. |
+| `reconciled(path, bytes)` | Optional. Returns `true` for the journal file of a held chunk that the consumer has resolved outside Generate. See [recover from a hold](#recover-from-a-hold). |
 | `contract`, `progress`, `baseUrl`, `allowedVisibilities` | Optional. The row contract name, a progress line per chunk, and the options of `subjectAuthority`. |
 
 The call runs these steps and stops at the first that refuses:
 
 1. It validates the configuration and orders the IDs with `Roblox.permissionGrant.chunks`. The grant set digest is the SHA-256 of the sorted IDs joined by newlines.
-2. It scans the journal with `Roblox.permissionJournal.problem` across `scope.root` and `retained`.
-3. If the batch terminal of this grant set exists, it reads every chunk terminal and sends nothing.
+2. If the batch terminal of this grant set exists, it reads every chunk terminal and sends nothing. If a chunk of this set was attempted without a confirmed result, it returns `hold`.
+3. It scans the journal with `Roblox.permissionJournal.problem` across `scope.root` and `retained`.
 4. Otherwise it calls `Roblox.permissionGrant.subjectAuthority` and requires a bound decision.
 5. It runs `Roblox.permissionBatch.run`. Each chunk gets a write-ahead row, one PATCH and a terminal row.
 6. It writes the batch terminal row with the chunk receipts and the authority receipt.
@@ -1036,9 +1038,20 @@ The `PermissionFlowResult` has `status`, `reason`, `contract`, `universeId`, the
 | `complete` | Every chunk is granted and recorded. With `holds`, the universe was observed to hold every asset. | None. A repeated call returns `complete` and sends nothing. |
 | `unproven` | The grant is recorded, but the observation did not show every asset as held. | Read `proof`. Observe again later, or investigate the absent assets. Do not grant again. |
 | `refused` | The call stopped with no unconfirmed send: malformed input, an earlier attempt that forbids a batch, authority that is not bound, or a `check` refusal. | Fix the cause in `reason` and call again. Chunks already granted are kept. |
-| `hold` | A PATCH was sent and has no confirmed, recorded result. | Find out what the service did, outside Generate. Then accept the terminal file in `reconciled` and run the flow for the assets still pending. |
+| `hold` | A PATCH of this grant set was sent and has no confirmed, recorded result. A repeated call returns `hold` again and sends nothing. | [Recover from a hold](#recover-from-a-hold). |
 
-A chunk is never sent twice. After a hold, the same grant set stays refused, because its attempt files exist; the assets still pending form a new set with its own files.
+A chunk is never sent twice. One source revision has one closure digest per root: a row of the same source with another closure refuses a new batch, so give a second closure its own root.
+
+#### Recover from a hold
+
+A held chunk has a write-ahead file and either a terminal file with status `HOLD` or no terminal file at all. While it is unresolved, the flow returns `hold` for that grant set and `refused` for every other set of the same source.
+
+1. Find out what the service did with the held chunk. Generate cannot tell.
+2. Return `true` from `reconciled(path, bytes)` for that chunk's file: its terminal file, or its write-ahead file when no terminal file was written.
+3. Subtract the assets you can prove are granted, for example with `Roblox.grantProofs`.
+4. Run the flow for the assets still pending. They form a new grant set with its own files.
+
+The held set itself keeps returning `hold`, because its attempt files exist and a chunk is never sent twice.
 
 Each journal row is one JSON object with `contract`, `status`, `source`, `closure`, `universeId`, `grantSetSha256`, `grantAssetIds` and `patch`. A chunk row adds `chunk`; a write-ahead row adds `request` with the endpoint, method, header names and body digest; a chunk terminal adds the write-ahead path and digest; the batch terminal adds `chunks` and `authority`. No row holds a header value.
 
@@ -1058,11 +1071,14 @@ local result = Roblox.permissionFlow.run({
 
 Open Cloud documents no endpoint that reads asset permissions, so Generate ships no transport for this read. The consumer supplies `options.read(universeId, assetIds)` from a source it trusts, such as a probe that loads each asset inside the universe, and names it in `options.source`.
 
+- `universeId` is a positive whole number or its decimal string; the report and the reader receive the string.
 - `read` returns a map from asset ID to state. `Roblox.permissionHolds.STATES` names the two states, `held` and `absent`.
 - The `PermissionHoldsReport` lists `held`, `absent` and `unknown` IDs, `diagnostics`, the `source` and `closed`.
 - An asset the map leaves out, or gives any other state, is `unknown`. An ID outside the request is a diagnostic. A throw or a result that is not a table makes every asset `unknown`.
 - `closed` is `true` only when every requested asset is `held` and there is no diagnostic.
 - The call raises on an empty or duplicated ID list, an ID or universe that is not a positive numeric string, a missing reader or an empty source.
+
+`Roblox.permissionHolds.problem(options)` returns the reason a reader is unusable, or `nil`, and `Roblox.permissionHolds.universe(value)` returns the normalized universe string, or `nil`. The flow and the closure check call both before any request.
 
 The report is as true as the reader. It sends nothing, grants nothing and authorizes nothing.
 
@@ -1071,7 +1087,7 @@ The report is as true as the reader. It sends nothing, grants nothing and author
 A `PermissionStore` keeps journal records. It has `list(root)`, which returns the sorted paths directly under a root, `read(path)`, and `create(path, bytes)`, which returns `true`, or `false` and a reason. A record is written once and never changed.
 
 - `Roblox.permissionStore.memory(seed?)` keeps records in memory, for tests and dry runs.
-- `Roblox.permissionStore.files(host)` wraps a `PermissionStoreHost` of `list(root)`, `read(path)` and `write(path, bytes)`. `create` refuses an existing path, writes, reads the record back and refuses bytes that differ.
+- `Roblox.permissionStore.files(host)` wraps a `PermissionStoreHost` of `list(root)`, `read(path)` and `write(path, bytes)`. `create` refuses an existing path, writes, reads the record back and refuses bytes that differ. `list` accepts bare file names or paths under the root, ignores nested files and raises on a path outside the root.
 
 ```luau
 local store = Roblox.permissionStore.files {
@@ -1081,7 +1097,7 @@ local store = Roblox.permissionStore.files {
 }
 ```
 
-The file store checks for an existing record and then writes; it does not lock. Run one flow at a time per retention root, or supply a `write` that fails when the path exists. Keep the root in durable, versioned storage.
+The file store checks for an existing record and then writes; it does not lock. Two flows that start the same chunk together write identical bytes, so the read-back cannot detect the race and both may send. Run one flow at a time per retention root, or supply a `write` that fails when the path exists. Keep the root in durable, versioned storage.
 
 ### Permission batches
 

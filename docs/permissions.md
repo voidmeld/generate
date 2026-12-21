@@ -22,11 +22,11 @@ if result.status ~= "complete" then
 end
 ```
 
-The [permission flow example](../examples/permission-flow.luau) runs it against an in-memory store and a scripted transport. Read the [status table](api.md#permission-flow) before you act on a result: `refused` is safe to repeat once its cause is fixed, and `hold` is not.
+The [permission flow example](../examples/permission-flow.luau) runs it against an in-memory store and a scripted transport. Read the [status table](api.md#permission-flow) before you act on a result. A repeated call never sends a chunk twice, but only `refused` can succeed once its cause is fixed.
 
 ## Keep the journal
 
-Give the flow a [store](api.md#journal-store) on durable storage and one retention root per destination. The [journal](api.md#permission-journal) owns the file names. Keep every file: a later run reads them to decide what is already granted and what must not be sent again.
+Give the flow a [store](api.md#journal-store) on durable storage and one retention root per destination and closure. The [journal](api.md#permission-journal) owns the file names. Keep every file: a later run reads them to decide what is already granted and what must not be sent again.
 
 When you move old files to another directory, pass that directory in `retained`. The flow then still sees their attempts.
 
@@ -47,10 +47,7 @@ Without `holds`, `complete` means that the service confirmed each grant when it 
 
 ## Resume after a hold
 
-1. Find out what the service did with the held chunk. Generate cannot tell.
-2. Return `true` from `reconciled` for that chunk's terminal file.
-3. Subtract the assets you can prove are granted with `Roblox.grantProofs`.
-4. Run the flow for the assets still pending. They form a new set with its own files.
+A `hold` means a grant was sent and its result is not recorded. Follow [recover from a hold](api.md#recover-from-a-hold) before any new grant.
 
 ## Build your own flow
 

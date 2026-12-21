@@ -4,20 +4,21 @@ Generate never reads, stores or prints a credential. The consumer creates an Ope
 
 ## Key scopes
 
-Create the key for the creator that owns the assets: the group for group-owned assets, or the user. Roblox's [scopes reference](https://create.roblox.com/docs/cloud/reference/scopes) is the authority; check it when a call returns HTTP 401 or 403.
+Create the key for the creator that owns the assets: the group for group-owned assets, or the user. Roblox's [scopes reference](https://create.roblox.com/docs/cloud/reference/scopes) is the authority. Each scope below is the one that reference lists for the request; check it again when a call returns HTTP 401 or 403.
 
 | Module | Requests | Scope on the key |
 | --- | --- | --- |
-| `Roblox.delivery.upload`, `queue` | `POST assets/v1/assets`, `GET assets/v1/operations/<id>` | `asset:write` |
+| `Roblox.delivery.upload`, `queue` | `POST assets/v1/assets` | `asset:write` |
+| `Roblox.delivery.upload`, `queue`, `status`, `attach` | `GET assets/v1/operations/<id>` | `asset:write`. The reference lists the operation read under the write scope, not under `asset:read`. |
 | `Roblox.delivery.upload`, `status`, `attach` | `GET assets/v1/assets/<id>` | `asset:read` |
 | `Roblox.assetReadback.readback`, `census` | `GET assets/v1/assets/<id>` | `asset:read` |
 | `Roblox.permissionGrant.attempt` | `PATCH asset-permissions-api/v1/assets/permissions` | `asset-permissions:write` |
 | `Roblox.permissionGrant.subjectAuthority` | `GET cloud/v2/groups/<id>/roles` | `group:read` |
-| `Roblox.permissionGrant.subjectAuthority` | `GET cloud/v2/universes/<id>`, `GET cloud/v2/groups/<id>/memberships` | Access to that experience and group. The reference names no separate scope, so prove both reads with your key before you rely on them. |
+| `Roblox.permissionGrant.subjectAuthority` | `GET cloud/v2/universes/<id>`, `GET cloud/v2/groups/<id>/memberships` | The reference lists neither read under any scope. Generate does not guess one: prove both reads with your key before you rely on them. |
 
 A key without `asset-permissions:write` can receive a success reply that changed nothing. `Roblox.permissionGrant.attempt` therefore accepts only a reply that confirms exactly the requested asset IDs.
 
-Give one key the fewest scopes its job needs. A read-only audit needs `asset:read` alone. Native saves run inside Studio under the signed-in account and use no key.
+Give one key the fewest scopes its job needs. A read-only audit through `Roblox.assetReadback` needs `asset:read` alone. A key that polls upload operations needs `asset:write`, so keep it apart from the audit key. Native saves run inside Studio under the signed-in account and use no key.
 
 ## Map `headers(purpose)`
 
@@ -26,7 +27,7 @@ Give one key the fewest scopes its job needs. A read-only audit needs `asset:rea
 | Purpose | Sent with | Key it needs |
 | --- | --- | --- |
 | `create` | The one `POST` that creates an asset | `asset:write` |
-| `read` | Every `GET`: operation polls and asset readback | `asset:write` for operations and `asset:read` for assets |
+| `read` | Every `GET`: operation polls and asset readback | `asset:write` for operation polls and `asset:read` for asset readback, as the reference lists them |
 
 ```luau
 local config = {

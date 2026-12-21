@@ -8,7 +8,7 @@ Require the package roots that your task needs:
 | --- | --- |
 | `@generate/src/core` | Write briefs, plans, reviews, receipts and manifests. |
 | `@generate/src/image` | Measure, resample, score and stage images, and call an image provider. |
-| `@generate/src/audio` | Measure the rate, channels, duration and loudness of an audio file. |
+| `@generate/src/audio` | Measure the rate, channels and duration of an audio file, and the level of PCM WAV samples. |
 | `@generate/src/mesh` | Read binary glTF and emit runtime mesh data. |
 | `@generate/src/blender` | Generate a mesh from a recipe with Blender. |
 | `@generate/src/studio` | Decide a Studio generation call and accept its readback. |

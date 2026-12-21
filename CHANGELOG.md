@@ -72,6 +72,14 @@ release may change a public contract.
 
 - `Generate.needs` connects a scene's content needs to generation. `needs.briefs` turns a list of semantic asset needs, such as Compose's `Design.assets.needs`, into one brief per asset. `needs.lookup` maps a delivery manifest back to semantic IDs. `needs.coverage` reports needed assets that are not yet delivered and delivered assets that nothing needs.
 
+## 0.6.3
+
+- Verify, the development dependency, moves to 0.15.0. The repository loads its maintainer guide and exposes the consumer skill to agent sessions.
+
+## 0.6.2
+
+- Verify, the development dependency, moves to 0.11.0.
+
 ## 0.6.1
 
 - `src/roblox/delivery.luau` requires nothing again, so the same file loads in Studio. `Roblox.delivery.attach` and `Roblox.delivery.queue` no longer share state with a single upload.
@@ -103,6 +111,14 @@ release may change a public contract.
 - `permission-batch` runs prepared grant chunks through a write-ahead journal, one attempt per chunk.
 - `grant-proofs` selects retained receipts and lists the assets still pending.
 - `project-mounts.reachable` lists the files that a project mounts.
+
+## 0.1.3
+
+- The gate checks contributor navigation and the skill contracts.
+
+## 0.1.2
+
+- All maintained source is linted with the shared checks.
 
 ## 0.1.1
 

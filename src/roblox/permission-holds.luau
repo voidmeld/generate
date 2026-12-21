@@ -2,6 +2,7 @@
 
 local Wire = require "./wire"
 
+export type Universe = number | string
 export type Read = (universeId: string, assetIds: { string }) -> unknown
 export type Options = { read: Read, source: string }
 export type Report = {
@@ -26,11 +27,31 @@ local BOUNDARY: { string } = {
 	"a report describes the moment of the read and authorizes no change",
 }
 
-local function verify(options: Options, universeId: string, assetIds: { string }): Report
-	if type(options) ~= "table" or type(options.read) ~= "function" or Wire.text(options.source) == nil then
-		error("Generate permission check requires a reader and the name of its source", 2)
+local function problem(options: unknown): string?
+	if
+		type(options) ~= "table"
+		or type(Wire.field(options, "read")) ~= "function"
+		or Wire.text(Wire.field(options, "source")) == nil
+	then
+		return "a permission check requires a reader and the name of its source"
 	end
-	if Wire.numericId(universeId) ~= universeId then
+	return nil
+end
+
+local function universe(value: unknown): string?
+	if type(value) == "string" and Wire.numericId(value) ~= value then
+		return nil
+	end
+	return Wire.numericId(value)
+end
+
+local function verify(options: Options, universeValue: Universe, assetIds: { string }): Report
+	local invalid = problem(options)
+	if invalid then
+		error("Generate " .. invalid, 2)
+	end
+	local universeId = universe(universeValue)
+	if universeId == nil then
 		error("Generate permission check requires a positive numeric universe id", 2)
 	end
 	if type(assetIds) ~= "table" or #assetIds == 0 then
@@ -95,4 +116,9 @@ local function verify(options: Options, universeId: string, assetIds: { string }
 	}
 end
 
-return { STATES = { held = HELD, absent = ABSENT }, verify = verify }
+return table.freeze {
+	STATES = table.freeze { held = HELD, absent = ABSENT },
+	problem = problem,
+	universe = universe,
+	verify = verify,
+}

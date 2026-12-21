@@ -102,6 +102,23 @@ describe("Audio.measure", function()
 		expect(assert(measured("RIFF" .. string.pack("<I4", #body) .. body).loudness).peak):toBe(0.25)
 	end)
 
+	it("counts clipping at both rails and refuses a float sample that is not finite", function()
+		local rails = measured(wave(1, 1, 8000, 16, string.pack("<i2i2i2i2", 32767, -32768, -32767, 32766)))
+		expect(assert(rails.loudness).fullScaleSamples):toBe(3)
+		expect(assert(measured(wave(1, 1, 8000, 8, string.char(255, 0, 1, 254))).loudness).fullScaleSamples):toBe(3)
+		local deep = wave(1, 1, 8000, 24, "\255\255\127" .. "\0\0\128" .. "\254\255\127")
+		expect(assert(measured(deep).loudness).fullScaleSamples):toBe(2)
+		expect(refusal(wave(3, 1, 8000, 32, string.pack("<ff", 0.5, 0 / 0)))):toContain "not a finite number"
+		expect(refusal(wave(3, 1, 8000, 64, string.pack("<d", math.huge)))):toContain "not a finite number"
+	end)
+
+	it("skips a VBRI header frame and an Xing frame behind a checksum", function()
+		local vbri = "\255\251\144\0" .. string.rep("\0", 32) .. "VBRI" .. string.rep("\0", 377)
+		expect(measured(vbri .. mpegFrames(3)).frames):toBe(3 * 1152)
+		local protected = "\255\250\144\0" .. string.rep("\0", 34) .. "Xing" .. string.rep("\0", 375)
+		expect(measured(protected .. mpegFrames(3)).frames):toBe(3 * 1152)
+	end)
+
 	it("floors silence and reports an empty file as zero seconds", function()
 		local silent = measured(wave(1, 1, 8000, 16, string.rep("\0\0", 8)))
 		expect(assert(silent.loudness).peakDbfs):toBe(Audio.SILENCE_DBFS)

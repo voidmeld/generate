@@ -55,10 +55,16 @@ local function files(host: Host): Store
 	return {
 		list = function(root: string): { string }
 			local paths: { string } = {}
+			local prefix = root .. "/"
 			for _, name in host.list(root) do
-				local path = if under(root, name) then name else root .. "/" .. name
-				if under(root, path) then
-					table.insert(paths, path)
+				if string.sub(name, 1, #prefix) == prefix then
+					if under(root, name) then
+						table.insert(paths, name)
+					end
+				elseif string.find(name, "/", 1, true) == nil and name ~= "" then
+					table.insert(paths, prefix .. name)
+				else
+					error(("Generate permission store cannot place %q under %s"):format(tostring(name), root), 2)
 				end
 			end
 			table.sort(paths)
@@ -86,4 +92,4 @@ local function files(host: Host): Store
 	}
 end
 
-return { memory = memory, files = files }
+return table.freeze { memory = memory, files = files }

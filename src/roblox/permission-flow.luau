@@ -11,7 +11,7 @@ local Wire = require "./wire"
 export type Status = "complete" | "unproven" | "hold" | "refused"
 
 export type Config = {
-	universeId: number,
+	universeId: Holds.Universe,
 	groupId: string,
 	credential: Grant.Credential,
 	send: Wire.SendAuthorized,
@@ -85,8 +85,14 @@ local function invalid(config: Config): string?
 	if type(config) ~= "table" then
 		return "the configuration must be a table"
 	end
-	if type(config.universeId) ~= "number" or config.universeId < 1 or config.universeId % 1 ~= 0 then
+	if Holds.universe(config.universeId) == nil then
 		return "the universe id must be a positive whole number"
+	end
+	if config.holds ~= nil then
+		local unreadable = Holds.problem(config.holds)
+		if unreadable then
+			return unreadable
+		end
 	end
 	if Wire.numericId(config.groupId) ~= config.groupId then
 		return "the group id must be a positive numeric string"
@@ -115,8 +121,8 @@ local function invalid(config: Config): string?
 	then
 		return "the journal scope needs a root, a source and a lowercase hex closure digest"
 	end
-	if string.find(scope.source, "/", 1, true) ~= nil then
-		return "the journal source must not contain a path separator"
+	if string.match(scope.source, "^[%w%._%-]+$") == nil or string.find(scope.source, "..", 1, true) ~= nil then
+		return "the journal source may hold only letters, digits, dots, underscores and hyphens, and no double dot"
 	end
 	return nil
 end
@@ -142,11 +148,12 @@ local function run(config: Config, assetIds: { string }): Result
 	if malformed then
 		return refuse(malformed)
 	end
-	local universe = string.format("%.0f", config.universeId)
+	local universe = assert(Holds.universe(config.universeId))
+	local universeNumber = assert(tonumber(universe))
 	result.universeId = universe
 	local chunked, chunks = pcall(Request.chunks, assetIds, config.chunkSize or Request.MAX_ASSETS_PER_REQUEST)
 	if not chunked then
-		return refuse(tostring(chunks))
+		return refuse((string.gsub(tostring(chunks), "^[^\n]-:%d+: ", "")))
 	end
 	local ordered: { string } = {}
 	for _, chunk in chunks do
@@ -168,46 +175,6 @@ local function run(config: Config, assetIds: { string }): Result
 		end
 		local ok, value = pcall(config.decode, bytes)
 		return if ok then object(value) else nil
-	end
-
-	local roots: { string } = { scope.root }
-	for _, root in config.retained or {} do
-		if root ~= scope.root then
-			table.insert(roots, root)
-		end
-	end
-	local reconciled = config.reconciled
-	local function readDecoded(bytes: string?): { read [string]: unknown }?
-		return decode(bytes)
-	end
-	local journal: Journal.Host = {
-		list = store.list,
-		read = store.read,
-		decode = readDecoded,
-		reconciled = function(path: string, bytes: string): boolean
-			return reconciled ~= nil and reconciled(path, bytes)
-		end,
-		sourceMatches = function(row: unknown): boolean
-			return Wire.field(row, "source") == scope.source
-				and Wire.field(row, "closure") == scope.closure
-				and Wire.field(row, "universeId") == universe
-		end,
-		grantMatches = function(row: unknown): boolean
-			local ids = strings(Wire.field(row, "grantAssetIds"))
-			return ids ~= nil and #ids > 0 and Wire.field(row, "grantSetSha256") == grantSet(sha256, ids)
-		end,
-	}
-	local policy: Journal.Policy = {
-		contract = contract,
-		completed = COMPLETED,
-		chunkSize = config.chunkSize or Request.MAX_ASSETS_PER_REQUEST,
-	}
-	local listed, problem = pcall(Journal.problem, scope, roots, policy, journal)
-	if not listed then
-		return refuse("the journal could not be read: " .. tostring(problem))
-	end
-	if problem ~= nil then
-		return refuse(problem)
 	end
 
 	local function chunkPaths(index: number): (string, string)
@@ -251,7 +218,12 @@ local function run(config: Config, assetIds: { string }): Result
 			result.status = "complete"
 			return result
 		end
-		local proof = Holds.verify(holds, universe, ordered)
+		local observed, proof = pcall(Holds.verify, holds, universe, ordered)
+		if not observed then
+			result.status = "unproven"
+			result.reason = "the grant is recorded but the permission check failed: " .. tostring(proof)
+			return result
+		end
 		result.proof = proof
 		if proof.closed then
 			result.status = "complete"
@@ -267,10 +239,14 @@ local function run(config: Config, assetIds: { string }): Result
 
 	local function retained(index: number, ids: { string }): (Grant.ChunkOutcome?, string)
 		local aheadPath, chunkTerminal = chunkPaths(index)
-		local bytes = store.read(chunkTerminal)
+		local readable, bytes = pcall(store.read, chunkTerminal)
+		local aheadReadable, ahead = pcall(store.read, aheadPath)
+		if not readable or not aheadReadable then
+			return nil, ("the journal of chunk %d could not be read"):format(index)
+		end
 		if bytes == nil then
-			if store.read(aheadPath) ~= nil then
-				return nil, "chunk has a write-ahead without a terminal outcome; retry refused"
+			if ahead ~= nil then
+				return nil, ("chunk %d has a write-ahead without a terminal outcome; retry refused"):format(index)
 			end
 			return nil, UNATTEMPTED
 		end
@@ -288,7 +264,7 @@ local function run(config: Config, assetIds: { string }): Result
 		then
 			return nil, ("chunk %d was attempted without a confirmed grant; retry refused"):format(index)
 		end
-		local ahead = record.writeAheadSha256
+		local aheadDigest = record.writeAheadSha256
 		return {
 			index = index,
 			attempt = 1,
@@ -303,14 +279,71 @@ local function run(config: Config, assetIds: { string }): Result
 				responseBody = if type(patch.responseBody) == "string" then patch.responseBody else "",
 			},
 			writeAheadPath = aheadPath,
-			writeAheadSha256 = if type(ahead) == "string" then ahead else "",
+			writeAheadSha256 = if type(aheadDigest) == "string" then aheadDigest else "",
 			terminalPath = chunkTerminal,
 			terminalSha256 = sha256(bytes),
 		},
 			""
 	end
 
-	local finished = store.read(terminalPath)
+	local finishedReadable, finished = pcall(store.read, terminalPath)
+	if not finishedReadable then
+		return refuse("the journal could not be read: " .. tostring(finished))
+	end
+	if finished == nil then
+		for index, ids in chunks do
+			local outcome, reason = retained(index, ids)
+			if outcome == nil and string.find(reason, "could not be read", 1, true) ~= nil then
+				return refuse(reason)
+			end
+			if outcome == nil and reason ~= UNATTEMPTED then
+				result.status = "hold"
+				result.reason = reason
+				return result
+			end
+		end
+	end
+
+	local roots: { string } = { scope.root }
+	for _, root in config.retained or {} do
+		if root ~= scope.root then
+			table.insert(roots, root)
+		end
+	end
+	local reconciled = config.reconciled
+	local function readDecoded(bytes: string?): { read [string]: unknown }?
+		return decode(bytes)
+	end
+	local journal: Journal.Host = {
+		list = store.list,
+		read = store.read,
+		decode = readDecoded,
+		reconciled = function(path: string, bytes: string): boolean
+			return reconciled ~= nil and reconciled(path, bytes)
+		end,
+		sourceMatches = function(row: unknown): boolean
+			return Wire.field(row, "source") == scope.source
+				and Wire.field(row, "closure") == scope.closure
+				and Wire.field(row, "universeId") == universe
+		end,
+		grantMatches = function(row: unknown): boolean
+			local ids = strings(Wire.field(row, "grantAssetIds"))
+			return ids ~= nil and #ids > 0 and Wire.field(row, "grantSetSha256") == grantSet(sha256, ids)
+		end,
+	}
+	local policy: Journal.Policy = {
+		contract = contract,
+		completed = COMPLETED,
+		chunkSize = config.chunkSize or Request.MAX_ASSETS_PER_REQUEST,
+	}
+	local listed, problem = pcall(Journal.problem, scope, roots, policy, journal)
+	if not listed then
+		return refuse("the journal could not be read: " .. tostring(problem))
+	end
+	if problem ~= nil then
+		return refuse(problem)
+	end
+
 	if finished ~= nil then
 		for index, ids in chunks do
 			local outcome, reason = retained(index, ids)
@@ -336,12 +369,12 @@ local function run(config: Config, assetIds: { string }): Result
 
 	local check = config.check
 	local host: Batch.Host<string> = {
-		universeId = config.universeId,
+		universeId = universeNumber,
 		encode = config.encode,
 		progress = config.progress,
 		read = retained,
 		prepare = function(ids: { string }): Request.Request
-			return Request.prepare(config.encode, config.universeId, ids)
+			return Request.prepare(config.encode, universeNumber, ids)
 		end,
 		check = function(): string?
 			return if check then check() else nil
@@ -406,7 +439,7 @@ local function run(config: Config, assetIds: { string }): Result
 	return prove()
 end
 
-return {
+return table.freeze {
 	CONTRACT = CONTRACT,
 	COMPLETED = COMPLETED,
 	grantSet = grantSet,

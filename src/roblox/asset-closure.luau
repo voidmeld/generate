@@ -5,7 +5,7 @@ local Holds = require "./permission-holds"
 local Needs = require "../core/needs"
 local Rbxm = require "./rbxm"
 
-export type ReferenceKind = "uri" | "field" | "semantic" | "instance"
+export type ReferenceKind = "uri" | "field" | "call" | "semantic" | "instance"
 export type Reference = {
 	path: string,
 	line: number,
@@ -17,6 +17,7 @@ export type Reference = {
 export type ScanOptions = {
 	include: ((path: string) -> boolean)?,
 	field: ((name: string) -> boolean)?,
+	call: ((name: string) -> boolean)?,
 }
 export type Scan = {
 	assetIds: { string },
@@ -31,7 +32,7 @@ export type CheckOptions = {
 	readback: AssetReadback.Options,
 	resolved: { [string]: string }?,
 	holds: Holds.Options?,
-	universeId: string?,
+	universeId: Holds.Universe?,
 	scan: ScanOptions?,
 }
 export type Report = {
@@ -56,19 +57,31 @@ local TEXT_KINDS: { [string]: "luau" | "data" } = {
 	rbxlx = "data",
 }
 local BINARY_KINDS: { [string]: boolean } = { rbxm = true, rbxl = true }
-local THUMBNAIL_PATTERN = "rbxthumb:" .. "//[^\"'`%s]-[?&]id=(%d+)"
+local THUMBNAIL_PATTERN = "rbxthumb:" .. "//([^\"'`%s]+)"
 local ID_SUFFIXES: { string } =
 	{ "assetid", "meshid", "textureid", "animationid", "soundid", "imageid", "modelid", "cageid" }
 
+local function classify(raw: string): (string?, boolean)
+	local digits = string.gsub(raw, "_", "")
+	if string.match(digits, "^%d+$") == nil then
+		return nil, false
+	end
+	local value = tonumber(digits)
+	if #digits > 16 or value == nil or value >= MAX_SAFE_ID then
+		return nil, true
+	end
+	if value < 1 then
+		return nil, false
+	end
+	return string.format("%.0f", value), false
+end
+
 local function canonicalId(raw: string): string?
-	if #raw > 16 or string.match(raw, "^%d+$") == nil then
-		return nil
-	end
-	local value = tonumber(raw)
-	if value == nil or value < 1 or value >= MAX_SAFE_ID then
-		return nil
-	end
-	return string.format("%.0f", value)
+	return (classify(raw))
+end
+
+local function assetCall(name: string): boolean
+	return string.find(string.lower(name), "asset", 1, true) ~= nil
 end
 
 local function contentField(name: string): boolean
@@ -146,19 +159,24 @@ local function stripComments(source: string): string
 	return table.concat(out)
 end
 
-local function references(path: string, source: string, options: ScanOptions?): ({ Reference }, { string })
+local function references(path: string, source: string, options: ScanOptions?): ({ Reference }, { string }, { string })
 	local extension = string.lower(string.match(path, "%.([%w]+)$") or "")
-	local text = if TEXT_KINDS[extension] == "luau" then stripComments(source) else source
+	local luau = TEXT_KINDS[extension] == "luau"
+	local text = if luau then stripComments(source) else source
 	local isField = if options and options.field then options.field else contentField
+	local isCall = if options and options.call then options.call else assetCall
 	local found: { Reference } = {}
 	local computed: { string } = {}
+	local diagnostics: { string } = {}
 	local line = 0
 	for content in string.gmatch(text .. "\n", "([^\n]*)\n") do
 		line += 1
 		local seen: { [string]: boolean } = {}
 		local function add(kind: ReferenceKind, raw: string, matched: string)
-			local assetId = canonicalId(raw)
-			if assetId ~= nil and not seen[assetId] then
+			local assetId, outOfRange = classify(raw)
+			if outOfRange then
+				table.insert(diagnostics, ("%s:%d: asset id out of range: %s"):format(path, line, raw))
+			elseif assetId ~= nil and not seen[assetId] then
 				seen[assetId] = true
 				table.insert(found, { path = path, line = line, kind = kind, assetId = assetId, text = matched })
 			end
@@ -181,19 +199,30 @@ local function references(path: string, source: string, options: ScanOptions?): 
 		for digits in string.gmatch(lower, "asset/?%?id=(%d+)") do
 			add("uri", digits, "asset?id=" .. digits)
 		end
-		for digits in string.gmatch(lower, THUMBNAIL_PATTERN) do
-			add("uri", digits, "rbxthumb id=" .. digits)
+		for query in string.gmatch(lower, THUMBNAIL_PATTERN) do
+			local digits = string.match("&" .. query, "[?&]id=(%d+)")
+			if digits and string.match("&" .. query .. "&", "[?&/]type=asset&") ~= nil then
+				add("uri", digits, "thumbnail type=asset id=" .. digits)
+			end
 		end
 		for _, pattern in
 			{
-				"([%a_][%w_]*)%s*=%s*[\"']?(%d+)([%w%.]?)",
-				"%[%s*[\"']([%a_][%w_]*)[\"']%s*%]%s*=%s*[\"']?(%d+)([%w%.]?)",
+				"([%a_][%w_]*)%s*=%s*[\"']?(%d[%d_]*)([%w%.]?)",
+				"([%a_][%w_]*)%s*:%s*[%a_][%w_%.]*%??%s*=%s*[\"']?(%d[%d_]*)([%w%.]?)",
+				"%[%s*[\"']([%a_][%w_]*)[\"']%s*%]%s*=%s*[\"']?(%d[%d_]*)([%w%.]?)",
 				'"([%a_][%w_]*)"%s*:%s*"?(%d+)([%w%.]?)',
 			}
 		do
 			for name, digits, following in string.gmatch(content, pattern) do
 				if following == "" and isField(name) then
 					add("field", digits, name .. " = " .. digits)
+				end
+			end
+		end
+		if luau then
+			for name, digits in string.gmatch(content, "([%a_][%w_]*)%s*%(%s*(%d[%d_]*)%s*[,%)]") do
+				if name and digits and isCall(name) then
+					add("call", digits, name .. "(" .. digits .. ")")
 				end
 			end
 		end
@@ -212,7 +241,7 @@ local function references(path: string, source: string, options: ScanOptions?): 
 			end
 		end
 	end
-	return found, computed
+	return found, computed, diagnostics
 end
 
 local function numericOrder(left: string, right: string): boolean
@@ -280,12 +309,15 @@ local function scan(files: { [string]: string }, options: ScanOptions?): Scan
 			end
 		elseif TEXT_KINDS[extension] ~= nil then
 			table.insert(result.scanned, path)
-			local found, computed = references(path, bytes, options)
+			local found, computed, diagnostics = references(path, bytes, options)
 			for _, reference in found do
 				record(reference)
 			end
 			for _, place in computed do
 				table.insert(result.computed, place)
+			end
+			for _, diagnostic in diagnostics do
+				table.insert(result.diagnostics, diagnostic)
 			end
 		else
 			table.insert(result.skipped, path)
@@ -309,8 +341,17 @@ local function check(options: CheckOptions, scanned: Scan): Report
 	if type(options) ~= "table" or type(options.readback) ~= "table" then
 		error("Generate asset closure requires readback options", 2)
 	end
-	if options.holds ~= nil and options.universeId == nil then
-		error("Generate asset closure requires a universe id with a permission reader", 2)
+	local universeId = ""
+	if options.holds ~= nil then
+		local unreadable = Holds.problem(options.holds)
+		if unreadable then
+			error("Generate asset closure: " .. unreadable, 2)
+		end
+		local normalized = Holds.universe(options.universeId)
+		if normalized == nil then
+			error("Generate asset closure requires a positive numeric universe id with a permission reader", 2)
+		end
+		universeId = normalized
 	end
 	local resolved = options.resolved or {}
 	local needs: { Needs.Need } = {}
@@ -345,15 +386,21 @@ local function check(options: CheckOptions, scanned: Scan): Report
 		local dependencies = table.clone(ids)
 		local root = table.remove(dependencies, 1)
 		census = AssetReadback.census(options.readback, assert(root), dependencies)
-		local holds, universeId = options.holds, options.universeId
-		if holds ~= nil and universeId ~= nil then
+		local holds = options.holds
+		if holds ~= nil then
 			permissions = Holds.verify(holds, universeId, ids)
 		end
 	end
 
 	local open: { string } = {}
 	for _, diagnostic in scanned.diagnostics do
-		table.insert(open, "unreadable source: " .. diagnostic)
+		table.insert(open, "scan diagnostic: " .. diagnostic)
+	end
+	if #scanned.scanned == 0 then
+		table.insert(open, "no file was scanned")
+	end
+	if #ids > 0 and permissions == nil then
+		table.insert(open, "universe permission not checked: no permission reader was supplied")
 	end
 	for _, place in scanned.computed do
 		table.insert(open, "computed asset address at " .. place)
@@ -407,7 +454,7 @@ local function run(snapshot: { files: { [string]: string } }, options: CheckOpti
 	return check(options, scan(snapshot.files, options.scan))
 end
 
-return {
+return table.freeze {
 	CONTRACT = CONTRACT,
 	references = references,
 	scan = scan,
