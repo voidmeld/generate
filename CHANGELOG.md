@@ -3,6 +3,17 @@
 Generate follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## Unreleased
+
+- `Roblox.grantProofs`, `Roblox.permissionBatch`, `Roblox.permissionJournal`, `Roblox.projectMounts`, `Roblox.projectSnapshot` and `Roblox.snapshotModules` are exported from the Roblox root with their types. Their file paths stay supported.
+- `Image.metrics` exports the tiling, seam, opacity, layout, lighting and resampling measurements for texture acceptance.
+- `Generate.orderedJson` is exported from the core root. `Generate.orderedJson.value` renders any plain data value with sorted keys.
+- The package metadata lists the `Mesh`, `Blender` and `Studio` exports, and the gate checks their documentation.
+- The API reference describes every public call. New pages cover [credentials](docs/credentials.md), [rights policy](docs/rights.md), [permissions](docs/permissions.md) and [diagnosis](docs/lint.md).
+- Seven examples run the image provider, mesh, Blender, Studio, delivery, permission and needs paths with fakes.
+- The consumer skill routes image, mesh, Blender and Studio briefs.
+- Verify, the development dependency, moves to 0.19.0.
+
 ## 0.15.0
 
 - Studio mesh briefs accept a reference image through `constraints.hintImage`. Studio acceptance rejects changes to any requested argument, including the reference and triangle budget.
@@ -53,6 +64,38 @@ release may change a public contract.
 ## 0.7.0
 
 - `Generate.needs` connects a scene's content needs to generation. `needs.briefs` turns a list of semantic asset needs, such as Compose's `Design.assets.needs`, into one brief per asset. `needs.lookup` maps a delivery manifest back to semantic IDs. `needs.coverage` reports needed assets that are not yet delivered and delivered assets that nothing needs.
+
+## 0.6.1
+
+- `src/roblox/delivery.luau` requires nothing again, so the same file loads in Studio. `Roblox.delivery.attach` and `Roblox.delivery.queue` no longer share state with a single upload.
+
+## 0.6.0
+
+- `Image.provider.run` calls a consumer image provider once and binds its PNG to a measured artifact, a derivation and the stated rights.
+- `Image.sheet` composes PNG panels into one review sheet and digests it.
+- `Roblox.delivery.native.adopt` records an asset that was published outside `save` after a readback confirms it, and `Roblox.delivery.native.records` exports native records as plain data. `Animation` is documented as a native kind.
+- The permission journal accepts a valid receipt kept in a secondary retention root.
+
+## 0.5.0
+
+- `project-mounts.productPaths` and `replaceMount` compare projects that mount different destination bindings.
+- `project-snapshot.digest` derives an analysis cache key from captured files, directories and consumer bindings.
+- `core/ordered-json` renders manifest fields in the author's order.
+
+## 0.4.0
+
+- `project-snapshot.capture` reads a project, its extra files and its mounts once, with a memo shared across projects.
+- `snapshot-modules.loader` evaluates authored modules from the captured files.
+
+## 0.3.0
+
+- `permission-journal` names retained permission attempt files and checks earlier attempts across retention roots before a new batch.
+
+## 0.2.0
+
+- `permission-batch` runs prepared grant chunks through a write-ahead journal, one attempt per chunk.
+- `grant-proofs` selects retained receipts and lists the assets still pending.
+- `project-mounts.reachable` lists the files that a project mounts.
 
 ## 0.1.1
 
