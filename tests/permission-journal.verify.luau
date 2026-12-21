@@ -61,8 +61,17 @@ describe("retained permission journal", function()
 		row.chunk.assetIds = { "20", "10" }
 		expect(problem() ~= nil):toEqual(true)
 		row.chunk.assetIds = ids
+		row.pendingAssetIds = { "10", "30" }
+		local full = host.grantMatches
+		host.grantMatches = nil
+		expect(problem()):toEqual "source commit has malformed mutation state; retry refused"
+		host.grantMatches = full
+		row.pendingAssetIds = ids
 		paths[1] = chunk .. ".attempt-2.terminal.json"
 		expect(problem() ~= nil):toEqual(true)
+		row.chunk.attempt = 2
+		expect(problem() == nil):toEqual(true)
+		row.chunk.attempt = 1
 		paths[1] = ahead
 		host.read = function()
 			return nil

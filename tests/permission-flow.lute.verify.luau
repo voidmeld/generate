@@ -24,6 +24,7 @@ local function encode(value: unknown): string
 end
 
 local FIXTURE_UNIVERSE = 4242
+local OTHER_UNIVERSE = 5555
 local GROUP = "77"
 local USER = 5
 local SCOPE: Roblox.PermissionJournalScope = { root = "grants", source = "revision-1", closure = sha256 "closure" }
@@ -229,7 +230,7 @@ describe("permission flow", function()
 			local requests = #w.requests
 			local again = Flow.run(w.config, { "9001", "9002", "9003" })
 			expect(again.status):toBe "hold"
-			expect(again.reason):toBe "chunk 1 was attempted without a confirmed grant; retry refused"
+			expect(again.reason):toBe "chunk 1 of attempt 1 was attempted without a confirmed grant; retry refused"
 			local other = Flow.run(w.config, { "9003" })
 			expect(other.status):toBe "refused"
 			expect(other.reason):toBe "chunk was attempted; retry refused: 1"
@@ -364,7 +365,7 @@ describe("permission flow", function()
 		w.state.refuseCreate = nil
 		local again = Flow.run(w.config, { "9001" })
 		expect(again.status):toBe "hold"
-		expect(again.reason):toBe "chunk 1 has a write-ahead without a terminal outcome; retry refused"
+		expect(again.reason):toBe "chunk 1 of attempt 1 has a write-ahead without a terminal outcome; retry refused"
 		expect(#w.patches):toBe(1)
 		local blocked = Flow.run(w.config, { "9002" })
 		expect(blocked.status):toBe "refused"
@@ -477,6 +478,251 @@ describe("permission flow", function()
 		expect(refused.status):toBe "refused"
 		expect(refused.reason):toBe "Generate universe-use grant refuses a duplicate asset id 9001"
 		expect(Flow.run(duplicate.config, {}).status):toBe "refused"
+	end)
+end)
+
+describe("permission flow recovery", function()
+	local ALL = { "9001", "9002", "9003" }
+
+	local function always(): boolean
+		return true
+	end
+
+	local function terminalOf(w: World, ids: { string }): string
+		return Journal.stem(SCOPE, Flow.grantSet(sha256, ids)) .. ".terminal.json"
+	end
+
+	it("refuses a completed set under another universe, contract or a forged terminal", function()
+		local w = world()
+		expect(Flow.run(w.config, { "9001" }).status):toBe "complete"
+		local requests = #w.requests
+		w.config.universeId = OTHER_UNIVERSE
+		local moved = Flow.run(w.config, { "9001" })
+		expect(moved.status):toBe "refused"
+		expect(moved.reason):toContain "not a completed record of this contract, source, universe and asset set"
+		w.config.universeId = FIXTURE_UNIVERSE
+		w.config.contract = "other.contract.v1"
+		expect(Flow.run(w.config, { "9001" }).status):toBe "refused"
+		w.config.contract = nil
+		expect(Flow.run(w.config, { "9001" }).status):toBe "complete"
+		expect(#w.requests):toBe(requests)
+
+		local half = world()
+		half.state.patchStatus = 403
+		expect(Flow.run(half.config, { "9001" }).status):toBe "hold"
+		half.config.universeId = OTHER_UNIVERSE
+		local switched = Flow.run(half.config, { "9001" })
+		expect(switched.status):toBe "refused"
+		expect(switched.reason):toContain "does not match the assets pending in this call"
+
+		local function forged(change: (row: { [string]: unknown }) -> ()): Roblox.PermissionFlowResult
+			local f = world()
+			local row: { [string]: unknown } = {
+				contract = Flow.CONTRACT,
+				status = Flow.COMPLETED,
+				source = SCOPE.source,
+				closure = SCOPE.closure,
+				universeId = "4242",
+				grantSetSha256 = sha256 "9001",
+				grantAssetIds = { "9001" },
+				patch = { attempted = true, complete = true },
+				chunks = {},
+				reconciled = {},
+			}
+			change(row)
+			assert(f.config.store.create(terminalOf(f, { "9001" }), encode(row)))
+			local result = Flow.run(f.config, { "9001" })
+			expect(#f.requests):toBe(0)
+			return result
+		end
+		local bare = forged(function() end)
+		expect(bare.status):toBe "refused"
+		expect(bare.reason):toContain "does not cover asset 9001"
+		local claimed = forged(function(row)
+			row.reconciled = { { grantedAssetIds = { "9001" } } }
+		end)
+		expect(claimed.status):toBe "refused"
+		expect(claimed.reason):toContain "malformed reconciled entry"
+		local pointed = forged(function(row)
+			row.reconciled = {
+				{ attempt = 1, index = 1, path = "grants/none.json", sha256 = "x", grantedAssetIds = { "9001" } },
+			}
+		end)
+		expect(pointed.reason):toContain "reconciled file grants/none.json does not match"
+		local receipted = forged(function(row)
+			row.chunks = { { attempt = 1.5, index = 1, assetIds = { "9001" } } }
+		end)
+		expect(receipted.reason):toContain "malformed chunk receipt"
+		local unbacked = forged(function(row)
+			row.chunks = { { attempt = 1, index = 1, assetIds = { "9001" } } }
+		end)
+		expect(unbacked.reason):toContain "is not a recorded grant"
+	end)
+
+	it("keeps an earlier granted chunk and retries only the held and unsent ones", function()
+		local w = world()
+		w.config.chunkSize = 1
+		local sends = 0
+		w.config.check = function()
+			sends += 1
+			w.state.patchStatus = if sends == 2 then 403 else 200
+			return nil
+		end
+		local held = Flow.run(w.config, ALL)
+		expect(held.status):toBe "hold"
+		expect(held.sent):toBe(2)
+		expect(#held.chunks):toBe(2)
+		expect(held.reconciled):toEqual {}
+		w.config.reconciled = always
+		local recovered = Flow.run(w.config, ALL)
+		expect(recovered.status):toBe "complete"
+		expect(recovered.attempt):toBe(2)
+		expect(recovered.sent):toBe(2)
+		expect(w.patches):toEqual { { "9001" }, { "9002" }, { "9002" }, { "9003" } }
+		expect(#recovered.chunks):toBe(3)
+		expect(recovered.chunks[1].attempt):toBe(1)
+		expect(recovered.chunks[3].attempt):toBe(2)
+		expect(#recovered.reconciled):toBe(1)
+		expect(recovered.reconciled[1].index):toBe(2)
+		expect(recovered.reconciled[1].grantedAssetIds):toEqual {}
+		local again = Flow.run(w.config, ALL)
+		expect(again.status):toBe "complete"
+		expect(again.sent):toBe(0)
+		expect(again.reconciled):toEqual(recovered.reconciled)
+		expect(#again.chunks):toBe(3)
+	end)
+
+	it("carries a second hold and an orphaned second write-ahead into a third attempt", function()
+		for _, orphan in { false, true } do
+			local w = world()
+			w.state.patchStatus = 403
+			expect(Flow.run(w.config, { "9001" }).status):toBe "hold"
+			w.config.reconciled = function(path)
+				return string.find(path, "attempt-1.", 1, true) ~= nil
+			end
+			if orphan then
+				w.state.patchStatus = 200
+				w.state.refuseCreate = "attempt-2.terminal.json"
+			end
+			local second = Flow.run(w.config, { "9001" })
+			expect(second.status):toBe "hold"
+			expect(second.attempt):toBe(2)
+			w.state.patchStatus = 200
+			w.state.refuseCreate = nil
+			local stuck = Flow.run(w.config, { "9001" })
+			expect(stuck.status):toBe "hold"
+			expect(stuck.reason):toContain(
+				if orphan
+					then "chunk 1 of attempt 2 has a write-ahead without a terminal outcome"
+					else "chunk 1 of attempt 2 was attempted without a confirmed grant"
+			)
+			expect(#w.patches):toBe(2)
+			w.config.reconciled = always
+			local third = Flow.run(w.config, { "9001" })
+			expect(third.status):toBe "complete"
+			expect(third.attempt):toBe(3)
+			expect(#third.reconciled):toBe(2)
+			expect(#w.patches):toBe(3)
+
+			w.config.reconciled = function()
+				return false
+			end
+			expect(Flow.run(w.config, { "9001" }).status):toBe "complete"
+		end
+	end)
+
+	it("holds again when reconciled stops accepting a file before the set is finished", function()
+		local w = world()
+		w.state.patchStatus = 403
+		expect(Flow.run(w.config, ALL).status):toBe "hold"
+		w.config.reconciled = always
+		w.state.patchStatus = 200
+		w.state.refuseCreate = string.sub(Flow.grantSet(sha256, ALL), 1, 16) .. ".terminal.json"
+		expect(Flow.run(w.config, ALL).reason):toContain "batch terminal is unavailable"
+		w.state.refuseCreate = nil
+		w.config.reconciled = function()
+			return false
+		end
+		local requests = #w.requests
+		local flipped = Flow.run(w.config, ALL)
+		expect(flipped.status):toBe "hold"
+		expect(flipped.attempt):toBe(1)
+		expect(#w.requests):toBe(requests)
+		w.config.reconciled = always
+		local finished = Flow.run(w.config, ALL)
+		expect(finished.status):toBe "complete"
+		expect(finished.sent):toBe(0)
+	end)
+
+	it("refuses a confirmed answer that changes, repeats, strays or is not a list", function()
+		local w = world()
+		w.state.patchStatus = 403
+		expect(Flow.run(w.config, ALL).status):toBe "hold"
+		w.state.patchStatus = 200
+		w.config.reconciled = always
+		local answer: unknown = { "9001" }
+		local function run(): { status: string, reason: string }
+			local base = w.config
+			local loose: { [string]: unknown } = {
+				universeId = base.universeId,
+				groupId = base.groupId,
+				credential = base.credential,
+				send = base.send,
+				decode = base.decode,
+				encode = base.encode,
+				sha256 = base.sha256,
+				store = base.store,
+				scope = base.scope,
+				chunkSize = base.chunkSize,
+				reconciled = base.reconciled,
+				confirmed = function(): unknown
+					return answer
+				end,
+			}
+			local ok, result = Test.protectedCall(Flow.run, loose, ALL)
+			expect(ok):toBe(true)
+			return { status = tostring(field(result, "status")), reason = tostring(field(result, "reason")) }
+		end
+		for _, junk in { "9001", 5, { "9001", "9001" }, { "9003" }, { 9001 }, { one = "9001" } } do
+			answer = junk
+			local refused = run()
+			expect(refused.status):toBe "refused"
+			expect(refused.reason):toContain "confirmed"
+		end
+		answer = nil
+		expect(run().reason):toContain "confirmed must return a list"
+		expect(#w.patches):toBe(1)
+
+		answer = { "9001" }
+		w.state.refuseCreate = string.sub(Flow.grantSet(sha256, ALL), 1, 16) .. ".terminal.json"
+		local unfinished = run()
+		expect(unfinished.status):toBe "hold"
+		expect(unfinished.reason):toContain "batch terminal is unavailable"
+		expect(w.patches):toEqual { { "9001", "9002" }, { "9002", "9003" } }
+		w.state.refuseCreate = nil
+		answer = {}
+		local changed = run()
+		expect(changed.status):toBe "refused"
+		expect(changed.reason):toContain "keep the asset set, chunk size and confirmed answers unchanged"
+		answer = { "9001", "9002" }
+		expect(run().status):toBe "refused"
+		expect(#w.patches):toBe(2)
+		answer = { "9001" }
+		expect(run().status):toBe "complete"
+		expect(#w.patches):toBe(2)
+	end)
+
+	it("refuses a chunk size that no longer matches the journal of an unfinished set", function()
+		local w = world()
+		w.state.patchStatus = 403
+		expect(Flow.run(w.config, ALL).status):toBe "hold"
+		w.config.chunkSize = 3
+		local resized = Flow.run(w.config, ALL)
+		expect(resized.status):toBe "refused"
+		expect(resized.reason):toContain "keep the asset set, chunk size and confirmed answers unchanged"
+		w.config.chunkSize = 1
+		expect(Flow.run(w.config, ALL).status):toBe "refused"
+		expect(#w.patches):toBe(1)
 	end)
 end)
 

@@ -343,6 +343,7 @@ Public types (definitions in [package source](../src/roblox/init.luau)):
 - `Roblox.PermissionBatchHost`
 - `Roblox.PermissionFlowConfig`
 - `Roblox.PermissionFlowResult`
+- `Roblox.PermissionFlowResolution`
 - `Roblox.PermissionFlowStatus`
 - `Roblox.PermissionHoldsOptions`
 - `Roblox.PermissionUniverse`
@@ -899,7 +900,7 @@ It reports five kinds of `AssetClosureReference`, each with `path`, `line`, `kin
 
 - `uri`: a literal asset URI, an `asset/?id=` web address, or a thumbnail address whose `type` is `Asset`. A thumbnail of a user, group or other type is not an asset reference.
 - `field`: a whole number assigned to a field whose name ends in asset, mesh, texture, animation, sound, image, model or cage ID. It reads `name = 123`, `name: number = 123`, `["name"] = 123` and `"name": 123`, with or without quotes around the number and with `_` digit separators.
-- `call`: a whole number passed as the only argument of a function whose name ends in `Asset`, `AssetAsync` or `AssetId`, such as `LoadAsset(123)`. Luau files only; a call inside a string and a function declaration are skipped.
+- `call`: a whole number passed as the only argument of a function whose name ends in `Asset`, `AssetAsync` or `AssetId`, such as `LoadAsset(123)`. Luau files only; a function declaration is skipped, and so is anything inside a string, including a call inside a backtick interpolation.
 - `semantic`: a quoted `asset:<semantic-id>`.
 - `instance`: a content property of a binary model, with `line` zero.
 
@@ -1019,24 +1020,24 @@ The `PermissionFlowConfig` has:
 | `holds` | Optional. The [observation](#permission-observation) to check once the grant is recorded. A reader without `read` or `source` refuses the call before any send. |
 | `check()` | Optional. Called before each chunk; a returned text stops the flow before that chunk is sent. |
 | `reconciled(path, bytes)` | Optional. Returns `true` for the journal file of a held chunk that the consumer has resolved outside Generate. See [recover from a hold](#recover-from-a-hold). |
-| `confirmed(path, bytes)` | Optional. Returns the asset IDs of that held chunk which the consumer confirmed the service granted. |
+| `confirmed(path, bytes)` | Optional. Returns the asset IDs of that held chunk which the consumer confirmed the service granted. It must return a list of unique IDs from that chunk, and the same list on every call. |
 | `contract`, `progress`, `baseUrl`, `allowedVisibilities` | Optional. The row contract name, a progress line per chunk, and the options of `subjectAuthority`. |
 
 The call runs these steps and stops at the first that refuses:
 
 1. It validates the configuration and orders the IDs with `Roblox.permissionGrant.chunks`. The grant set digest is the SHA-256 of the sorted IDs joined by newlines.
-2. If the batch terminal of this grant set exists, it reads every chunk terminal and sends nothing. If a chunk of this set was attempted without a confirmed result and `reconciled` does not accept it, it returns `hold`.
+2. If the batch terminal of this grant set exists, it sends nothing. It requires that row, every chunk receipt and every reconciled file to carry this contract, source, closure, universe and asset set, and to cover every asset exactly once. If a chunk of this set was attempted without a confirmed result and `reconciled` does not accept it, it returns `hold`.
 3. It scans the journal with `Roblox.permissionJournal.problem` across `scope.root` and `retained`.
 4. Otherwise it calls `Roblox.permissionGrant.subjectAuthority` and requires a bound decision.
 5. It runs `Roblox.permissionBatch.run`. Each chunk gets a write-ahead row, one PATCH and a terminal row.
 6. It writes the batch terminal row with the chunk receipts and the authority receipt.
 7. With `holds`, it calls `Roblox.permissionHolds.verify` for the whole set.
 
-The `PermissionFlowResult` has `status`, `reason`, `contract`, `universeId`, the ordered `assetIds`, `grantSetSha256`, the `chunks` outcomes, `attempt`, `sent` (the PATCH requests this call made), and when reached `authority`, `terminalPath`, `terminalSha256` and `proof`.
+The `PermissionFlowResult` has `status`, `reason`, `contract`, `universeId`, the ordered `assetIds`, `grantSetSha256`, the `chunks` outcomes, `reconciled`, `attempt`, `sent` (the PATCH requests this call made), and when reached `authority`, `terminalPath`, `terminalSha256` and `proof`.
 
 | `status` | Meaning | Next step |
 | --- | --- | --- |
-| `complete` | Every chunk is granted and recorded. With `holds`, the universe was observed to hold every asset. | None. A repeated call returns `complete` and sends nothing. |
+| `complete` | Every asset is covered: by a recorded chunk grant in `chunks`, or by the consumer's own confirmation in `reconciled`. With `holds`, the universe was also observed to hold every asset. | None. A repeated call returns `complete` and sends nothing. |
 | `unproven` | The grant is recorded, but the observation did not show every asset as held. | Read `proof`. Observe again later, or investigate the absent assets. Do not grant again. |
 | `refused` | The call stopped with no unconfirmed send: malformed input, an earlier attempt that forbids a batch, authority that is not bound, or a `check` refusal. | Fix the cause in `reason` and call again. Chunks already granted are kept. |
 | `hold` | A PATCH of this grant set was sent and has no confirmed, recorded result. A repeated call returns `hold` again and sends nothing until the chunk is reconciled. | [Recover from a hold](#recover-from-a-hold). |
@@ -1054,6 +1055,10 @@ A held chunk has a write-ahead file and either a terminal file with status `HOLD
 
 The rerun starts the next attempt. It collects the assets still pending, the held chunk's minus the confirmed ones plus any chunk that was never sent, orders them into new chunks and sends each once as attempt `2`. Its rows carry `pendingAssetIds`. A held chunk of attempt `2` is resolved the same way and leads to attempt `3`.
 
+- `result.chunks` holds the grants that a service reply confirmed. `result.reconciled` holds one `PermissionFlowResolution` per resolved file, and its `grantedAssetIds` rest on the consumer's word alone. Pass `holds` whenever you use `confirmed`, so an observation checks those assets.
+- `confirmed` must give the same answer for a file on every call. The assets pending in an attempt are computed from it, and a call whose answer no longer matches that attempt's files is refused; nothing is sent.
+- Only a `HOLD` terminal or a write-ahead without a terminal is offered to `reconciled`. A journal file of this set that carries another contract, source, closure, universe, asset set, chunk size or pending list refuses the call.
+- A grant set stops at 20 attempts. Each attempt needs a reconciliation by a person, so a set that reaches the limit needs a new source revision and a look at why it keeps failing.
 - Keep returning `true` for a resolved file on every later call. A call without it refuses the whole source again, because the held file is still in the journal.
 - When nothing is left pending, the rerun sends nothing and reads no authority. It writes the batch terminal row and returns `complete`.
 - The batch terminal row lists each resolved file under `reconciled`, with its attempt, chunk index, path, digest and `grantedAssetIds`. Those IDs are the consumer's statement; no chunk receipt backs them.
@@ -1137,7 +1142,7 @@ Every path starts with the stem `<root>/<source>.<first 16 hex digits of closure
 | Chunk terminal | `<stem>.<grantSet>.chunk-<NNN>.attempt-<A>.terminal.json` | After the PATCH, with status `CHUNK_GRANTED` or `HOLD`. |
 | Batch terminal | `<stem>.<grantSet>.terminal.json` | Once every chunk is granted, with the consumer's completed status and no `chunk`. |
 
-`NNN` is the chunk index, padded to three digits. `A` is the attempt, a whole number from `1`. `Roblox.permissionBatch.run` writes attempt `1` unless its host sets `attempt`; a later attempt numbers the chunks of the row's `pendingAssetIds`, as the [permission flow](#recover-from-a-hold) does after a reconciliation.
+`NNN` is the chunk index, padded to three digits. `A` is the attempt, a whole number from `1`. A row may carry `pendingAssetIds` only as a subset of its `grantAssetIds`. `Roblox.permissionBatch.run` writes attempt `1` unless its host sets `attempt`; a later attempt numbers the chunks of the row's `pendingAssetIds`, as the [permission flow](#recover-from-a-hold) does after a reconciliation.
 
 | Task | Call |
 | --- | --- |

@@ -78,6 +78,7 @@ export type PermissionBatchChunk = PermissionBatch.Chunk
 export type PermissionBatchHost<T> = PermissionBatch.Host<T>
 export type PermissionFlowConfig = PermissionFlow.Config
 export type PermissionFlowResult = PermissionFlow.Result
+export type PermissionFlowResolution = PermissionFlow.Resolution
 export type PermissionFlowStatus = PermissionFlow.Status
 export type PermissionHoldsOptions = PermissionHolds.Options
 export type PermissionHoldsRead = PermissionHolds.Read

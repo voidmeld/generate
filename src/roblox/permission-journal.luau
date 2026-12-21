@@ -114,6 +114,21 @@ local function check(scope: Scope, policy: Policy, host: Host, path: string, ahe
 		then
 			return malformed
 		end
+		local pendingIds, grantIds = row.pendingAssetIds, row.grantAssetIds
+		if pendingIds ~= nil then
+			if type(pendingIds) ~= "table" or type(grantIds) ~= "table" then
+				return malformed
+			end
+			local granted: { [unknown]: boolean } = {}
+			for _, id in grantIds do
+				granted[id] = true
+			end
+			for _, id in pendingIds do
+				if not granted[id] then
+					return malformed
+				end
+			end
+		end
 		if full then
 			local ids = row.pendingAssetIds or row.grantAssetIds
 			if type(ids) ~= "table" then
