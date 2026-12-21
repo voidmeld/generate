@@ -1,6 +1,6 @@
 ---
 name: generate
-description: Use when executing or reviewing a declared Generate brief for images, 3D, audio, voice, animation or structured content. Excludes ordinary source changes and publication without a bound external-change grant.
+description: Use when executing or reviewing a declared Generate brief for images, meshes, Blender or Studio generation, audio files, or Roblox delivery and permissions. Excludes ordinary source changes and publication without a bound grant.
 ---
 
 1. Follow the [consumer skill](../../../.agents/skills/generate/SKILL.md).
