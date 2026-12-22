@@ -778,7 +778,7 @@ Find out what the service holds outside Generate. Then call `Roblox.delivery.att
 
 - `attach` also accepts an `assetId` for an accepted upload whose operation expired, and a corrected reference while the attached ID is unconfirmed.
 - An `absent` reference also reopens a create that was refused or failed, once you fixed its cause.
-- An `absent` statement is your word, and it is the only way to send again. A wrong statement creates a second asset.
+- An `absent` statement is your word, and it is the only way to send again. A wrong statement creates a second asset. A record cannot show whether its sender crashed or is still waiting, so make sure that no other process is uploading before you state it.
 - `Roblox.delivery.resume(config, key)` continues a record without its bytes. It reads back an operation or an asset ID, returns `unsent` for a record that can be sent, and never creates anything.
 
 #### Delivery journal
@@ -830,7 +830,7 @@ Without `config.send` it reports from the files alone.
 
 - The `status` is `settled` when no row is `pending` or `unresolved`, `hold` when one is `pending`, and `stop` when one is `unresolved` or the call cannot run. `reason` names the first open key. `counts` has one number per state.
 - A row keeps the `reason` of the [reason table](#direct-delivery). `unproven` is its own: the record claims an approval without the complete evidence.
-- `options.resolve(key, record)` runs for a record without a known outcome. It returns a `DeliveryReference`, which passes through `attach` and its checks, or `nil`.
+- `options.resolve(key, record)` runs for a record without a known outcome. It returns a `DeliveryReference`, which passes through `attach` and its checks, or `nil`. Return `absent` only while no other process delivers from this journal.
 - `options.spacing` waits that many seconds between records through `config.wait`. `options.log(row)` receives each row.
 - After the first rate limit, unreachable service or refused credential, the remaining records are not read and stay `pending`.
 - An approved row states what was recorded. To learn the moderation state now, use the [census](#asset-readback).
