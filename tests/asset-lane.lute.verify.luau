@@ -151,6 +151,80 @@ describe("Roblox.assetReadback", function()
 		expect(#census.foreignOwned):toBe(1)
 		expect(#seen):toBe(3)
 	end)
+
+	it("closes a census only on what the service proved about each named asset", function()
+		local function census(change: { [string]: unknown }, dependencies: { string })
+			return Readback.census({
+				decode = decode,
+				owner = OWNER,
+				send = function(request: Roblox.CloudRequest): Roblox.CloudResponse
+					local id = assert(string.match(request.url, "(%d+)$"))
+					if change.refused == id then
+						return { ok = false, status = 403, body = "" }
+					end
+					local answer: { [string]: unknown } = {
+						assetId = id,
+						assetType = "Model",
+						state = "Active",
+						moderationResult = { moderationState = "Approved" },
+						creationContext = { creator = { groupId = "4242" } },
+					}
+					if id == "8" then
+						for key, value in change do
+							answer[key] = value
+						end
+						if change.unnamed then
+							answer.assetId = nil
+						end
+					end
+					return record(answer, 200)
+				end,
+				sendPublic = function(): Roblox.CloudResponse
+					return record({
+						AssetId = 8,
+						AssetTypeId = 40,
+						Creator = { CreatorType = "Group", CreatorTargetId = 4242 },
+					}, 200)
+				end,
+			}, "7", dependencies)
+		end
+		expect(census({}, { "8" }).closed):toBe(true)
+
+		local archived = census({ state = "Archived" }, { "8" })
+		expect(archived.inactive):toEqual { "8: Archived" }
+		expect(archived.closed):toBe(false)
+
+		local malformed = census({}, { "8", "12x" })
+		expect(malformed.unresolved):toEqual { "12x: the asset id is not a positive integer" }
+		expect(malformed.closed):toBe(false)
+
+		local unnamed = census({ unnamed = true }, { "8" })
+		expect(unnamed.unresolved):toEqual { "8: the record does not name its asset" }
+		expect(unnamed.closed):toBe(false)
+		expect(census({ unnamed = true, path = "assets/8" }, { "8" }).closed):toBe(true)
+		expect(census({ unnamed = true, path = "assets/9" }, { "8" }).unresolved):toEqual {
+			"9: the record answered for 9 rather than 8",
+		}
+
+		local details = census({ refused = "8" }, { "8" })
+		expect(details.moderationUnobserved):toEqual { "8" }
+		expect(details.dependencies[1].state):toBe(Readback.UNOBSERVABLE.state)
+		expect(details.closed):toBe(true)
+	end)
+
+	it("still reads a dependency whose record the root answered with", function()
+		local read: { string } = {}
+		local census = Readback.census({
+			decode = decode,
+			owner = OWNER,
+			send = function(request: Roblox.CloudRequest): Roblox.CloudResponse
+				table.insert(read, assert(string.match(request.url, "(%d+)$")))
+				return record({ assetId = "8", creationContext = { creator = { groupId = "4242" } } }, 200)
+			end,
+		}, "7", { "8" })
+		expect(read):toEqual { "7", "8" }
+		expect(census.closed):toBe(false)
+	end)
 end)
 
 describe("Roblox.permissionGrant subject authority", function()
@@ -722,6 +796,78 @@ describe("Roblox.rbxm", function()
 		expect(Rbxm.CONTENT_PROPERTY_NAMES.CageMeshContent):toBe(true)
 		expect(Rbxm.CONTENT_PROPERTY_NAMES.TexturePackContent):toBe(true)
 		expect(Rbxm.CONTENT_PROPERTY_NAMES.EmissiveStrength):toBe(nil)
+	end)
+
+	local function container(properties: { string }, class: string?): string
+		local chunks: { string } = {}
+		for _, payload in properties do
+			table.insert(chunks, chunk("PROP", payload))
+		end
+		return header(1, 1)
+			.. chunk("INST", i32(0) .. lengthPrefixed(class or "Decal") .. "\0" .. i32(1) .. interleaved { 0 })
+			.. table.concat(chunks)
+			.. chunk("END\0", "</roblox>")
+	end
+
+	local function property(name: string, value: string): string
+		return i32(0) .. lengthPrefixed(name) .. "\1" .. lengthPrefixed(value)
+	end
+
+	it("reads an address in any letter case and never part of a malformed one", function()
+		local document = Rbxm.read(container { property("Texture", "RBXAssetID://88") })
+		expect(document.assetIds):toEqual { 88 }
+		for _, address in { "rbxassetid://12abc", "rbxassetid://12.5", "https://www.example.test/asset?id=12_3" } do
+			local bytes = container { property("Texture", address) }
+			local malformed = Rbxm.read(bytes)
+			expect(malformed.assetIds):toEqual {}
+			expect(malformed.unread):toEqual { "Decal.Texture" }
+			expect(Roblox.assetClosure.scan({ ["m.rbxm"] = bytes }).computed):toEqual { "m.rbxm: Decal.Texture" }
+		end
+		local empty = Rbxm.read(container { property("Texture", "rbxassetid://") })
+		expect(empty.unread):toEqual {}
+	end)
+
+	it("reads the scripts inside a binary model by the rules for source files", function()
+		local prefix = "rbxassetid" .. "://"
+		local source = table.concat({
+			"-- LoadAsset(900) " .. prefix .. "901",
+			"local mark = InsertService:LoadAsset(902)",
+			"local icon = '" .. prefix .. "903'",
+			"local door = 'asset:town.door'",
+			"local built = '" .. prefix .. "' .. id",
+		}, "\n")
+		local bytes = container({ property("Name", "Main"), property("Source", source) }, "ModuleScript")
+		local scanned = Roblox.assetClosure.scan { ["models/a.rbxm"] = bytes }
+		expect(scanned.assetIds):toEqual { "902", "903" }
+		expect(scanned.semanticIds):toEqual { "town.door" }
+		expect(scanned.computed):toEqual { "models/a.rbxm/Main.luau:5" }
+		expect(scanned.references[1]):toEqual {
+			path = "models/a.rbxm/Main.luau",
+			line = 2,
+			kind = "call",
+			assetId = "902",
+			text = "LoadAsset(902)",
+		}
+		expect(scanned.scanned):toEqual { "models/a.rbxm" }
+	end)
+
+	it("reports a binary model that ends early or points at text it does not hold", function()
+		local whole = fixture()
+		local ending = #chunk("END\0", "</roblox>")
+		local cut = Rbxm.read(string.sub(whole, 1, #whole - ending))
+		expect(cut.ok):toBe(false)
+		expect(cut.diagnostics[1]):toContain "stops before its END chunk"
+		expect(Rbxm.instances(string.sub(whole, 1, #whole - ending)).ok):toBe(false)
+		local shared = Rbxm.read(container { i32(0) .. lengthPrefixed "HSRData" .. "\28" .. interleaved { 3 } })
+		expect(shared.ok):toBe(false)
+		expect(shared.diagnostics[1]):toContain "shared string 3 is absent"
+		local content =
+			Rbxm.read(container { i32(0) .. lengthPrefixed "ColorMapContent" .. "\34" .. interleaved { 2 } .. u32(0) })
+		expect(content.ok):toBe(false)
+		expect(content.diagnostics[1]):toContain "content uri 1 is absent"
+		local broken = header(1, 1) .. chunk("INST", i32(0) .. u32(900)) .. chunk("END\0", "</roblox>")
+		expect(Rbxm.read(broken).diagnostics[1]):toContain "chunk INST refused"
+		expect(Rbxm.instances(broken).ok):toBe(false)
 	end)
 
 	it("names a truncated chunk instead of raising", function()

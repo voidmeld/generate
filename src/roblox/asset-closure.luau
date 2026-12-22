@@ -5,6 +5,7 @@ local Holds = require "./permission-holds"
 local Needs = require "../core/needs"
 local Rbxm = require "./rbxm"
 local References = require "./asset-references"
+local Wire = require "./wire"
 
 export type ReferenceKind = References.ReferenceKind
 export type Reference = References.Reference
@@ -37,6 +38,7 @@ export type Report = {
 	unverifiable: { string },
 	census: AssetReadback.Census?,
 	permissions: Holds.Report?,
+	unobserved: { string },
 	open: { string },
 	closed: boolean,
 }
@@ -87,6 +89,18 @@ local function scan(files: { [string]: string }, options: ScanOptions?): Scan
 			table.insert(result.semanticIds, semanticId)
 		end
 	end
+	local function readText(path: string, source: string)
+		local found, computed, diagnostics = References.read(path, source, options)
+		for _, reference in found do
+			record(reference)
+		end
+		for _, place in computed do
+			table.insert(result.computed, place)
+		end
+		for _, diagnostic in diagnostics do
+			table.insert(result.diagnostics, diagnostic)
+		end
+	end
 	local include = if options then options.include else nil
 	for _, path in paths do
 		local bytes = files[path]
@@ -96,10 +110,24 @@ local function scan(files: { [string]: string }, options: ScanOptions?): Scan
 		elseif BINARY_KINDS[extension] then
 			table.insert(result.scanned, path)
 			local document = Rbxm.read(bytes)
+			local scriptClass: { [string]: boolean } = {}
+			for _, script in document.scripts do
+				scriptClass[script.className] = true
+			end
 			for _, diagnostic in document.diagnostics do
 				table.insert(result.diagnostics, path .. ": " .. diagnostic)
 			end
+			for _, place in document.unread do
+				table.insert(result.computed, path .. ": " .. place)
+			end
+			for _, script in document.scripts do
+				local name = string.gsub(script.name, "[%c/]", "_")
+				readText(("%s/%s.luau"):format(path, name), script.source)
+			end
 			for _, reference in document.references do
+				if reference.property == "Source" and scriptClass[reference.className] then
+					continue
+				end
 				local raw = string.format("%.0f", reference.assetId)
 				local assetId, outOfRange = References.classify(raw)
 				if outOfRange then
@@ -119,16 +147,7 @@ local function scan(files: { [string]: string }, options: ScanOptions?): Scan
 			end
 		elseif References.syntaxOf(path) ~= nil then
 			table.insert(result.scanned, path)
-			local found, computed, diagnostics = References.read(path, bytes, options)
-			for _, reference in found do
-				record(reference)
-			end
-			for _, place in computed do
-				table.insert(result.computed, place)
-			end
-			for _, diagnostic in diagnostics do
-				table.insert(result.diagnostics, diagnostic)
-			end
+			readText(path, bytes)
 		else
 			table.insert(result.skipped, path)
 		end
@@ -140,11 +159,11 @@ local function scan(files: { [string]: string }, options: ScanOptions?): Scan
 end
 
 local function addressId(address: string): string?
-	local lower = string.lower(address)
-	local digits = string.match(lower, "^rbxassetid://(%d+)$")
-		or string.match(lower, "asset/?%?id=(%d+)")
-		or string.match(lower, "^(%d+)$")
-	return if digits then canonicalId(digits) else nil
+	local found, malformed = References.uris(address)
+	if #found == 1 and not malformed then
+		return canonicalId(found[1])
+	end
+	return if string.match(address, "^%d+$") ~= nil then canonicalId(address) else nil
 end
 
 local function check(options: CheckOptions, scanned: Scan): Report
@@ -231,6 +250,9 @@ local function check(options: CheckOptions, scanned: Scan): Report
 		for _, entry in census.moderationNotApproved do
 			table.insert(open, "moderation not approved: " .. entry)
 		end
+		for _, entry in census.inactive do
+			table.insert(open, "asset not active: " .. entry)
+		end
 		for _, entry in census.unresolved do
 			table.insert(open, "unresolved asset: " .. entry)
 		end
@@ -247,6 +269,12 @@ local function check(options: CheckOptions, scanned: Scan): Report
 		end
 	end
 	table.sort(open)
+	local unobserved: { string } = {}
+	if census ~= nil then
+		for _, assetId in census.moderationUnobserved do
+			table.insert(unobserved, "moderation: " .. assetId)
+		end
+	end
 	return {
 		contract = CONTRACT,
 		assetIds = ids,
@@ -255,6 +283,7 @@ local function check(options: CheckOptions, scanned: Scan): Report
 		unverifiable = unverifiable,
 		census = census,
 		permissions = permissions,
+		unobserved = unobserved,
 		open = open,
 		closed = #open == 0,
 	}
@@ -264,7 +293,15 @@ local function run(snapshot: { files: { [string]: string } }, options: CheckOpti
 	if type(snapshot) ~= "table" or type(snapshot.files) ~= "table" then
 		error("Generate asset closure requires a snapshot with files", 2)
 	end
-	return check(options, scan(snapshot.files, options.scan))
+	local scanned = scan(snapshot.files, options.scan)
+	local unread = Wire.field(snapshot, "diagnostics")
+	if type(unread) == "table" then
+		for _, diagnostic in unread do
+			table.insert(scanned.diagnostics, "snapshot: " .. tostring(diagnostic))
+		end
+	end
+	table.sort(scanned.diagnostics)
+	return check(options, scanned)
 end
 
 return table.freeze {

@@ -52,6 +52,8 @@ export type Census = {
 	ownedCount: number,
 	foreignOwned: { string },
 	moderationNotApproved: { string },
+	moderationUnobserved: { string },
+	inactive: { string },
 	foreignOwnershipPossible: boolean,
 	unresolved: { string },
 	privacyObservable: boolean,
@@ -66,6 +68,8 @@ local RECORD_SOURCE = "asset-record"
 local DETAILS_SOURCE = "public-asset-details"
 local PRIVACY_UNOBSERVABLE = "unobservable-through-the-read-only-asset-record"
 local MODERATION_UNOBSERVABLE = "unobservable-through-the-public-asset-details"
+local STATE_UNOBSERVABLE = "unobservable-through-the-public-asset-details"
+local ACTIVE = "Active"
 local DEFAULT_RETRIES = 5
 local DEFAULT_MIN_INTERVAL_SECONDS = 0.55
 local RETRY_BASE_SECONDS = 1
@@ -174,10 +178,14 @@ local function parse(options: Options, assetId: string, status: number, body: st
 	local creatorType, creatorId = creatorOf(document)
 	local owned = creatorType == options.owner.creatorType and creatorId == options.owner.creatorId
 	local moderationState = text(field(field(document, "moderationResult"), "moderationState"), "unknown")
+	local path = text(field(document, "path"), "")
 	local returned = normalizedId(field(document, "assetId"))
+	if returned == "" then
+		returned = normalizedId(string.match(path, "^assets/(%d+)$"))
+	end
 	local record: Record = {
 		assetId = if returned == "" then assetId else returned,
-		path = text(field(document, "path"), ""),
+		path = path,
 		assetType = text(field(document, "assetType"), "unknown"),
 		displayName = text(field(document, "displayName"), ""),
 		creatorType = creatorType,
@@ -192,7 +200,9 @@ local function parse(options: Options, assetId: string, status: number, body: st
 		diagnostic = "",
 		source = RECORD_SOURCE,
 	}
-	if returned ~= "" and returned ~= assetId then
+	if returned == "" then
+		record.diagnostic = "the record does not name its asset"
+	elseif returned ~= assetId then
 		record.diagnostic = ("the record answered for %s rather than %s"):format(returned, assetId)
 	end
 	return record
@@ -235,7 +245,7 @@ local function parseDetails(options: Options, assetId: string, refused: Record, 
 		ownedByDeclaredCreator = owned,
 		foreignOwnershipPossible = not owned,
 		moderationState = MODERATION_UNOBSERVABLE,
-		state = "Active",
+		state = STATE_UNOBSERVABLE,
 		privacy = PRIVACY_UNOBSERVABLE,
 		revisionId = "",
 		status = 200,
@@ -327,6 +337,8 @@ local function census(options: Options, rootAssetId: string, dependencyAssetIds:
 	local dependencies: { Record } = {}
 	local foreignOwned: { string } = {}
 	local moderationNotApproved: { string } = {}
+	local moderationUnobserved: { string } = {}
+	local inactive: { string } = {}
 	local unresolved: { string } = {}
 	local ownedCount = 0
 	local foreignPossible = false
@@ -341,16 +353,23 @@ local function census(options: Options, rootAssetId: string, dependencyAssetIds:
 			table.insert(foreignOwned, record.assetId .. ": " .. record.creatorType .. " " .. record.creatorId)
 			foreignPossible = true
 		end
-		if APPROVED_STATES[record.moderationState] ~= true and record.moderationState ~= MODERATION_UNOBSERVABLE then
+		if record.moderationState == MODERATION_UNOBSERVABLE then
+			table.insert(moderationUnobserved, record.assetId)
+		elseif APPROVED_STATES[record.moderationState] ~= true then
 			table.insert(moderationNotApproved, record.assetId .. ": " .. record.moderationState)
+		end
+		if record.state ~= ACTIVE and record.state ~= STATE_UNOBSERVABLE and record.state ~= "unknown" then
+			table.insert(inactive, record.assetId .. ": " .. record.state)
 		end
 	end
 
 	account(root)
-	local seen: { [string]: boolean } = { [root.assetId] = true }
+	local seen: { [string]: boolean } = { [normalizedId(rootAssetId)] = true }
 	for _, dependencyId in dependencyAssetIds do
 		local id = normalizedId(dependencyId)
-		if id ~= "" and not seen[id] then
+		if id == "" then
+			table.insert(unresolved, tostring(dependencyId) .. ": the asset id is not a positive integer")
+		elseif not seen[id] then
 			seen[id] = true
 			local record = readback(options, id)
 			table.insert(dependencies, record)
@@ -367,17 +386,23 @@ local function census(options: Options, rootAssetId: string, dependencyAssetIds:
 		ownedCount = ownedCount,
 		foreignOwned = foreignOwned,
 		moderationNotApproved = moderationNotApproved,
+		moderationUnobserved = moderationUnobserved,
+		inactive = inactive,
 		foreignOwnershipPossible = foreignPossible,
 		unresolved = unresolved,
 		privacyObservable = false,
-		closed = #foreignOwned == 0 and #moderationNotApproved == 0 and #unresolved == 0,
+		closed = #foreignOwned == 0 and #moderationNotApproved == 0 and #inactive == 0 and #unresolved == 0,
 		boundary = BOUNDARY,
 	}
 end
 
 return {
 	SOURCES = { record = RECORD_SOURCE, details = DETAILS_SOURCE },
-	UNOBSERVABLE = { privacy = PRIVACY_UNOBSERVABLE, moderation = MODERATION_UNOBSERVABLE },
+	UNOBSERVABLE = {
+		privacy = PRIVACY_UNOBSERVABLE,
+		moderation = MODERATION_UNOBSERVABLE,
+		state = STATE_UNOBSERVABLE,
+	},
 	APPROVED_STATES = APPROVED_STATES,
 	readback = readback,
 	census = census,

@@ -1,19 +1,33 @@
 --!strict
 local Wire = require "./wire"
-local function collectMounts(value: unknown, out: { string })
+local function mountOf(value: unknown): (string?, boolean)
+	if type(value) == "string" then
+		return value, false
+	end
+	local path = Wire.field(value, "optional")
+	return if type(path) == "string" then path else nil, true
+end
+
+local function collectMounts(value: unknown, out: { string }, optional: { [string]: boolean }?)
 	if type(value) ~= "table" then
 		return
 	end
 	for key, child in value do
-		if key == "$path" and type(child) == "string" then
-			table.insert(out, child)
-		else
-			collectMounts(child, out)
+		if key ~= "$path" then
+			collectMounts(child, out, optional)
+			continue
+		end
+		local path, mayBeAbsent = mountOf(child)
+		if path ~= nil then
+			table.insert(out, path)
+			if mayBeAbsent and optional ~= nil then
+				optional[path] = true
+			end
 		end
 	end
 end
 
-local function projectMounts(project: unknown, out: { string })
+local function projectMounts(project: unknown, out: { string }, optional: { [string]: boolean }?)
 	local tree = Wire.field(project, "tree")
 	local ignores = Wire.field(project, "globIgnorePaths")
 	local excludesRoot, includesChildren = false, false
@@ -30,12 +44,12 @@ local function projectMounts(project: unknown, out: { string })
 	if type(tree) == "table" and excludesRoot and includesChildren and Wire.field(tree, "$path") == "." then
 		for key, child in tree do
 			if key ~= "$path" then
-				collectMounts(child, out)
+				collectMounts(child, out, optional)
 			end
 		end
 		return
 	end
-	collectMounts(tree, out)
+	collectMounts(tree, out, optional)
 end
 local function reachable(
 	projectPath: string,
@@ -48,7 +62,8 @@ local function reachable(
 	local diagnostics: { string } = {}
 	local seen: { [string]: boolean } = { [projectPath] = true }
 	local mounts: { string } = {}
-	projectMounts(project, mounts)
+	local optional: { [string]: boolean } = {}
+	projectMounts(project, mounts, optional)
 	table.sort(mounts)
 	local function include(path: string)
 		if not seen[path] and not excluded(path) then
@@ -69,7 +84,7 @@ local function reachable(
 				include(path)
 			end
 		end
-		if not found then
+		if not found and not optional[mount] then
 			table.insert(diagnostics, ("missing project mount: %s"):format(mount))
 		end
 	end
@@ -96,8 +111,8 @@ local function replaceMount(node: unknown, path: string, replacement: string): (
 	local count = 0
 	local result: { [unknown]: unknown } = {}
 	for key, child in node do
-		if key == "$path" and child == path then
-			result[key] = replacement
+		if key == "$path" and mountOf(child) == path then
+			result[key] = if type(child) == "table" then { optional = replacement } else replacement
 			count += 1
 		else
 			local nested, changed = replaceMount(child, path, replacement)

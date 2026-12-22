@@ -297,6 +297,19 @@ local function addresses(text: string, add: (Found) -> ())
 	end
 end
 
+local function uris(text: string): ({ string }, boolean)
+	local ids: { string } = {}
+	local malformed = false
+	addresses(text, function(entry: Found)
+		if entry.kind == "computed" then
+			malformed = true
+		else
+			table.insert(ids, entry.raw)
+		end
+	end)
+	return ids, malformed
+end
+
 local function fields(text: string, syntax: Syntax, rules: Rules?, add: (Found) -> ())
 	local custom = if rules then rules.field else nil
 	local isField = custom or contentField
@@ -505,5 +518,6 @@ end
 return table.freeze {
 	classify = classify,
 	syntaxOf = syntaxOf,
+	uris = uris,
 	read = read,
 }

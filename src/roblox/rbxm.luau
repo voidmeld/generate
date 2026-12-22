@@ -1,5 +1,7 @@
 --!strict
 
+local References = require "./asset-references"
+
 local MAGIC = "<roblox!\137\255\r\n\26\n"
 local HEADER_SIZE = 32
 local ZSTD_MAGIC = "\40\181\47\253"
@@ -20,11 +22,19 @@ export type Class = {
 	instanceCount: number,
 }
 
+export type Script = {
+	className: string,
+	name: string,
+	source: string,
+}
+
 export type Document = {
 	ok: boolean,
 	classes: { Class },
 	references: { Reference },
 	assetIds: { number },
+	scripts: { Script },
+	unread: { string },
 	diagnostics: { string },
 }
 
@@ -46,6 +56,8 @@ local TYPE_STRING = 1
 local TYPE_SHARED_STRING = 28
 local TYPE_CONTENT = 34
 local CONTENT_SOURCE_URI = 2
+local EMPTY_ADDRESS = "rbxassetid://"
+local SCRIPT_CLASSES: { [string]: boolean } = { Script = true, LocalScript = true, ModuleScript = true }
 
 local CONTENT_PROPERTY_NAMES: { [string]: boolean } = {
 	MeshId = true,
@@ -201,7 +213,8 @@ local function chunks(bytes: string): { Chunk }
 	local total = buffer.len(data)
 	local out: { Chunk } = {}
 	local at = HEADER_SIZE
-	while at + 16 <= total do
+	local ended = false
+	while not ended and at + 16 <= total do
 		local name = string.gsub(buffer.readstring(data, at, 4), "%z", "")
 		local compressedLength = buffer.readu32(data, at + 4)
 		local uncompressedLength = buffer.readu32(data, at + 8)
@@ -223,9 +236,10 @@ local function chunks(bytes: string): { Chunk }
 		end
 		at += stored
 		table.insert(out, { name = name, payload = payload })
-		if name == "END" then
-			break
-		end
+		ended = name == "END"
+	end
+	if not ended then
+		error "rbxm: the file stops before its END chunk"
 	end
 	return out
 end
@@ -234,66 +248,82 @@ local function isBinary(bytes: string): boolean
 	return string.sub(bytes, 1, #MAGIC) == MAGIC
 end
 
-local function idsInUri(uri: string, property: string): { number }
+local function sharedStrings(payload: buffer, shared: { string })
+	local state = cursor(payload)
+	readU32(state)
+	for _ = 1, readU32(state) do
+		state.at += 16
+		table.insert(shared, readString(state))
+	end
+end
+
+local function idsInUri(uri: string, property: string): ({ number }, boolean)
 	local ids: { number } = {}
 	local seen: { [number]: boolean } = {}
-	local function push(raw: string?)
-		local assetId = if raw == nil then nil else tonumber(raw)
+	local found, malformed = References.uris(uri)
+	local function push(raw: string)
+		local assetId = tonumber(raw)
 		if assetId ~= nil and assetId > 0 and assetId == math.floor(assetId) and not seen[assetId] then
 			seen[assetId] = true
 			table.insert(ids, assetId)
 		end
 	end
-	for raw in string.gmatch(uri, "rbxassetid://(%d+)") do
-		push(raw)
-	end
-	for raw in string.gmatch(uri, "[Aa]sset/?%?[Ii][Dd]=(%d+)") do
+	for _, raw in found do
 		push(raw)
 	end
 	if #ids == 0 and CONTENT_PROPERTY_NAMES[property] == true and string.match(uri, "^%d+$") ~= nil then
 		push(uri)
 	end
-	return ids
+	return ids, malformed and string.lower(uri) ~= EMPTY_ADDRESS
+end
+
+local function refused(diagnostic: string): Document
+	return {
+		ok = false,
+		classes = {},
+		references = {},
+		assetIds = {},
+		scripts = {},
+		unread = {},
+		diagnostics = { diagnostic },
+	}
 end
 
 local function read(bytes: string): Document
 	local diagnostics: { string } = {}
 	if not isBinary(bytes) then
-		return {
-			ok = false,
-			classes = {},
-			references = {},
-			assetIds = {},
-			diagnostics = { "rbxm: missing binary signature" },
-		}
+		return refused "rbxm: missing binary signature"
 	end
 	local decoded, parsed = pcall(chunks, bytes)
 	if not decoded then
-		return { ok = false, classes = {}, references = {}, assetIds = {}, diagnostics = { tostring(parsed) } }
+		return refused(tostring(parsed))
 	end
 	local shared: { string } = {}
 	local classes: { [number]: Class } = {}
 	local order: { Class } = {}
 	for _, chunk in parsed do
-		if chunk.name == "SSTR" then
-			local state = cursor(chunk.payload)
-			readU32(state)
-			local count = readU32(state)
-			for _ = 1, count do
-				state.at += 16
-				table.insert(shared, readString(state))
+		local ok, failure = pcall(function()
+			if chunk.name == "SSTR" then
+				sharedStrings(chunk.payload, shared)
+			elseif chunk.name == "INST" then
+				local state = cursor(chunk.payload)
+				local classId = readI32(state)
+				local className = readString(state)
+				readU8(state)
+				local instanceCount = readI32(state)
+				local class: Class = { classId = classId, className = className, instanceCount = instanceCount }
+				classes[classId] = class
+				table.insert(order, class)
 			end
-		elseif chunk.name == "INST" then
-			local state = cursor(chunk.payload)
-			local classId = readI32(state)
-			local className = readString(state)
-			readU8(state)
-			local instanceCount = readI32(state)
-			local class: Class = { classId = classId, className = className, instanceCount = instanceCount }
-			classes[classId] = class
-			table.insert(order, class)
+		end)
+		if not ok then
+			return refused(("rbxm: chunk %s refused: %s"):format(chunk.name, tostring(failure)))
 		end
 	end
+	local names: { [number]: { string } } = {}
+	local sources: { [number]: { string } } = {}
+	local unread: { string } = {}
+	local seenUnread: { [string]: boolean } = {}
 	local references: { Reference } = {}
 	local seenReference: { [string]: boolean } = {}
 	local function push(
@@ -316,14 +346,32 @@ local function read(bytes: string): Document
 			uri = uri,
 		})
 	end
+	local function scan(value: string, className: string, property: string, kind: "content" | "shared" | "string")
+		local ids, malformed = idsInUri(value, property)
+		for _, assetId in ids do
+			push(assetId, className, property, kind, value)
+		end
+		local place = className .. "." .. property
+		if malformed and not seenUnread[place] then
+			seenUnread[place] = true
+			table.insert(unread, place)
+		end
+	end
 	for _, chunk in parsed do
 		if chunk.name ~= "PROP" then
 			continue
 		end
 		local state = cursor(chunk.payload)
-		local classId = readI32(state)
-		local property = readString(state)
-		local valueType = readU8(state)
+		local classId, property, valueType = 0, "", 0
+		local headed, unheaded = pcall(function()
+			classId = readI32(state)
+			property = readString(state)
+			valueType = readU8(state)
+		end)
+		if not headed then
+			table.insert(diagnostics, "rbxm: property header refused: " .. tostring(unheaded))
+			continue
+		end
 		local class = classes[classId]
 		if class == nil then
 			table.insert(diagnostics, ("rbxm: property %s references unknown class %d"):format(property, classId))
@@ -332,41 +380,51 @@ local function read(bytes: string): Document
 		local count = class.instanceCount
 		local ok, failure = pcall(function()
 			if valueType == TYPE_STRING then
+				local values: { string } = {}
 				for _ = 1, count do
-					local value = readString(state)
-					for _, assetId in idsInUri(value, property) do
-						push(assetId, class.className, property, "string", value)
+					table.insert(values, readString(state))
+				end
+				if property == "Name" then
+					names[classId] = values
+				end
+				if property == "Source" and SCRIPT_CLASSES[class.className] then
+					sources[classId] = values
+					for _, value in values do
+						for _, assetId in idsInUri(value, property) do
+							push(assetId, class.className, property, "string", value)
+						end
 					end
+					return
+				end
+				for _, value in values do
+					scan(value, class.className, property, "string")
 				end
 			elseif valueType == TYPE_SHARED_STRING then
 				for _, index in readInterleavedU32(state, count) do
 					local value = shared[index + 1]
-					if value ~= nil then
-						for _, assetId in idsInUri(value, property) do
-							push(assetId, class.className, property, "shared", value)
-						end
+					if value == nil then
+						error(("shared string %d is absent"):format(index))
 					end
+					scan(value, class.className, property, "shared")
 				end
 			elseif valueType == TYPE_CONTENT then
-				local sources = readInterleavedU32(state, count)
+				local origins = readInterleavedU32(state, count)
 				local uriCount = readU32(state)
 				local uris = createStrings(uriCount)
 				for _ = 1, uriCount do
 					table.insert(uris, readString(state))
 				end
 				local consumed = 0
-				for _, source in sources do
-					if source ~= CONTENT_SOURCE_URI then
+				for _, origin in origins do
+					if origin ~= CONTENT_SOURCE_URI then
 						continue
 					end
 					consumed += 1
 					local uri = uris[consumed]
 					if uri == nil then
-						continue
+						error(("content uri %d is absent"):format(consumed))
 					end
-					for _, assetId in idsInUri(uri, property) do
-						push(assetId, class.className, property, "content", uri)
-					end
+					scan(uri, class.className, property, "content")
 				end
 			end
 		end)
@@ -377,6 +435,18 @@ local function read(bytes: string): Document
 			)
 		end
 	end
+	local scripts: { Script } = {}
+	for _, class in order do
+		local held, named = sources[class.classId], names[class.classId]
+		if held == nil then
+			continue
+		end
+		for index, source in held do
+			local name = if named == nil then "" else named[index] or ""
+			table.insert(scripts, { className = class.className, name = name, source = source })
+		end
+	end
+	table.sort(unread)
 	table.sort(order, function(a: Class, b: Class): boolean
 		return a.className < b.className
 	end)
@@ -403,18 +473,13 @@ local function read(bytes: string): Document
 		classes = order,
 		references = references,
 		assetIds = assetIds,
+		scripts = scripts,
+		unread = unread,
 		diagnostics = diagnostics,
 	}
 end
 
-local function instances(bytes: string): Tree
-	if not isBinary(bytes) then
-		return { ok = false, instances = {}, diagnostics = { "rbxm: missing binary signature" } }
-	end
-	local decoded, parsed = pcall(chunks, bytes)
-	if not decoded then
-		return { ok = false, instances = {}, diagnostics = { tostring(parsed) } }
-	end
+local function readTree(parsed: { Chunk }): Tree
 	local diagnostics: { string } = {}
 	local shared: { string } = {}
 	local referentsByClass: { [number]: { number } } = {}
@@ -422,13 +487,7 @@ local function instances(bytes: string): Tree
 	local order: { Instance } = {}
 	for _, chunk in parsed do
 		if chunk.name == "SSTR" then
-			local state = cursor(chunk.payload)
-			readU32(state)
-			local count = readU32(state)
-			for _ = 1, count do
-				state.at += 16
-				table.insert(shared, readString(state))
-			end
+			sharedStrings(chunk.payload, shared)
 		elseif chunk.name == "INST" then
 			local state = cursor(chunk.payload)
 			local classId = readI32(state)
@@ -524,6 +583,19 @@ local function instances(bytes: string): Tree
 	end)
 	table.sort(diagnostics)
 	return { ok = #diagnostics == 0, instances = order, diagnostics = diagnostics }
+end
+
+local function instances(bytes: string): Tree
+	if not isBinary(bytes) then
+		return { ok = false, instances = {}, diagnostics = { "rbxm: missing binary signature" } }
+	end
+	local ok, result = pcall(function(): Tree
+		return readTree(chunks(bytes))
+	end)
+	if not ok then
+		return { ok = false, instances = {}, diagnostics = { tostring(result) } }
+	end
+	return result
 end
 
 local function instancePath(tree: Tree, referent: number): string

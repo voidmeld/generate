@@ -433,6 +433,38 @@ describe("asset closure check", function()
 		expect(report.assetIds):toEqual { "1001", "1002" }
 	end)
 
+	it("reads a resolved address by the rules the scan uses", function()
+		local world = cloud()
+		local resolved: { [string]: string } = {
+			["town.map"] = "https://www.example.test/asset?id=1002.5",
+			["town.door"] = "HTTPS://www.example.test/Asset/?version=2&ID=1003",
+		}
+		local report = Closure.run({ files = { ["src/ui.luau"] = SOURCE } }, {
+			readback = world.options,
+			resolved = resolved,
+		})
+		expect(report.assetIds):toEqual { "1001", "1003" }
+		expect(report.unverifiable):toEqual { "town.map: https://www.example.test/asset?id=1002.5" }
+	end)
+
+	it("names what the readback could not observe", function()
+		local world = cloud()
+		local options = world.options
+		options.send = function(): Roblox.CloudResponse
+			return { ok = false, status = 403, body = "" }
+		end
+		options.sendPublic = function(request: Roblox.CloudRequest): Roblox.CloudResponse
+			return { ok = true, status = 200, body = assert(string.match(request.url, "/(%d+)/details$")) }
+		end
+		options.decode = function(body: string): unknown
+			return { AssetId = tonumber(body), Creator = { CreatorType = "Group", CreatorTargetId = 77 } }
+		end
+		local report = Closure.run({ files = { ["a.luau"] = "local icon = '" .. uri(1001) .. "'" } }, {
+			readback = options,
+		})
+		expect(report.unobserved):toEqual { "moderation: 1001" }
+	end)
+
 	it("stays open when nothing was scanned or no permission was checked", function()
 		local world = cloud()
 		local unchecked = Closure.run({ files = { ["src/ui.luau"] = "return '" .. uri(1001) .. "'" } }, {
