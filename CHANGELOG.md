@@ -3,7 +3,7 @@
 Generate follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
-## Unreleased
+## 0.17.0
 
 - `Roblox.deliveryStore.files { root, json, fs }` keeps delivery records in files, one new file for each change. Pass Lute's `@std/fs` as `fs`; Generate creates each file exclusively. An edited, damaged or missing file stops the delivery before anything is sent.
 - `Roblox.delivery.reconcile(config, options?)` settles every record of `config.store` after a crash. It reads the service, asks `options.resolve` about an upload without a known outcome, never sends a create, and calls a record approved only when the record holds the complete evidence.
