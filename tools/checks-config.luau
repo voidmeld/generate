@@ -158,10 +158,9 @@ local function writeRequested(): boolean
 	return write
 end
 
-config.comments.write = if string.match(process.args[1], "check%-code%-comments%.luau$")
-	then writeRequested()
-	else false
-if string.match(process.args[1], "check%-test%-manifest%.luau$") then
+local entry = process.args[1] or ""
+config.comments.write = if string.match(entry, "check%-code%-comments%.luau$") then writeRequested() else false
+if string.match(entry, "check%-test%-manifest%.luau$") then
 	config.manifest.write = writeRequested()
 	config.manifest.entries = if config.manifest.write then nil else require "./test-manifest"
 	config.manifest.format = function(path)

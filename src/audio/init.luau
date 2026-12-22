@@ -38,7 +38,7 @@ local SILENCE_DBFS = -120
 local WAVE_PCM = 1
 local WAVE_FLOAT = 3
 local WAVE_EXTENSIBLE = 0xFFFE
-local UNKNOWN_LENGTH = 0xFFFFFFFF
+local STREAMED_LENGTH = 0x7FFFF000
 
 local function rounded(value: number): number
 	return math.floor(value * 1000000 + 0.5) / 1000000
@@ -120,7 +120,7 @@ local function wavSamples(bytes: string, data: buffer): (Samples?, string)
 			if layout == nil then
 				return nil, "the WAVE file has no format chunk before its data"
 			end
-			local declared = length ~= UNKNOWN_LENGTH
+			local declared = length < STREAMED_LENGTH
 			if declared and body + length > size then
 				return nil, ("the WAVE data chunk declares %d bytes and the file holds %d"):format(length, size - body)
 			end

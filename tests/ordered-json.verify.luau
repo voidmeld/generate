@@ -22,7 +22,9 @@ describe("ordered JSON documents", function()
 		expect(Json.value({ "x" }, 1)):toEqual '[\n    "x"\n  ]'
 		local cyclic: { [string]: unknown } = {}
 		cyclic.self = cyclic
-		for _, refused in { cyclic, { 1, nil, 3 }, { 1, named = 2 }, { run = print }, { [true] = 1 }, { 0 / 0 } } do
+		for _, refused in
+			{ cyclic, { 1, nil, 3 }, { 1, named = 2 }, { run = print }, { [true] = 1 }, { math.huge - math.huge } }
+		do
 			expect((pcall(Json.value, refused, nil))):toEqual(false)
 		end
 	end)

@@ -133,7 +133,7 @@ describe("Audio.measure", function()
 		expect(assert(measured(wave(1, 1, 8000, 8, string.char(255, 0, 1, 254))).loudness).fullScaleSamples):toBe(3)
 		local deep = wave(1, 1, 8000, 24, "\255\255\127" .. "\0\0\128" .. "\254\255\127")
 		expect(assert(measured(deep).loudness).fullScaleSamples):toBe(2)
-		expect(refusal(wave(3, 1, 8000, 32, string.pack("<ff", 0.5, 0 / 0)))):toContain "not a finite number"
+		expect(refusal(wave(3, 1, 8000, 32, string.pack("<ff", 0.5, math.huge - math.huge)))):toContain "not a finite number"
 		expect(refusal(wave(3, 1, 8000, 64, string.pack("<d", math.huge)))):toContain "not a finite number"
 	end)
 
@@ -261,10 +261,12 @@ describe("Audio.measure", function()
 	end)
 
 	it("names the length as unmeasured when the file does not declare one", function()
-		local streamed = string.gsub(wave(1, 1, 8000, 16, string.rep("\0\0", 800)), "data....", "data\255\255\255\255")
-		local measurement = measured(streamed)
-		expect(measurement.frames):toBe(800)
-		expect(measurement.unmeasured):toEqual { "length" }
+		local whole = wave(1, 1, 8000, 16, string.rep("\0\0", 800))
+		for _, placeholder in { 0xFFFFFFFF, 0x7FFFF000, 0x7FFFFFFF } do
+			local measurement = measured((string.gsub(whole, "data....", "data" .. string.pack("<I4", placeholder))))
+			expect(measurement.frames):toBe(800)
+			expect(measurement.unmeasured):toEqual { "length" }
+		end
 		expect(measured(mpegFrames(3)).unmeasured):toEqual { "loudness", "length" }
 		local uneven = measured(wave(1, 2, 8000, 16, "\0\0\0\0\0\0"))
 		expect({ uneven.frames, uneven.skippedBytes }):toEqual { 1, 2 }

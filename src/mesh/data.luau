@@ -31,10 +31,10 @@ local function emit(primitives: { Glb.Geometry }): string
 	for _, primitive in primitives do
 		table.insert(lines, "\t{")
 		if primitive.color then
-			table.insert(lines, `\t\tcolor = \{ {row(primitive.color)} \},`)
+			table.insert(lines, ("\t\tcolor = { %s },"):format(row(primitive.color)))
 		end
-		table.insert(lines, `\t\tpositions = \{ {row(primitive.positions)} \},`)
-		table.insert(lines, `\t\tindices = \{ {row(primitive.indices)} \},`)
+		table.insert(lines, ("\t\tpositions = { %s },"):format(row(primitive.positions)))
+		table.insert(lines, ("\t\tindices = { %s },"):format(row(primitive.indices)))
 		table.insert(lines, "\t},")
 	end
 	table.insert(lines, "}")
