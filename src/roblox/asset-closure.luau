@@ -38,7 +38,6 @@ export type Report = {
 	unverifiable: { string },
 	census: AssetReadback.Census?,
 	permissions: Holds.Report?,
-	unobserved: { string },
 	open: { string },
 	closed: boolean,
 }
@@ -123,6 +122,15 @@ local function scan(files: { [string]: string }, options: ScanOptions?): Scan
 			for _, script in document.scripts do
 				local name = string.gsub(script.name, "[%c/]", "_")
 				readText(("%s/%s.luau"):format(path, name), script.source)
+			end
+			for _, reference in document.semantics do
+				record {
+					path = path,
+					line = 0,
+					kind = "semantic",
+					semanticId = reference.semanticId,
+					text = reference.className .. "." .. reference.property,
+				}
 			end
 			for _, reference in document.references do
 				if reference.property == "Source" and scriptClass[reference.className] then
@@ -269,12 +277,6 @@ local function check(options: CheckOptions, scanned: Scan): Report
 		end
 	end
 	table.sort(open)
-	local unobserved: { string } = {}
-	if census ~= nil then
-		for _, assetId in census.moderationUnobserved do
-			table.insert(unobserved, "moderation: " .. assetId)
-		end
-	end
 	return {
 		contract = CONTRACT,
 		assetIds = ids,
@@ -283,7 +285,6 @@ local function check(options: CheckOptions, scanned: Scan): Report
 		unverifiable = unverifiable,
 		census = census,
 		permissions = permissions,
-		unobserved = unobserved,
 		open = open,
 		closed = #open == 0,
 	}

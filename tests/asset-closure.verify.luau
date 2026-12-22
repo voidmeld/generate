@@ -118,7 +118,7 @@ describe("asset closure scan", function()
 			"25 call 1016",
 			"26 field 1017",
 		}
-		expect(computed):toEqual { "src/ui.luau:11" }
+		expect(computed):toEqual { "src/ui.luau:11", "src/ui.luau:14", "src/ui.luau:22" }
 		expect(found[1].text):toBe(uri(1001))
 		expect(found[1].path):toBe "src/ui.luau"
 	end)
@@ -149,7 +149,7 @@ describe("asset closure scan", function()
 		expect(scanned.semanticIds):toEqual { "town.door-2", "town.map" }
 		expect(scanned.scanned):toEqual { "data/catalog.json", "models/sign.rbxmx", "src/ui.luau" }
 		expect(scanned.skipped):toEqual { "notes/readme.md" }
-		expect(scanned.computed):toEqual { "src/ui.luau:11" }
+		expect(scanned.computed):toEqual { "src/ui.luau:11", "src/ui.luau:14", "src/ui.luau:22" }
 		expect(scanned.diagnostics):toEqual { "src/ui.luau:14: asset id out of range: 99999999999999999999" }
 		expect(Closure.scan({ ["a.luau"] = "local x = " .. '"' .. uri(20) .. uri(100) .. '"' }).assetIds):toEqual {
 			"20",
@@ -191,38 +191,50 @@ describe("asset closure numbers", function()
 		return out
 	end
 
-	it("reads no asset ID from a decimal, exponent, hex number, hash, date or key", function()
-		for _, value in
-			{
-				"0.4611330032348633",
-				"4611330032348633.5",
-				"12345678.",
-				"1e15",
-				"12345678e3",
-				"1.5E+12",
-				"0x4611330032",
-				"0b1011",
-				'"12345678abcdef"',
-				'"12345678-9abc-4def-8123-456789abcdef"',
-				'"2026-12-21T09:30:00Z"',
-				'"12345678.25"',
-				'"1234 5678"',
-				'"123_456"',
-				"-12345678",
-			}
-		do
-			for _, name in { "assetId", "meshId", "texture_id", "modelId" } do
-				expect(read("a.luau", ("local row = { %s = %s }"):format(name, value))):toEqual {}
-				expect(read("a.luau", ('local row = { ["%s"] = %s }'):format(name, value))):toEqual {}
-				expect(read("a.luau", ("local %s: number = %s"):format(name, value))):toEqual {}
-				expect(read("a.json", ('{ "%s": %s }'):format(name, value))):toEqual {}
+	it(
+		"reports a decimal, exponent, hex number, hash, date or key in an ID field and never reads part of it",
+		function()
+			for _, value in
+				{
+					"0.4611330032348633",
+					"4611330032348633.5",
+					"12345678.",
+					"1e15",
+					"12345678e3",
+					"1.5E+12",
+					"0x4611330032",
+					"0b1011",
+					'"12345678abcdef"',
+					'"12345678-9abc-4def-8123-456789abcdef"',
+					'"2026-12-21T09:30:00Z"',
+					'"12345678.25"',
+					'"1234 5678"',
+					'"123_456"',
+					"-12345678",
+				}
+			do
+				for _, name in { "assetId", "meshId", "texture_id", "modelId" } do
+					expect(read("a.luau", ("local row = { %s = %s }"):format(name, value))):toEqual {
+						"computed a.luau:1",
+					}
+					expect(read("a.luau", ('local row = { ["%s"] = %s }'):format(name, value))):toEqual {
+						"computed a.luau:1",
+					}
+					expect(read("a.luau", ("local %s: number = %s"):format(name, value))):toEqual { "computed a.luau:1" }
+					expect(read("a.json", ('{ "%s": %s }'):format(name, value))):toEqual { "computed a.json:1" }
+				end
+				local quoted = string.sub(value, 1, 1) == '"'
+				expect(read("a.luau", ("LoadAsset(%s)"):format(value))):toEqual(
+					if quoted then {} else { "computed a.luau:1" }
+				)
+				expect(read("a.luau", ("local row = { size = %s, tag = %s }"):format(value, value))):toEqual {}
+				expect(read("a.json", ('{ "size": %s, "assetKey": %s }'):format(value, value))):toEqual {}
 			end
-			expect(read("a.luau", ("LoadAsset(%s)"):format(value))):toEqual {}
+			local table = "local M = { extents = { 0.4611330032348633, 1.9282467365264893 }, { 0.579271674156189 } }"
+			expect(read("a.luau", table .. "\nlocal t = { assetKey = 1700000000, updated = 1766307600 }")):toEqual {}
+			expect(read("a.json", '{ "extents": [0.4611330032348633, 1.9e10], "updatedAt": 1766307600 }')):toEqual {}
 		end
-		local table = "local M = { extents = { 0.4611330032348633, 1.9282467365264893 }, { 0.579271674156189 } }"
-		expect(read("a.luau", table .. "\nlocal t = { assetKey = 1700000000, updated = 1766307600 }")):toEqual {}
-		expect(read("a.json", '{ "extents": [0.4611330032348633, 1.9e10], "updatedAt": 1766307600 }')):toEqual {}
-	end)
+	)
 
 	it("reads the whole number beside such values", function()
 		local mixed = "{ scale = 0.4611330032348633, meshId = 4611330032, size = 1e3, textureId = '77' }"
@@ -249,6 +261,77 @@ describe("asset closure numbers", function()
 			}
 		do
 			expect(read("a.luau", source)):toEqual { "computed a.luau:1" }
+		end
+	end)
+
+	it("reads every address in one unbroken run of text", function()
+		local web = "https://www.example.com/asset/?id="
+		local thumbnail = "rbxthumb:" .. "//type=Asset&id="
+		for _, gap in { ",", ";", "|", "" } do
+			local run = web .. "91" .. gap .. web .. "92" .. gap .. URI .. "93" .. gap .. thumbnail .. "94"
+			expect(read("a.json", ('{ "icons": "%s" }'):format(run))):toEqual { "93", "91", "92", "94" }
+		end
+		expect(read("a.csv", ("on,off\n%s95,%s96"):format(web, web))):toEqual { "95", "96" }
+		local avatar = "rbxthumb:" .. "//type=Avatar&id=5," .. thumbnail .. "97"
+		expect(read("a.luau", "return '" .. avatar .. "'")):toEqual { "97" }
+		expect(read("a.luau", "return '" .. URI .. "98, 99'")):toEqual { "98", "computed a.luau:1" }
+	end)
+
+	it("reads or reports every value of a field that names an ID", function()
+		for value, expected in
+			{
+				["if small then 41 else 42"] = "computed",
+				["given or 41"] = "computed",
+				["(41)"] = "computed",
+				["tonumber('41')"] = "computed",
+				["'41' .. suffix"] = "computed",
+				["'sign'"] = "computed",
+				["`{given}`"] = "computed",
+				["{ sign = 41 }"] = "computed",
+				["`41`"] = "41",
+				["[[41]]"] = "41",
+				["\n\t41"] = "41",
+				["{ 41, '42' }"] = "41 42",
+				["{ '" .. URI .. "41' }"] = "41",
+				["'asset:town.sign'"] = "town.sign",
+				["{ meshId = 41 }"] = "41",
+			}
+		do
+			local source = "return { imageId = " .. value .. " }"
+			local actual = table.concat(read("a.luau", source), " ")
+			expect(source .. ": " .. string.gsub(actual, "computed a%.luau:%d", "computed")):toBe(
+				source .. ": " .. expected
+			)
+		end
+		for _, value in
+			{ "nil", "other", "''", "0", "'rbxasset:" .. "//a.png'", "find(5, other)", "{}", "other[5]", "other or 0" }
+		do
+			expect(read("a.luau", "return { imageId = " .. value .. ", size = 5 }")):toEqual {}
+		end
+		expect(read("a.luau", "return { imageId = 'ImageId' }")):toEqual {}
+		expect(read("a.luau", "type ImageId = 'small' | 'large'")):toEqual {}
+		expect(read("a.luau", "send('/items?imageId=' .. other .. '&n=5')")):toEqual {}
+	end)
+
+	it("reads a field however it is spelled", function()
+		for _, source in
+			{
+				"local SIGN_IMAGE_ID: string | number = 41",
+				"local signImageId: { value: Id<number> } | number =\n\t41",
+				"sign['image-id'] = 41",
+				"sign:SetAttribute('ImageId', 41)",
+				"local count, IMAGE_ID = 5, 41",
+				"local IMAGE_ID, count = 41, 5",
+				"local imageId2 = 41",
+				"local note = 'a\\z\n  -- b' sign.imageId = 41",
+			}
+		do
+			expect({ source, unpack(read("a.luau", source)) }):toEqual { source, "41" }
+		end
+		expect(read("a.luau", "local ok, imageId = pcall(find)\nlocal n = 5")):toEqual {}
+		expect(read("a.luau", "sign.imageId ..= '41'")):toEqual { "computed a.luau:1" }
+		for _, source in { '{ "ui.image id": 41 }', '{ "text": "{\\"imageId\\":\\"41\\"}" }', '{ "imageIds": [41] }' } do
+			expect({ source, unpack(read("a.json", source)) }):toEqual { source, "41" }
 		end
 	end)
 
@@ -355,6 +438,97 @@ describe("asset closure files", function()
 			end,
 		})
 		expect(custom.assetIds):toEqual { "900004" }
+	end)
+
+	it("reads or reports each cell under a heading that names an asset ID", function()
+		local function read(path: string, text: string): string
+			local out: { string } = {}
+			local found, computed = Closure.references(path, text)
+			for _, reference in found do
+				table.insert(out, assert(reference.assetId))
+			end
+			return table.concat(out, " ") .. string.rep("?", #computed)
+		end
+		expect(read("a.csv", "\239\187\191AssetId,name\r\n61,sign\r\n62,bell\r\n")):toBe "61 62"
+		for _, lead in { "\n", " ,\n", "sep=,\n", "# exported\n", '"sep=,"\r\n\r\n' } do
+			expect(read("a.csv", lead .. "name,Asset ID\nsign,61")):toBe "61"
+		end
+		for _, table in { "sep=;\nname;Asset ID\nsign;61", "Name, note;Asset ID\nsign;61", "name|Asset IDs\nsign|61" } do
+			expect(read("a.csv", table)):toBe "61"
+		end
+		expect(read("a.csv", 'name,"Asset, ID"\nsign,61')):toBe "61"
+		expect(read("a.csv", "name,assetId:number,mesh id (old)\nsign,61,62")):toBe "61 62"
+		for _, cell in { "1.40693E+14", "61.0", '"61,62"', "61;62", "'61", '="61"', "0x3D", "pending" } do
+			expect({ cell, read("a.csv", "name,AssetId\nsign," .. cell) }):toEqual { cell, "?" }
+		end
+		for _, cell in { "", "0", "nil", "none" } do
+			expect({ cell, read("a.csv", "name,AssetId\nsign," .. cell) }):toEqual { cell, "" }
+		end
+		expect(read("a.csv", "Signs of the town\nname,AssetId\nsign,61")):toBe "?"
+		expect(read("a.csv", "key,value\nassetId,61\nname,sign")):toBe "?"
+		expect(read("a.csv", "field,kind\nassetId,number\nname,text")):toBe ""
+	end)
+
+	it("reads or reports each configuration value", function()
+		local cases: { [string]: string } = {
+			["'soundId': 71"] = "71",
+			["sound-id: 71 # old"] = "71",
+			["soundIds: [71, 72]"] = "71 72",
+			["soundId:\n  - 71\n  - '72'"] = "71 72",
+			["{ soundId: 71, size: 5 }"] = "71",
+			["{ icon: asset:town.map}"] = "town.map",
+			["soundId: !!int 71"] = "?",
+			["soundId: 71, 72"] = "71?",
+			["soundId: 2026-12-21"] = "?",
+			["icon: asset:town/map"] = "?",
+			["soundId:"] = "",
+			["soundId: ~\nsize: 5"] = "",
+		}
+		for source, expected in cases do
+			local out: { string } = {}
+			local found, computed = Closure.references("a.yaml", source)
+			for _, reference in found do
+				table.insert(out, assert(reference.assetId or reference.semanticId))
+			end
+			expect({ source, table.concat(out, " ") .. string.rep("?", #computed) }):toEqual { source, expected }
+		end
+	end)
+
+	it("reads the properties and the scripts of an XML model", function()
+		local model = table.concat({
+			'<int64 name="MeshId">81</int64><int64 name="SourceAssetId">-1</int64>',
+			'<Content name="Texture"><url>82</url></Content><Content name="Image"><null></null></Content>',
+			'<string name="Value">{&quot;assetId&quot;:83}</string><string name="Icon">asset:town.sign</string>',
+			'<string name="Source">local note = &quot;it&apos;s&quot; -- MeshId = 5',
+			"S:LoadAsset(84)</string>",
+			'<ProtectedString name="Source"><![CDATA[-- MeshId = 5',
+			"S:LoadAsset(85)]]></ProtectedString>",
+			'<Content name="SoundId"><url>86 </url></Content><string name="AssetId">8.7E+3</string>',
+		}, "\n")
+		local found, computed = Closure.references("a.rbxmx", model)
+		local out: { string } = {}
+		for _, reference in found do
+			table.insert(out, reference.line .. " " .. assert(reference.assetId or reference.semanticId))
+		end
+		expect(out):toEqual { "1 81", "2 82", "3 83", "3 town.sign", "5 84", "7 85", "8 86" }
+		expect(computed):toEqual { "a.rbxmx:8" }
+	end)
+
+	it("applies a custom call rule to a file that never says asset", function()
+		local scanned = Closure.scan({ ["a.luau"] = "return fetch(91)" }, {
+			call = function(name)
+				return name == "fetch"
+			end,
+		})
+		expect(scanned.assetIds):toEqual { "91" }
+	end)
+
+	it("reports a call that passes a number the scan cannot place", function()
+		local source = "S:LoadAsset(91, 2)\nOwnsAsset(player, 92)\nfetchAsset(id, { 5 }, find(5))\nLoadAsset('93')"
+		local found, computed = Closure.references("a.luau", source)
+		expect(#found):toBe(1)
+		expect(found[1].assetId):toBe "93"
+		expect(computed):toEqual { "a.luau:1", "a.luau:2" }
 	end)
 
 	it("gives the file filter the path and the bytes", function()
@@ -485,7 +659,7 @@ describe("asset closure check", function()
 		local report = Closure.run({ files = { ["a.luau"] = "local icon = '" .. uri(1001) .. "'" } }, {
 			readback = options,
 		})
-		expect(report.unobserved):toEqual { "moderation: 1001" }
+		expect(assert(report.census).moderationUnobserved):toEqual { "1001" }
 	end)
 
 	it("stays open when nothing was scanned or no permission was checked", function()
@@ -524,6 +698,26 @@ describe("asset closure check", function()
 			{ readback = world.options, universeId = FIXTURE_UNIVERSE, holds = { read = print } }
 		expect((Test.protectedCall(Closure.run, files, sourceless))):toBe(false)
 		expect(#world.read):toBe(reads)
+	end)
+
+	it("stays open for an asset that is not active or whose record does not say", function()
+		local states: { [string]: string } = { Archived = "1001: Archived", [""] = "1001: unknown" }
+		for state, entry in states do
+			local world = cloud { ["1001"] = { state = if state == "" then false else state } }
+			local report = Closure.run({ files = { ["a.luau"] = "return '" .. uri(1001) .. "'" } }, {
+				readback = world.options,
+				universeId = "4242",
+				holds = {
+					source = "fixture-observer",
+					read = function(): unknown
+						return { ["1001"] = "held" }
+					end,
+				},
+			})
+			expect(report.closed):toBe(false)
+			expect(report.open):toEqual { "asset not active: " .. entry }
+			expect(assert(report.census).closed):toBe(false)
+		end
 	end)
 
 	it("reads nothing for a closure without assets and refuses a reader without a universe", function()

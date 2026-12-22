@@ -1,6 +1,7 @@
 --!strict
 
 return table.freeze {
+	"tests/asset-closure-history.verify.luau",
 	"tests/asset-closure.verify.luau",
 	"tests/asset-lane.lute.verify.luau",
 	"tests/audio.verify.luau",

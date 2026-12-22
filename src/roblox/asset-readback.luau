@@ -358,7 +358,8 @@ local function census(options: Options, rootAssetId: string, dependencyAssetIds:
 		elseif APPROVED_STATES[record.moderationState] ~= true then
 			table.insert(moderationNotApproved, record.assetId .. ": " .. record.moderationState)
 		end
-		if record.state ~= ACTIVE and record.state ~= STATE_UNOBSERVABLE and record.state ~= "unknown" then
+		local unread = record.state == "unknown" and record.diagnostic ~= ""
+		if record.state ~= ACTIVE and record.state ~= STATE_UNOBSERVABLE and not unread then
 			table.insert(inactive, record.assetId .. ": " .. record.state)
 		end
 	end

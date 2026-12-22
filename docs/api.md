@@ -341,6 +341,7 @@ Public types (definitions in [package source](../src/roblox/init.luau)):
 - `Roblox.RbxmInstance`
 - `Roblox.RbxmReference`
 - `Roblox.RbxmScript`
+- `Roblox.RbxmSemantic`
 - `Roblox.RbxmTree`
 - `Roblox.PermissionRequest`
 - `Roblox.PermissionRequestResult`
@@ -987,24 +988,31 @@ Readback retries only HTTP 429 and 503, within `maxRetries`. A rate-limit reset 
 | Files | Reader |
 | --- | --- |
 | `.luau`, `.lua` | Text, with line and block comments removed first. Strings, including long strings, are kept. |
-| `.json`, `.jsonc`, `.rbxmx`, `.rbxlx` | Text as written. |
-| `.toml`, `.yaml`, `.yml`, `.csv`, `.tsv`, `.txt` | Text as written, where a field and a semantic ID may stand without quotes. In `.csv` and `.tsv`, a whole number under a column heading that names an ID is also a `field`. |
+| `.json`, `.jsonc` | Text as written, including JSON held in a string. |
+| `.rbxmx`, `.rbxlx` | Text as written. A property is a field with the name of the property, and each script is read as Luau. |
+| `.toml`, `.yaml`, `.yml`, `.txt` | Text as written, where a field and a semantic ID may stand without quotes. |
+| `.csv`, `.tsv` | Text as written. Each cell under a heading that names an ID is a field. The heading is the first line that is not blank, a `sep=` line or a comment that starts with `#`. |
 | `.rbxm`, `.rbxl` | `Roblox.rbxm.read`; a file it cannot read adds a diagnostic. Each script inside is read as Luau and named `<model path>/<script name>.luau`. |
 | Anything else | Listed in `skipped`. |
 
-A text file without any asset text is passed over before it is read closely, and it still counts as `scanned`. That test only skips a file in which no rule below could match, so it cannot hide a reference.
+A text file that never names an asset, a mesh, a sound or the like is passed over before it is read closely, and it still counts as `scanned`. That test only skips a file in which no rule below could match, so it cannot hide a reference.
 
 It reports five kinds of `AssetClosureReference`, each with `path`, `line`, `kind` and `text`:
 
 - `uri`: a literal asset URI, an `asset/?id=` web address, or a thumbnail address whose `type` is `Asset`. A thumbnail of a user, group or other type is not an asset reference.
-- `field`: a whole number assigned to a field whose name ends in asset, mesh, texture, animation, sound, image, model or cage ID. It reads `name = 123`, `name: number = 123`, `["name"] = 123` and `"name": 123`, with or without quotes around the number and with `_` digit separators outside quotes.
-- `call`: a whole number passed as the only argument of a function whose name ends in `Asset`, `AssetAsync` or `AssetId`, such as `LoadAsset(123)`. Luau files only. A call inside the braces of an interpolated string is read; a function declaration and the text of any string are not.
-- `semantic`: a quoted `asset:<semantic-id>`. A semantic ID starts with a letter or digit and continues with letters, digits, `.`, `_`, `-` and `:`. It does not end in a colon.
-- `instance`: a content property of a binary model, with `line` zero.
+- `field`: a whole number in a field that names an ID. Such a name ends in asset, mesh, texture, animation, sound, image, model or cage ID; a plural, a trailing number and separators such as `-` are allowed. The value may be typed, quoted, or a list of whole numbers.
+- `call`: a whole number passed as the only argument of a function whose name ends in `Asset`, `AssetAsync` or `AssetId`, such as `LoadAsset(123)`. Luau only. A call inside the braces of an interpolated string is read; a function declaration and the text of any string are not.
+- `semantic`: a whole string `asset:<semantic-id>`. A semantic ID starts with a letter or digit and continues with letters, digits, `.`, `_`, `-` and `:`. It does not end in a colon.
+- `instance`: a content or ID property of a binary model, with `line` zero. `SourceAssetId` records where an instance came from, so it is not a reference.
 
-The number must be the whole value. The scan never takes an ID from part of a decimal, an exponent, a hexadecimal number, a hash, a date or an arithmetic expression.
+The scan reads a value or reports it. Where a field, a column or a property names an ID, a value that is not a whole ID goes to `computed`:
 
-The `AssetClosureScan` has sorted unique `assetIds` and `semanticIds`, every reference, `computed`, `diagnostics`, `scanned` and `skipped`. `computed` lists each `path:line` where an asset URI, an asset query or `asset:` is followed by something other than an ID, and each `path: Class.Property` of a binary model that holds such an address. The address is assembled at run time or malformed, so the scan cannot name its asset. `diagnostics` lists each unreadable model and each `path:line` whose ID is 2^53 or more, which no record can hold exactly. Zero is ignored.
+- a decimal, an exponent such as `1.40693E+14`, a hexadecimal or negative number, a date, a hash, a word, or several numbers in one string;
+- an expression or a table with a number that the scan cannot place, such as `given or 123`.
+
+Zero, `nil`, an empty value, an engine file and the name of another ID field hold no asset. A variable or a call is not reported; the literal behind it is read where it is written, if that place names an ID. Elsewhere a number is only a number, and the scan never takes an ID from part of a longer value.
+
+The `AssetClosureScan` has sorted unique `assetIds` and `semanticIds`, every reference, `computed`, `diagnostics`, `scanned` and `skipped`. `computed` lists each `path:line`, and each `path: Class.Property` of a binary model, where the scan found an asset but could not name it. Besides the values above, that is an address or an `asset:` text which is assembled at run time or malformed, and an asset call with a number among several arguments. `diagnostics` lists each unreadable model and each `path:line` whose ID is 2^53 or more, which no record can hold exactly.
 
 `options.include(path, bytes)` selects the files to read, for example the paths from `Roblox.projectMounts.reachable`. A refused file is listed in `skipped`. `options.field(name)` replaces the rule that decides which field names hold IDs, and `options.call(name)` the rule for function names. `Roblox.assetClosure.references` returns the references, the computed places and the diagnostics of one source.
 
@@ -1017,7 +1025,7 @@ The `AssetClosureScan` has sorted unique `assetIds` and `semanticIds`, every ref
 3. `Roblox.assetReadback.census` reads every asset through `options.readback`.
 4. With `options.holds` and `options.universeId`, `Roblox.permissionHolds.verify` checks what the universe may use. An unusable reader or universe raises before any read, and so does a `universeId` given without a reader that is not a positive whole number below 2^53.
 
-The `AssetClosureReport` has `assetIds`, the `scan`, `coverage`, `unverifiable`, the `census` and `permissions` when assets exist, `unobserved`, `open` and `closed`. `unobserved` lists facts that no reader could see, such as the moderation of an asset whose record is refused; they do not open the closure. `closed` is `true` only when `open` is empty. A closure with assets never closes without `options.holds`, because nothing then shows that the universe may use them. `open` lists every reason the closure is not proven, sorted:
+The `AssetClosureReport` has `assetIds`, the `scan`, `coverage`, `unverifiable`, the `census` and `permissions` when assets exist, `open` and `closed`. An asset in `census.moderationUnobserved` does not open the closure, so check that list too. `closed` is `true` only when `open` is empty. A closure with assets never closes without `options.holds`, because nothing then shows that the universe may use them. `open` lists every reason the closure is not proven, sorted:
 
 - a scan that read no file, a scan diagnostic, a diagnostic of the captured snapshot or a computed address;
 - an unresolved semantic ID or an address without an asset ID;
@@ -1033,11 +1041,13 @@ local report = Roblox.assetClosure.run(snapshot, {
 	holds = { source = "studio-load-probe", read = readUniversePermissions },
 })
 assert(report.closed, table.concat(report.open, "\n"))
+local unseen = if report.census then report.census.moderationUnobserved else {}
+assert(#unseen == 0, "nobody saw the moderation of " .. table.concat(unseen, ", "))
 ```
 
 `run` also reads `snapshot.diagnostics`, so a mount that the capture could not read keeps the closure open; `check` with a scan of `snapshot.files` does not.
 
-The scan is lexical. It does not evaluate code. It does not find an ID that arrives from a variable, a table of IDs keyed by other names, a remote value or a model loaded at run time. It also misses a literal number passed with other arguments, or to a function with another name, unless `options.call` names that function. A closed report covers the references the scan can read; it does not prove that the running universe loads nothing else.
+The scan is lexical. It does not evaluate code. It does not find an ID that arrives from a remote value or a model loaded at run time. Nor does it find a number whose variable, field, property or function has a name that says nothing about an asset ID, unless `options.field` or `options.call` accepts that name. A closed report covers the references the scan can read; it does not prove that the running universe loads nothing else.
 
 ### Asset audit
 
@@ -1095,7 +1105,7 @@ A violation names its section, row and field with the configured names.
 The instance tree retains both `TexturePack` and `TexturePackContent` slots, including empty values.
 An empty slot is distinct from an omitted property; neither proves rendering or asset permissions.
 
-An `RbxmDocument` also has `scripts`, the class, name and source of each script, and `unread`, each `Class.Property` whose address holds no whole ID.
+An `RbxmDocument` also has `scripts`, the class, name and source of each script, and `semantics`, each property that holds a whole `asset:<semantic-id>`. `unread` lists each `Class.Property` that names an asset but holds no whole ID.
 A file that ends before its `END` chunk, or a property that points at text the file does not hold, sets `ok` to `false` and adds a diagnostic. An asset ID stored as a number in an attribute or a value object is not found.
 
 | Task | Call |

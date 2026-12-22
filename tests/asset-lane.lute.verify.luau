@@ -828,6 +828,35 @@ describe("Roblox.rbxm", function()
 		expect(empty.unread):toEqual {}
 	end)
 
+	it("reads or reports every property that names an asset ID", function()
+		local function integer(name: string, value: number): string
+			local raw = if value < 0 then -value * 2 - 1 else value * 2
+			return i32(0) .. lengthPrefixed(name) .. "\27" .. string.pack(">I8", raw)
+		end
+		local bytes = container({
+			integer("MeshId", 88),
+			integer("BaseTextureId", 0),
+			integer("SourceAssetId", 5),
+			integer("OverlayTextureId", -7),
+			property("CageMeshId", "89"),
+			property("SoundId", "90 "),
+			property("AnimationId", "rbxasset://run.png"),
+			property("Value", "asset:town.sign"),
+			property("Texture", "asset:town/sign"),
+			i32(0) .. lengthPrefixed "Broken",
+		}, "CharacterMesh")
+		local scanned = Roblox.assetClosure.scan { ["m.rbxm"] = bytes }
+		expect(scanned.assetIds):toEqual { "88", "89" }
+		expect(scanned.semanticIds):toEqual { "town.sign" }
+		expect(scanned.computed):toEqual {
+			"m.rbxm: CharacterMesh.OverlayTextureId",
+			"m.rbxm: CharacterMesh.SoundId",
+			"m.rbxm: CharacterMesh.Texture",
+		}
+		expect(#scanned.diagnostics):toBe(1)
+		expect(scanned.diagnostics[1]):toContain "m.rbxm: rbxm: property header refused"
+	end)
+
 	it("reads the scripts inside a binary model by the rules for source files", function()
 		local prefix = "rbxassetid" .. "://"
 		local source = table.concat({

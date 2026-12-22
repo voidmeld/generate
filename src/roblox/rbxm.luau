@@ -28,12 +28,15 @@ export type Script = {
 	source: string,
 }
 
+export type Semantic = { semanticId: string, className: string, property: string }
+
 export type Document = {
 	ok: boolean,
 	classes: { Class },
 	references: { Reference },
 	assetIds: { number },
 	scripts: { Script },
+	semantics: { Semantic },
 	unread: { string },
 	diagnostics: { string },
 }
@@ -53,6 +56,7 @@ export type Tree = {
 }
 
 local TYPE_STRING = 1
+local TYPE_INT64 = 27
 local TYPE_SHARED_STRING = 28
 local TYPE_CONTENT = 34
 local CONTENT_SOURCE_URI = 2
@@ -89,6 +93,10 @@ local CONTENT_PROPERTY_NAMES: { [string]: boolean } = {
 	Graphic = true,
 	Face = true,
 }
+
+local function namesAsset(property: string): boolean
+	return CONTENT_PROPERTY_NAMES[property] == true or References.property(property)
+end
 
 local function decompressLz4(source: buffer, outLength: number): buffer
 	local out = buffer.create(outLength)
@@ -192,6 +200,18 @@ local function readInterleavedU32(state: Cursor, count: number): { number }
 	return values
 end
 
+local function readIntegers(state: Cursor, count: number): { number }
+	local high = readInterleavedU32(state, count)
+	local low = readInterleavedU32(state, count)
+	local values = createNumbers(count)
+	for index, upper in high do
+		local lower = low[index]
+		local whole = upper * 2 ^ 31 + bit32.rshift(lower, 1)
+		table.insert(values, if bit32.band(lower, 1) == 1 then -whole - 1 else whole)
+	end
+	return values
+end
+
 local function readReferents(state: Cursor, count: number): { number }
 	local values = readInterleavedU32(state, count)
 	local accumulated = 0
@@ -271,10 +291,17 @@ local function idsInUri(uri: string, property: string): ({ number }, boolean)
 	for _, raw in found do
 		push(raw)
 	end
-	if #ids == 0 and CONTENT_PROPERTY_NAMES[property] == true and string.match(uri, "^%d+$") ~= nil then
-		push(uri)
+	if string.lower(uri) == EMPTY_ADDRESS then
+		return ids, false
 	end
-	return ids, malformed and string.lower(uri) ~= EMPTY_ADDRESS
+	if namesAsset(property) then
+		local digits, unread = References.weigh(uri)
+		if digits ~= nil then
+			push(digits)
+		end
+		malformed = malformed or unread
+	end
+	return ids, malformed
 end
 
 local function refused(diagnostic: string): Document
@@ -284,6 +311,7 @@ local function refused(diagnostic: string): Document
 		references = {},
 		assetIds = {},
 		scripts = {},
+		semantics = {},
 		unread = {},
 		diagnostics = { diagnostic },
 	}
@@ -322,6 +350,7 @@ local function read(bytes: string): Document
 	end
 	local names: { [number]: { string } } = {}
 	local sources: { [number]: { string } } = {}
+	local semantics: { Semantic } = {}
 	local unread: { string } = {}
 	local seenUnread: { [string]: boolean } = {}
 	local references: { Reference } = {}
@@ -346,15 +375,23 @@ local function read(bytes: string): Document
 			uri = uri,
 		})
 	end
+	local function refuse(className: string, property: string)
+		local place = className .. "." .. property
+		if not seenUnread[place] then
+			seenUnread[place] = true
+			table.insert(unread, place)
+		end
+	end
 	local function scan(value: string, className: string, property: string, kind: "content" | "shared" | "string")
 		local ids, malformed = idsInUri(value, property)
 		for _, assetId in ids do
 			push(assetId, className, property, kind, value)
 		end
-		local place = className .. "." .. property
-		if malformed and not seenUnread[place] then
-			seenUnread[place] = true
-			table.insert(unread, place)
+		local semanticId = string.match(value, "^asset:(%w[%w%._%-:]*)$")
+		if semanticId ~= nil and string.sub(semanticId, -1) ~= ":" then
+			table.insert(semantics, { semanticId = semanticId, className = className, property = property })
+		elseif malformed or string.find(value, "^asset:%S") ~= nil then
+			refuse(className, property)
 		end
 	end
 	for _, chunk in parsed do
@@ -406,6 +443,14 @@ local function read(bytes: string): Document
 						error(("shared string %d is absent"):format(index))
 					end
 					scan(value, class.className, property, "shared")
+				end
+			elseif valueType == TYPE_INT64 and namesAsset(property) then
+				for _, assetId in readIntegers(state, count) do
+					if assetId > 0 then
+						push(assetId, class.className, property, "content", string.format("%.0f", assetId))
+					elseif assetId < -1 then
+						refuse(class.className, property)
+					end
 				end
 			elseif valueType == TYPE_CONTENT then
 				local origins = readInterleavedU32(state, count)
@@ -474,6 +519,7 @@ local function read(bytes: string): Document
 		references = references,
 		assetIds = assetIds,
 		scripts = scripts,
+		semantics = semantics,
 		unread = unread,
 		diagnostics = diagnostics,
 	}

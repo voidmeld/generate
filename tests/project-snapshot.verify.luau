@@ -155,6 +155,33 @@ describe("frozen asset inputs", function()
 		}
 	end)
 
+	it("follows every project file that a mounted folder mounts", function()
+		local host = tree({
+			main = "main",
+			["src/icons.project.json"] = "icons",
+			["src/deep/signs.project.jsonc"] = "signs",
+			["src/broken.project.json"] = "broken",
+			["kit/default.project.json"] = "kit",
+			["kit/lib/tool.project.json"] = "tool",
+			["kit/test.project.json"] = "test",
+			["shared/a.luau"] = "a",
+			["shared/b.luau"] = "b",
+			["shared/c.luau"] = "c",
+		}, {
+			main = { tree = { Source = { ["$path"] = "src" }, Kit = { ["$path"] = "kit" } } },
+			icons = { tree = { ["$path"] = "../shared/a.luau" } },
+			signs = { tree = { ["$path"] = "../../shared/b.luau" } },
+			kit = { tree = { ["$path"] = "lib" } },
+			tool = { tree = { ["$path"] = "../../shared/c.luau" } },
+			test = { tree = { ["$path"] = "../absent" } },
+		})
+		local captured = Snapshot.capture("main", {}, nil, host)
+		expect(captured.files["shared/a.luau"]):toBe "a"
+		expect(captured.files["shared/b.luau"]):toBe "b"
+		expect(captured.files["shared/c.luau"]):toBe "c"
+		expect(captured.diagnostics):toEqual { "the project src/broken.project.json does not decode: not JSON" }
+	end)
+
 	it("loads root, sibling and init-relative modules from the same snapshot", function()
 		local files = {
 			["p/dir/init.luau"] = "@self/detail",

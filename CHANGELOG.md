@@ -12,13 +12,13 @@ release may change a public contract.
 - Two permission flows on one grant set can no longer both send a chunk. The store creates the write-ahead record exclusively, and the second flow stops with a reason that names the chunk.
 - A semantic ID may contain a colon on every route: closure scans, native record attributes and Blender recipe files. Existing IDs keep their fingerprints and paths, and stored records read the same.
 - The closure scan passes over a file without asset text before it reads the file closely, and `options.include(path, bytes)` selects the files. In one run on a tree of 1,264 files and 20.7 MB it took 2.0 seconds where the old scan took 80.3, and it found every reference that the old scan found.
-- The closure scan reads calls inside interpolated strings, scripts inside binary models, `.jsonc`, `.toml`, `.yaml`, `.yml`, `.csv`, `.tsv` and `.txt` files, and the columns of a table whose heading names an asset ID.
-- The closure scan takes only a whole number as an asset ID. It never reads one from a decimal, an exponent, a hexadecimal number, a hash, a UUID, a date or an arithmetic expression.
+- The closure scan reads or reports every value of a field, column or property that names an asset ID. A value that is not a whole ID, such as `"111;222"`, `111.0` or `1.40693E+14`, is listed in `computed`, so the closure stays open. Elsewhere a decimal, a hash or a date is never taken for an ID.
+- The closure scan reads calls inside interpolated strings, scripts and properties inside binary and XML models, `.jsonc`, `.toml`, `.yaml`, `.yml`, `.csv`, `.tsv` and `.txt` files, and lists, union types and attributes in Luau.
 - `Audio.measure` verifies the checksum and order of every Ogg page and refuses a stream without its last page. It also refuses a WAV or MP3 file that holds less audio than it declares, and lists `length` in `unmeasured` when the file declares none.
 - `Image.png.decode` and `Image.measure.measure` verify the checksum of every PNG chunk and refuse a file without its end. `decode` also verifies the checksum of the pixel data.
-- `Roblox.rbxm.read` returns the `scripts` of a model and what it could not read in `unread`, and refuses a file that is cut short.
-- A census reports assets that are not active in `inactive` and assets whose moderation it could not see in `moderationUnobserved`. A closure report lists the latter in `unobserved`.
-- `Roblox.projectSnapshot.capture` reads projects nested in a project and optional mounts, and lists in `diagnostics` each mount, project or file that it could not read. `Roblox.assetClosure.run` stays open on each of them.
+- `Roblox.rbxm.read` returns the `scripts` and the `semantics` of a model and what it could not read in `unread`, and refuses a file that is cut short.
+- A census reports assets that are not active in `inactive` and assets whose moderation it could not see in `moderationUnobserved`. A record that does not state whether the asset is active counts as not active.
+- `Roblox.projectSnapshot.capture` reads optional mounts and every `*.project.json` and `*.project.jsonc` that a mounted folder mounts, and lists in `diagnostics` each mount, project or file that it could not read. `Roblox.assetClosure.run` stays open on each of them.
 - The [delivery journal example](examples/delivery-journal.luau) recovers an upload from a crash, and the consumer skill routes that work.
 
 Migration notes:
@@ -29,10 +29,10 @@ Migration notes:
 - **Authority.** `authorize` must return a table or `nil`. Another value stops as `not_authorized`; before, it raised an error.
 - **Attach.** `Roblox.delivery.attach` records an operation or asset ID only after the service confirmed it. A reference that cannot be read leaves the record as it was; repeat the call later.
 - **Native readback.** `host.readback` must return the `assetId` that it was asked for. Another ID, or none, stops as `identity`.
-- **Closure results.** A closure that was closed can open, because the scan now reads more files, embedded scripts and snapshot diagnostics. Exclude files with `options.include`. A number that is only part of a longer value is no longer reported.
+- **Closure results.** A closure that was closed can open, because the scan now reads more files, embedded scripts and snapshot diagnostics, and reports each value of an ID field that is not a whole ID. Exclude files with `options.include`, or name the ID fields with `options.field`. An ID that is only part of a longer value is reported as `computed` and no longer as an asset. A comment in a script of an XML model is no longer read.
 - **Audio.** A damaged or shortened file that measured before is now refused. `skippedBytes` counts a partial WAV sample. A check that expects an empty `unmeasured` must allow `length`.
 - **PNG.** A file with a wrong checksum, which some hand-written encoders produce, is now refused. Write it again with a standard encoder, or with `Image.png.encodeRgba`.
-- **Census.** An asset whose state is known and is not `Active` leaves the census open. A record read from public details has the state `Roblox.assetReadback.UNOBSERVABLE.state` in place of `Active`. A malformed dependency ID is listed in `unresolved`, and a record that does not name its asset has a `diagnostic`.
+- **Census.** An asset whose state is not `Active`, or is missing from its record, leaves the census open. A record read from public details has the state `Roblox.assetReadback.UNOBSERVABLE.state` in place of `Active`. A malformed dependency ID is listed in `unresolved`, and a record that does not name its asset has a `diagnostic`.
 - **Binary models.** `Roblox.rbxm.read` returns `ok = false` for a file without its end chunk or with a malformed chunk; before, it returned what it had read.
 - **Project inputs.** `Roblox.projectMounts.mounts` returns optional mounts too. `capture` returns more files when a project mounts another project, so a cache key made with `digest` changes once.
 
