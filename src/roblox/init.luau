@@ -18,6 +18,7 @@ local PermissionJournal = require "./roblox/permission-journal"
 local PermissionStore = require "./roblox/permission-store"
 local ProjectMounts = require "./roblox/project-mounts"
 local ProjectSnapshot = require "./roblox/project-snapshot"
+local RecordFiles = require "./roblox/record-files"
 local SnapshotModules = require "./roblox/snapshot-modules"
 
 export type AssetAuditFiles = AssetAudit.Files
@@ -44,9 +45,10 @@ export type DeliveryRecord = Delivery.Record
 export type DeliveryProvenance = Delivery.Provenance
 export type DeliveryStore = Delivery.Store
 export type DeliveryReference = Delivery.Reference
+export type DeliveryDuplicate = Delivery.Duplicate
 export type DeliveryJson = Delivery.Json
 export type DeliveryJournal = DeliveryJournal.Journal
-export type DeliveryFileHost = DeliveryJournal.FileHost
+export type DeliveryStoreHost = DeliveryJournal.Host
 export type DeliveryReconcileOptions = DeliveryJournal.ReconcileOptions
 export type DeliveryReconcileRow = DeliveryJournal.ReconcileRow
 export type DeliveryReconcileState = DeliveryJournal.State
@@ -103,6 +105,8 @@ export type PermissionJournalPolicy = PermissionJournal.Policy
 export type ProjectFiles = ProjectSnapshot.Files
 export type ProjectMemo = ProjectSnapshot.Memo
 export type ProjectHost = ProjectSnapshot.Host
+export type RecordFileHandle = RecordFiles.FileHandle
+export type RecordFileSystem = RecordFiles.FileSystem
 export type SnapshotEvaluate = SnapshotModules.Evaluate
 return {
 	assetAudit = AssetAudit,
@@ -117,14 +121,13 @@ return {
 		upload = Delivery.upload,
 		queue = Delivery.queue,
 		status = Delivery.status,
-		resume = Delivery.resume,
 		attach = Delivery.attach,
-		fileStore = DeliveryJournal.fileStore,
 		reconcile = DeliveryJournal.reconcile,
 		key = Delivery.key,
 		provenance = Delivery.provenance,
 		native = Delivery.native,
 	},
+	deliveryStore = table.freeze { files = DeliveryJournal.files },
 	permissionGrant = PermissionGrant,
 	grantProofs = GrantProofs,
 	permissionBatch = PermissionBatch,

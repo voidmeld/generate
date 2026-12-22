@@ -6,10 +6,12 @@ local json = require "@std/json"
 local Generate = require "../src/core"
 local Roblox = require "../src/roblox"
 local Test = require "./harness"
+local memoryFiles = require "./fixtures/memory-files"
 local field = require("../src/roblox/wire").field
 
 local describe, it, expect = Test.describe, Test.it, Test.expect
 local Delivery = Roblox.delivery
+local Store = Roblox.deliveryStore
 
 local GROUP: Roblox.DeliveryCreator = { kind = "group", id = "1234567" }
 local ROOT = "records"
@@ -39,8 +41,8 @@ type World = {
 	posts: number,
 	reads: number,
 	answer: Answer?,
-	pause: (() -> ())?,
-	host: Roblox.DeliveryFileHost,
+	pause: ((call: string) -> ())?,
+	host: Roblox.DeliveryStoreHost,
 	config: Roblox.DeliveryConfig,
 	journal: Roblox.DeliveryJournal,
 }
@@ -58,39 +60,13 @@ local function world(): World
 	local disk: { [string]: string } = {}
 	local assets: { Asset } = {}
 	local w: World
-	local function pause()
+	local function pause(call: string)
 		local hook = w.pause
 		if hook then
-			hook()
+			hook(call)
 		end
 	end
-	local host: Roblox.DeliveryFileHost = {
-		root = ROOT,
-		json = JSON,
-		list = function(root)
-			pause()
-			local names: { string } = {}
-			for path in disk do
-				if string.sub(path, 1, #root + 1) == root .. "/" then
-					table.insert(names, path)
-				end
-			end
-			return names
-		end,
-		read = function(path)
-			pause()
-			return disk[path]
-		end,
-		create = function(path, bytes)
-			pause()
-			if disk[path] ~= nil then
-				return false
-			end
-			disk[path] = bytes
-			pause()
-			return true
-		end,
-	}
+	local host: Roblox.DeliveryStoreHost = { root = ROOT, json = JSON, fs = memoryFiles(disk, ROOT, pause) }
 	local function respond(request: Roblox.DeliveryRequest): Roblox.DeliveryReply
 		if request.method == "POST" then
 			w.posts += 1
@@ -139,7 +115,7 @@ local function world(): World
 		end
 		return { status = 404, body = "{}" }
 	end
-	local journal = Delivery.fileStore(host)
+	local journal = Store.files(host)
 	local built: World = {
 		disk = disk,
 		assets = assets,
@@ -158,15 +134,23 @@ local function world(): World
 				return { ["x-api-key"] = "fixture-key-" .. purpose }
 			end,
 			send = function(request)
-				pause()
+				pause "send"
 				local reply = respond(request)
-				pause()
+				pause "receive"
 				return reply
 			end,
 		},
 	}
 	w = built
 	return w
+end
+
+local PRIVATE: { [string]: boolean } = { open = true, write = true, read = true }
+
+local function interleave(call: string)
+	if not PRIVATE[call] then
+		coroutine.yield()
+	end
 end
 
 local function upload(bytes: string): Roblox.DeliveryUpload
@@ -181,7 +165,7 @@ end
 
 local function restart(w: World): Roblox.DeliveryConfig
 	w.pause = nil
-	w.journal = Delivery.fileStore(w.host)
+	w.journal = Store.files(w.host)
 	local config = table.clone(w.config)
 	config.store = w.journal
 	return config
@@ -216,15 +200,16 @@ describe("delivery file store", function()
 		expect(w.journal.read(KEY)):toBeNil()
 		expect(w.journal.create(KEY, { attempt = "sending", creator = GROUP, startedAt = 4 })):toBe(true)
 		expect(w.journal.create(KEY, { attempt = "again" })):toBe(false)
-		w.journal.write(KEY, { attempt = "accepted", creator = GROUP, operation = "operations/1-a" })
-		w.journal.write(KEY, { attempt = "accepted", creator = GROUP, operation = "operations/1-a" })
+		local accepted: Roblox.DeliveryRecord =
+			{ attempt = "accepted", creator = GROUP, operation = "operations/1-a", revision = 2 }
+		w.journal.write(KEY, accepted)
 		local paths: { string } = {}
 		for path in w.disk do
 			table.insert(paths, path)
 		end
 		table.sort(paths)
 		expect(paths):toEqual { ROOT .. "/" .. KEY .. ".2.json", ROOT .. "/" .. KEY .. ".json" }
-		expect(w.journal.read(KEY)):toEqual { attempt = "accepted", creator = GROUP, operation = "operations/1-a" }
+		expect(w.journal.read(KEY)):toEqual(accepted)
 		expect(field(json.deserialize(w.disk[ROOT .. "/" .. KEY .. ".json"]), "contract")):toBe "generate.roblox.delivery-record.v1"
 		expect(w.journal.list()):toEqual { KEY }
 	end)
@@ -249,6 +234,8 @@ describe("delivery file store", function()
 			verdict = "hold",
 			reason = "pending",
 			retries = 2,
+			revision = 1,
+			duplicates = { { operation = "operations/1-b" }, { assetId = "8", settled = true } },
 		}
 		for _, key in { "icon:search", "icon/search", "icon.search.2", "a%3Ab", "icône" } do
 			expect(w.journal.create(key, record)):toBe(true)
@@ -269,7 +256,7 @@ describe("delivery file store", function()
 			"note": "an extra field"
 		}]]
 		expect(assert(w.journal.read(KEY)).operation):toBe "operations/1-a"
-		w.journal.write(KEY, { attempt = "accepted", operation = "operations/1-a", assetId = "5" })
+		w.journal.write(KEY, { attempt = "accepted", operation = "operations/1-a", assetId = "5", revision = 2 })
 		expect(assert(w.journal.read(KEY)).assetId):toBe "5"
 		expect(w.disk[ROOT .. "/" .. KEY .. ".json"]):toContain "an extra field"
 	end)
@@ -323,7 +310,7 @@ describe("delivery file store", function()
 		local edited = string.gsub(bytes, '"assetId": "7', '"assetId": "8')
 		expect(edited == bytes):toBe(false)
 		w.disk[path] = edited
-		local changed = Delivery.reconcile(w.config, w.journal)
+		local changed = Delivery.reconcile(w.config)
 		expect(changed.status):toBe "stop"
 		expect(rowOf(changed, KEY).reason):toBe "unreadable"
 		expect(rowOf(changed, KEY).detail):toContain "changed after it was written"
@@ -333,11 +320,11 @@ describe("delivery file store", function()
 		local middle = ("%s/%s.2.json"):format(ROOT, KEY)
 		local held = w.disk[middle]
 		w.disk[middle] = nil
-		for _, journal in { w.journal, Delivery.fileStore(w.host) } do
+		for _, journal in { w.journal, Store.files(w.host) } do
 			local config = table.clone(w.config)
 			config.store = journal
 			expect(Delivery.upload(config, upload(BYTES)).reason):toBe "unreadable"
-			local gap = Delivery.reconcile(config, journal)
+			local gap = Delivery.reconcile(config)
 			expect(rowOf(gap, KEY).detail):toContain "revision 2 of the record"
 			expect(#gap.rows):toBe(2)
 		end
@@ -349,97 +336,146 @@ describe("delivery file store", function()
 	it("reads a revision that another writer adds while the journal is listed", function()
 		local w = world()
 		w.journal.create(KEY, { attempt = "claim" })
-		local host = table.clone(w.host)
 		local pending = 1
-		host.list = function(root)
-			if pending > 0 then
-				pending -= 1
-				w.journal.write(KEY, { attempt = "sent" })
-			end
-			return w.host.list(root)
-		end
-		local other = Delivery.fileStore(host)
+		local other = Store.files {
+			root = ROOT,
+			json = JSON,
+			fs = memoryFiles(w.disk, ROOT, function(call)
+				if call == "list" and pending > 0 then
+					pending -= 1
+					w.journal.write(KEY, { attempt = "sent", revision = 2 })
+				end
+			end),
+		}
 		expect(assert(other.read(KEY)).attempt):toBe "sent"
 		expect(pending):toBe(0)
 	end)
 
-	it("refuses a host that cannot create a file exclusively", function()
+	it("refuses a root that is empty, ends in a slash or does not exist", function()
 		local w = world()
-		local host = table.clone(w.host)
-		host.create = function(path, bytes)
-			w.disk[path] = bytes
-			return true
-		end
-		local config = table.clone(w.config)
-		config.store = Delivery.fileStore(host)
-		local outcome = Delivery.upload(config, upload(BYTES))
-		expect(outcome.reason):toBe "unrecorded"
-		expect(outcome.detail):toContain "must return false when the file exists"
-		expect(w.posts):toBe(0)
 		for _, root in { "", "records/" } do
 			local bad = table.clone(w.host)
 			bad.root = root
-			expect((Test.protectedCall(Delivery.fileStore, bad))):toBe(false)
+			expect((Test.protectedCall(Store.files, bad))):toBe(false)
+		end
+		local absent = table.clone(w.host)
+		absent.root = "elsewhere"
+		local config = table.clone(w.config)
+		config.store = Store.files(absent)
+		local outcome = Delivery.upload(config, upload(BYTES))
+		expect(outcome.reason):toBe "unreadable"
+		expect(outcome.detail):toContain "the record directory elsewhere does not exist"
+		expect(w.posts):toBe(0)
+	end)
+
+	it("names what replaced the functions of an earlier host", function()
+		local built, reason = Test.protectedCall(Store.files, { root = ROOT, json = JSON, list = print, read = print })
+		expect(built):toBe(false)
+		expect(tostring(reason)):toContain "requires fs"
+		expect(tostring(reason)):toContain "it replaces the functions list, read, write and create"
+	end)
+
+	it("leaves no temporary file and creates nothing when a write, a close or a link fails", function()
+		for _, broken in { "write", "close", "link", "remove" } do
+			local w = world()
+			local base = memoryFiles(w.disk, ROOT)
+			local function fail(): ()
+				error("no space for " .. broken)
+			end
+			local config = table.clone(w.config)
+			config.store = Store.files {
+				root = ROOT,
+				json = JSON,
+				fs = {
+					exists = base.exists,
+					listDirectory = base.listDirectory,
+					readFileToString = base.readFileToString,
+					open = base.open,
+					write = if broken == "write" then fail else base.write,
+					close = if broken == "close" then fail else base.close,
+					link = if broken == "link" then fail else base.link,
+					remove = if broken == "remove" then fail else base.remove,
+				},
+			}
+			local outcome = Delivery.upload(config, upload(BYTES))
+			if broken == "remove" then
+				expect(outcome.verdict):toBe "approved"
+				expect(config.store.read(KEY) ~= nil):toBe(true)
+				expect(assert(config.store.list)()):toEqual { KEY }
+				continue
+			end
+			expect(outcome.reason):toBe "unrecorded"
+			expect(outcome.detail):toContain("no space for " .. broken)
+			expect(next(w.disk)):toBeNil()
+			expect(w.posts):toBe(0)
 		end
 	end)
 
-	it("keeps both changes when two writers append at once", function()
+	it("refuses a write that does not follow the newest revision", function()
 		local w = world()
 		w.journal.create(KEY, { attempt = "sending" })
-		local other = Delivery.fileStore(w.host)
+		local other = Store.files(w.host)
 		local entered = false
 		w.pause = function()
 			if not entered and w.disk[ROOT .. "/" .. KEY .. ".json"] ~= nil then
 				entered = true
-				other.write(KEY, { attempt = "accepted", operation = "operations/1-a" })
+				other.write(KEY, { attempt = "accepted", operation = "operations/1-a", revision = 2 })
 			end
 		end
-		w.journal.write(KEY, { attempt = "resolved", assetId = "5" })
+		local late: Roblox.DeliveryRecord = { attempt = "unsent", revision = 2 }
+		local written, reason = Test.protectedCall(w.journal.write, KEY, late)
 		w.pause = nil
-		expect(w.disk[ROOT .. "/" .. KEY .. ".3.json"] ~= nil):toBe(true)
-		expect(assert(w.journal.read(KEY)).attempt):toBe "resolved"
+		expect(written):toBe(false)
+		expect(tostring(reason)):toContain "another writer changed the record"
+		expect(assert(w.journal.read(KEY)).attempt):toBe "accepted"
+		for _, revision in { 1, 2, 4, 2.5 } do
+			late.revision = revision
+			expect((Test.protectedCall(w.journal.write, KEY, late))):toBe(false)
+		end
+		late.revision = nil
+		local unnamed, why = Test.protectedCall(w.journal.write, KEY, late)
+		expect(unnamed):toBe(false)
+		expect(tostring(why)):toContain "must carry the revision"
+		expect(w.disk[ROOT .. "/" .. KEY .. ".3.json"]):toBeNil()
 	end)
 
-	it("works on real files with a hard link as the exclusive create", function()
+	it("never treats a record as new after it lost its first revision or every file", function()
+		for lost = 1, 2 do
+			for _, fresh in { false, true } do
+				local w = world()
+				expect(Delivery.upload(w.config, upload(BYTES)).verdict):toBe "approved"
+				local config = if fresh and lost == 1 then restart(w) else w.config
+				for path in table.clone(w.disk) do
+					if lost == 2 or path == ROOT .. "/" .. KEY .. ".json" then
+						w.disk[path] = nil
+					end
+				end
+				local again = Delivery.upload(config, upload(BYTES))
+				expect(again.reason):toBe "unreadable"
+				expect(again.detail):toContain "revision 1 of the record"
+				expect((Test.protectedCall(config.store.create, KEY, { attempt = "sending" }))):toBe(false)
+				expect(w.posts):toBe(1)
+			end
+		end
+	end)
+
+	it("keeps delivery records in real files", function()
 		local root = "build/delivery-journal-spec"
 		if fs.exists(root) then
 			fs.removeDirectory(root, { recursive = true })
 		end
 		fs.createDirectory(root, { makeParents = true })
-		local host: Roblox.DeliveryFileHost = {
-			root = root,
-			json = JSON,
-			list = function(at)
-				local names: { string } = {}
-				for _, entry in fs.listDirectory(at) do
-					table.insert(names, entry.name)
-				end
-				return names
-			end,
-			read = function(path)
-				return if fs.exists(path) then fs.readFileToString(path) else nil
-			end,
-			create = function(path, bytes)
-				local pending = path .. ".tmp"
-				fs.writeStringToFile(pending, bytes)
-				local linked = pcall(fs.link, pending, path)
-				fs.remove(pending)
-				if not linked and not fs.exists(path) then
-					error("could not create " .. path)
-				end
-				return linked
-			end,
-		}
+		local host: Roblox.DeliveryStoreHost = { root = root, json = JSON, fs = fs }
 		local w = world()
 		local config = table.clone(w.config)
-		config.store = Delivery.fileStore(host)
+		config.store = Store.files(host)
 		expect(Delivery.upload(config, upload(BYTES)).verdict):toBe "approved"
-		local reopened = Delivery.fileStore(host)
+		local reopened = Store.files(host)
 		expect(reopened.list()):toEqual { KEY }
 		config.store = reopened
 		expect(Delivery.upload(config, upload(BYTES)).verdict):toBe "approved"
 		expect(w.posts):toBe(1)
-		expect(Delivery.reconcile(config, reopened).counts.approved):toBe(1)
+		expect(Delivery.reconcile(config).counts.approved):toBe(1)
 		fs.removeDirectory(root, { recursive = true })
 	end)
 end)
@@ -470,7 +506,7 @@ describe("delivery recovery", function()
 			local stopped = crash(w, steps)
 			local config = restart(w)
 			local posts = w.posts
-			local first = Delivery.reconcile(config, w.journal)
+			local first = Delivery.reconcile(config)
 			expect(w.posts):toBe(posts)
 			for _, row in first.rows do
 				seen[row.state] = (seen[row.state] or 0) + 1
@@ -484,7 +520,7 @@ describe("delivery recovery", function()
 				local blocked = Delivery.upload(config, upload(BYTES))
 				expect(blocked.verdict):toBe "stop"
 				expect(w.posts):toBe(posts)
-				local second = Delivery.reconcile(config, w.journal, { resolve = inventory(w) })
+				local second = Delivery.reconcile(config, { resolve = inventory(w) })
 				if second.status ~= "settled" then
 					error(("crash after %d steps: %s"):format(steps, second.reason))
 				end
@@ -499,7 +535,7 @@ describe("delivery recovery", function()
 			if #w.assets ~= 1 then
 				error(("crash after %d steps created %d assets"):format(steps, #w.assets))
 			end
-			expect(rowOf(Delivery.reconcile(config, w.journal), KEY).state):toBe "approved"
+			expect(rowOf(Delivery.reconcile(config), KEY).state):toBe "approved"
 			if not stopped then
 				expect(w.posts):toBe(expectedPosts)
 				break
@@ -539,7 +575,7 @@ describe("delivery recovery", function()
 			local again = Delivery.upload(config, upload(BYTES))
 			expect(again.verdict == "approved" or again.verdict == "stop"):toBe(true)
 			expect(w.posts):toBe(2)
-			expect(Delivery.reconcile(config, w.journal, { resolve = inventory(w) }).status):toBe "settled"
+			expect(Delivery.reconcile(config, { resolve = inventory(w) }).status):toBe "settled"
 			expect(Delivery.upload(config, upload(BYTES)).verdict):toBe "approved"
 			expect(#w.assets):toBe(1)
 		end
@@ -597,9 +633,7 @@ describe("delivery recovery", function()
 					end)
 				)
 			end
-			w.pause = function()
-				coroutine.yield()
-			end
+			w.pause = interleave
 			while #results < 2 do
 				local flow = flows[1 + draw(2)]
 				if coroutine.status(flow) ~= "dead" then
@@ -620,21 +654,242 @@ describe("delivery recovery", function()
 		expect((reasons.approved or 0) >= 240):toBe(true)
 	end)
 
+	local function newest(w: World, store: Roblox.DeliveryStore): Roblox.DeliveryRecord
+		local record = store.read(KEY)
+		if record == nil then
+			error(("the journal lost the record of %d assets"):format(#w.assets))
+		end
+		return record
+	end
+
+	local function held(record: Roblox.DeliveryRecord): { [string]: boolean }
+		local names: { [string]: boolean } = {}
+		names[record.assetId or record.operation or "none"] = true
+		for _, duplicate in record.duplicates or {} do
+			names[duplicate.assetId or duplicate.operation or "none"] = true
+		end
+		names.none = nil
+		return names
+	end
+
+	local function count(names: { [string]: boolean }): number
+		local total = 0
+		for _ in names do
+			total += 1
+		end
+		return total
+	end
+
+	it("records every asset when uploads, statements, reconciliation and a lost file interleave", function()
+		local seed = 7
+		local function draw(limit: number): number
+			seed = (seed * 48271) % 2147483647
+			return seed % limit
+		end
+		local seen: { [string]: number } = {}
+		local function saw(name: string)
+			seen[name] = (seen[name] or 0) + 1
+		end
+		for round = 1, 900 do
+			local w = world()
+			local losing = round % 3 == 0
+			if round % 4 < 2 then
+				w.answer = only("POST", 429, "", 1 + draw(2))
+			end
+			local uploads: { Roblox.DeliveryResult } = {}
+			local flows: { thread } = {}
+			local function actor(run: (config: Roblox.DeliveryConfig, journal: Roblox.DeliveryJournal) -> ())
+				local journal = if draw(2) == 0 then w.journal else Store.files(w.host)
+				local config = table.clone(w.config)
+				config.store = journal
+				table.insert(
+					flows,
+					coroutine.create(function()
+						coroutine.yield()
+						run(config, journal)
+					end)
+				)
+			end
+			for index = 1, 2 + draw(3) do
+				actor(function(config)
+					for _ = 1, if index > 1 then draw(60) else 0 do
+						coroutine.yield()
+					end
+					table.insert(uploads, Delivery.upload(config, upload(BYTES)))
+				end)
+			end
+			actor(function(config, journal)
+				for _ = 1, draw(30) do
+					coroutine.yield()
+				end
+				local readable, known = pcall(journal.read, KEY)
+				if readable and known ~= nil then
+					local reference = assert(inventory(w)(KEY, known))
+					coroutine.yield()
+					saw("attach " .. Delivery.attach(config, KEY, reference).reason)
+				end
+			end)
+			actor(function(config)
+				for _ = 1, draw(30) do
+					coroutine.yield()
+				end
+				saw("reconcile " .. Delivery.reconcile(config, { resolve = inventory(w) }).status)
+			end)
+			local lost: { [string]: string } = {}
+			if losing then
+				actor(function()
+					for _ = 1, draw(30) do
+						coroutine.yield()
+					end
+					local paths: { string } = {}
+					for path in w.disk do
+						if string.find(path, "%.json$") ~= nil and string.find(path, "_retry_", 1, true) == nil then
+							table.insert(paths, path)
+						end
+					end
+					if #paths > 0 then
+						table.sort(paths)
+						local path = paths[1 + draw(#paths)]
+						lost[path] = w.disk[path]
+						w.disk[path] = nil
+						saw "lost"
+					end
+				end)
+			end
+			w.pause = function(call)
+				interleave(call)
+				if call == "send" then
+					for _ = 1, draw(16) do
+						coroutine.yield()
+					end
+				end
+			end
+			while #flows > 0 do
+				local index = 1 + draw(#flows)
+				local flow = flows[index]
+				if coroutine.status(flow) == "dead" then
+					table.remove(flows, index)
+				else
+					assert(coroutine.resume(flow))
+				end
+			end
+			w.pause = nil
+			w.answer = nil
+			for path, bytes in lost do
+				w.disk[path] = w.disk[path] or bytes
+			end
+			local config = restart(w)
+			local reported: { [string]: boolean } = {}
+			for _, outcome in uploads do
+				saw("upload " .. outcome.reason)
+				local operation = outcome.operation
+				if losing and outcome.reason == "unrecorded" and operation ~= nil then
+					local attached = Delivery.attach(config, KEY, { operation = operation })
+					if attached.reason == "invalid" then
+						expect(attached.detail):toContain "the record already holds"
+						reported[operation] = true
+					end
+				end
+			end
+			local result = Delivery.reconcile(config, { resolve = inventory(w) })
+			local record = newest(w, w.journal)
+			local names = held(record)
+			for _, asset in w.assets do
+				names[asset.assetId] = names[asset.assetId] or reported[asset.operation]
+			end
+			for _, asset in w.assets do
+				if not names[asset.assetId] then
+					error(("round %d: nothing names asset %s"):format(round, asset.assetId))
+				end
+			end
+			if count(names) ~= #w.assets then
+				error(("round %d: %d assets, %d named"):format(round, #w.assets, count(names)))
+			end
+			if #w.assets == 0 then
+				expect(result.status):toBe "settled"
+				expect(Delivery.upload(config, upload(BYTES)).verdict):toBe "approved"
+			elseif record.duplicates == nil then
+				expect(rowOf(result, KEY).state):toBe "approved"
+				expect(Delivery.upload(config, upload(BYTES)).verdict):toBe "approved"
+			else
+				saw "duplicate"
+				expect(result.status):toBe "stop"
+				local row = rowOf(result, KEY)
+				expect(row.reason):toBe "duplicate"
+				local again = Delivery.upload(config, upload(BYTES))
+				expect(again.reason):toBe "duplicate"
+				for assetId in held(record) do
+					expect(row.detail):toContain(assetId)
+					expect(again.detail):toContain(assetId)
+				end
+				expect(Delivery.reconcile({
+					creator = GROUP,
+					store = w.journal,
+				}).status):toBe "stop"
+				local kept = w.assets[#w.assets].assetId
+				if held(record)[kept] then
+					expect(Delivery.attach(config, KEY, { assetId = kept }).verdict):toBe "approved"
+					expect(rowOf(Delivery.reconcile(config), KEY).assetId):toBe(kept)
+					expect(Delivery.upload(config, upload(BYTES)).assetId):toBe(kept)
+					expect(held(newest(w, w.journal))):toEqual(held(record))
+				end
+			end
+		end
+		for _, name in
+			{
+				"duplicate",
+				"lost",
+				"upload duplicate",
+				"upload approved",
+				"upload concurrent",
+				"upload unreadable",
+				"attach unsent",
+				"attach approved",
+				"attach concurrent",
+				"reconcile stop",
+				"reconcile settled",
+			}
+		do
+			if seen[name] == nil then
+				error("no round reached " .. name)
+			end
+		end
+	end)
+
+	it("records its asset again when a lost file let another process reopen the record", function()
+		local w = world()
+		local path = ("%s/%s.2.json"):format(ROOT, KEY)
+		w.answer = function(method: string, count: number): Roblox.DeliveryReply?
+			if method == "GET" and count == 1 then
+				w.disk[path] = nil
+				local other = table.clone(w.config)
+				other.store = Store.files(w.host)
+				expect(Delivery.attach(other, KEY, { absent = ABSENT }).reason):toBe "unsent"
+			end
+			return nil
+		end
+		local outcome = Delivery.upload(w.config, upload(BYTES))
+		expect({ outcome.verdict, outcome.assetId }):toEqual { "approved", "70001" }
+		expect(assert(w.journal.read(KEY)).assetId):toBe "70001"
+		expect(rowOf(Delivery.reconcile(restart(w)), KEY).state):toBe "approved"
+		expect(Delivery.upload(w.config, upload(BYTES)).verdict):toBe "approved"
+		expect(w.posts):toBe(1)
+	end)
+
 	it("keeps an operation that the service accepted when the record cannot be written", function()
 		local w = world()
 		local full = false
 		local host = table.clone(w.host)
-		host.create = function(path, bytes)
-			if full then
+		host.fs = memoryFiles(w.disk, ROOT, function(call)
+			if full and call == "write" then
 				error "disk full"
 			end
-			return w.host.create(path, bytes)
-		end
+		end)
 		w.answer = function(method: string): Roblox.DeliveryReply?
 			full = method == "POST"
 			return nil
 		end
-		local journal = Delivery.fileStore(host)
+		local journal = Store.files(host)
 		w.config.store = journal
 		local outcome = Delivery.upload(w.config, upload(BYTES))
 		expect(outcome.verdict):toBe "stop"
@@ -651,10 +906,12 @@ describe("delivery recovery", function()
 	it("sends nothing when the write-ahead record cannot be created", function()
 		local w = world()
 		local host = table.clone(w.host)
-		host.create = function(): boolean
-			error "read-only volume"
-		end
-		w.config.store = Delivery.fileStore(host)
+		host.fs = memoryFiles(w.disk, ROOT, function(call)
+			if call == "open" then
+				error "read-only volume"
+			end
+		end)
+		w.config.store = Store.files(host)
 		local outcome = Delivery.upload(w.config, upload(BYTES))
 		expect({ outcome.verdict, outcome.reason, outcome.retry }):toEqual { "hold", "unrecorded", "safe" }
 		expect(outcome.detail):toContain "read-only volume"
@@ -696,7 +953,7 @@ describe("delivery reconcile", function()
 		local pending = deliver(w, "six")
 
 		local reads, logged = w.reads, 0
-		local result = Delivery.reconcile(w.config, w.journal, {
+		local result = Delivery.reconcile(w.config, {
 			log = function()
 				logged += 1
 			end,
@@ -722,7 +979,7 @@ describe("delivery reconcile", function()
 		expect(w.reads - reads):toBe(1)
 
 		w.answer = nil
-		local resolved = Delivery.reconcile(w.config, w.journal, { resolve = inventory(w) })
+		local resolved = Delivery.reconcile(w.config, { resolve = inventory(w) })
 		expect(resolved.status):toBe "settled"
 		expect(resolved.counts.approved):toBe(2)
 		expect(resolved.counts.unsent):toBe(2)
@@ -780,15 +1037,15 @@ describe("delivery reconcile", function()
 			w.journal.create(case.key, record)
 			local offline = table.clone(w.config)
 			offline.send = nil
-			expect(rowOf(Delivery.reconcile(offline, w.journal), case.key).state ~= "approved"):toBe(true)
-			local result = Delivery.reconcile(w.config, w.journal)
+			expect(rowOf(Delivery.reconcile(offline), case.key).state ~= "approved"):toBe(true)
+			local result = Delivery.reconcile(w.config)
 			expect(rowOf(result, case.key).state):toBe "unresolved"
 			expect(result.status):toBe "stop"
 		end
 		w = world()
 		w.journal.create(digest, claim())
 		w.config.send = nil
-		expect(Delivery.reconcile(w.config, w.journal).status):toBe "settled"
+		expect(Delivery.reconcile(w.config).status):toBe "settled"
 	end)
 
 	it("stops reading at the first rate limit and finishes on the next run", function()
@@ -799,7 +1056,7 @@ describe("delivery reconcile", function()
 		end
 		local reads = w.reads
 		w.answer = only("GET", 429, "")
-		local limited = Delivery.reconcile(w.config, w.journal)
+		local limited = Delivery.reconcile(w.config)
 		expect(limited.status):toBe "hold"
 		expect(w.reads - reads):toBe(1)
 		expect(limited.counts.pending):toBe(3)
@@ -810,7 +1067,7 @@ describe("delivery reconcile", function()
 		w.config.wait = function(seconds)
 			table.insert(waits, seconds)
 		end
-		local settled = Delivery.reconcile(w.config, w.journal, { spacing = 2 })
+		local settled = Delivery.reconcile(w.config, { spacing = 2 })
 		expect(settled.status):toBe "settled"
 		expect(settled.counts.approved):toBe(3)
 		expect(waits):toEqual { 2, 2 }
@@ -820,7 +1077,7 @@ describe("delivery reconcile", function()
 		local w = world()
 		local good = deliver(w, "one")
 		w.disk[ROOT .. "/damaged.json"] = "{ torn"
-		local result = Delivery.reconcile(w.config, w.journal)
+		local result = Delivery.reconcile(w.config)
 		expect(result.status):toBe "stop"
 		expect(rowOf(result, "damaged").reason):toBe "unreadable"
 		expect(rowOf(result, good).state):toBe "approved"
@@ -846,7 +1103,7 @@ describe("delivery reconcile", function()
 			{ absent = "no" },
 		}
 		for _, answer in answers do
-			local result = Delivery.reconcile(w.config, w.journal, {
+			local result = Delivery.reconcile(w.config, {
 				resolve = function()
 					return answer
 				end,
@@ -854,7 +1111,7 @@ describe("delivery reconcile", function()
 			expect(rowOf(result, key).state):toBe "unresolved"
 			expect(assert(w.journal.read(key)).attempt):toBe "sending"
 		end
-		local failed = Delivery.reconcile(w.config, w.journal, {
+		local failed = Delivery.reconcile(w.config, {
 			resolve = function()
 				error "inventory offline"
 			end,
@@ -865,18 +1122,27 @@ describe("delivery reconcile", function()
 
 	it("refuses a journal without a listing and an unusable creator", function()
 		local w = world()
-		local partial = table.clone(w.journal)
-		partial.list = function(): { string }
-			error "no such directory"
-		end
-		local unlisted = Delivery.reconcile(w.config, partial)
+		local offline = table.clone(w.config)
+		offline.store = {
+			read = w.journal.read,
+			create = w.journal.create,
+			write = w.journal.write,
+			list = function(): { string }
+				error "no such directory"
+			end,
+		}
+		local unlisted = Delivery.reconcile(offline)
 		expect(unlisted.status):toBe "stop"
 		expect(unlisted.reason):toContain "no such directory"
-		expect(Delivery.reconcile(w.config, w.journal).status):toBe "settled"
+		offline.store = { read = w.journal.read, create = w.journal.create, write = w.journal.write }
+		local without = Delivery.reconcile(offline)
+		expect(without.status):toBe "stop"
+		expect(without.reason):toContain "config.store must have list"
+		expect(Delivery.reconcile(w.config).status):toBe "settled"
 		for _, id in { "abc", "0", "" } do
 			local config = table.clone(w.config)
 			config.creator = { kind = "group", id = id }
-			local unusable = Delivery.reconcile(config, w.journal)
+			local unusable = Delivery.reconcile(config)
 			expect(unusable.status):toBe "stop"
 			expect(unusable.reason):toContain "numeric id"
 		end

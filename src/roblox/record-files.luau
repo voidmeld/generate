@@ -1,9 +1,15 @@
 --!strict
 
-export type Host = {
-	list: (root: string) -> { string },
-	read: (path: string) -> string?,
-	create: (path: string, bytes: string) -> boolean,
+export type FileHandle = { fd: number, err: number }
+export type FileSystem = {
+	read exists: (path: string) -> boolean,
+	read listDirectory: (path: string) -> { read [number]: { read name: string, read type: string } },
+	read readFileToString: (path: string) -> string,
+	read open: (path: string, mode: "x") -> FileHandle,
+	read write: (file: FileHandle, contents: string) -> (),
+	read close: (file: FileHandle) -> (),
+	read link: (from: string, to: string) -> (),
+	read remove: (path: string) -> (),
 }
 export type Outcome = "created" | "exists" | "failed"
 export type Files = {
@@ -12,64 +18,88 @@ export type Files = {
 	create: (path: string, bytes: string) -> (Outcome, string),
 }
 
+local CALLS: { string } = { "exists", "listDirectory", "readFileToString", "open", "write", "close", "link", "remove" }
+local MAX_PENDING = 100
+local PENDING = "%.%d+%.tmp$"
+
 local function under(root: string, path: string): boolean
 	local prefix = root .. "/"
 	return string.sub(path, 1, #prefix) == prefix and string.find(path, "/", #prefix + 1, true) == nil
 end
 
-local function open(host: Host, owner: string): Files
-	if
-		type(host) ~= "table"
-		or type(host.list) ~= "function"
-		or type(host.read) ~= "function"
-		or type(host.create) ~= "function"
-	then
+local function complete(fs: unknown): boolean
+	if type(fs) ~= "table" then
+		return false
+	end
+	local held: { [unknown]: unknown } = {}
+	for name, call in fs do
+		held[name] = call
+	end
+	for _, name in CALLS do
+		if type(held[name]) ~= "function" then
+			return false
+		end
+	end
+	return true
+end
+
+local function place(fs: FileSystem, path: string, bytes: string): (boolean, string)
+	local problem = ""
+	for attempt = 1, MAX_PENDING do
+		local pending = ("%s.%d.tmp"):format(path, attempt)
+		local opened, file = pcall(fs.open, pending, "x")
+		if not opened then
+			problem = tostring(file)
+			continue
+		end
+		local done, reason = pcall(fs.write, file, bytes)
+		local closed, unclosed = pcall(fs.close, file)
+		if done and not closed then
+			done, reason = false, unclosed
+		end
+		if done then
+			done, reason = pcall(fs.link, pending, path)
+		end
+		pcall(fs.remove, pending)
+		return done, tostring(reason)
+	end
+	return false, problem
+end
+
+local function open(fs: FileSystem, owner: string): Files
+	if not complete(fs) then
 		error(
-			("Generate %s requires list, read and create; create makes a file only when none exists"):format(owner),
+			("Generate %s requires fs, the file system module of the runtime, such as @std/fs in Lute; "):format(owner)
+				.. "it replaces the functions list, read, write and create",
 			3
 		)
 	end
-	local exclusive = false
 	return {
 		list = function(root: string): { string }
+			if not fs.exists(root) then
+				error(("the record directory %s does not exist; create it once, in durable storage"):format(root), 0)
+			end
 			local paths: { string } = {}
-			local prefix = root .. "/"
-			for _, name in host.list(root) do
-				if string.sub(name, 1, #prefix) == prefix then
-					if under(root, name) then
-						table.insert(paths, name)
-					end
-				elseif string.find(name, "/", 1, true) == nil and name ~= "" then
-					table.insert(paths, prefix .. name)
-				else
-					error(("Generate %s cannot place %q under %s"):format(owner, tostring(name), root), 2)
+			for _, entry in fs.listDirectory(root) do
+				if entry.type ~= "dir" and string.find(entry.name, PENDING) == nil then
+					table.insert(paths, root .. "/" .. entry.name)
 				end
 			end
 			table.sort(paths)
 			return paths
 		end,
-		read = host.read,
+		read = function(path: string): string?
+			return if fs.exists(path) then fs.readFileToString(path) else nil
+		end,
 		create = function(path: string, bytes: string): (Outcome, string)
-			local called, made = pcall(host.create, path, bytes)
-			if not called then
-				return "failed", "the record could not be written: " .. tostring(made)
-			end
-			if made == false then
-				return "exists", "an immutable record already exists at " .. path
-			end
-			if made ~= true then
-				return "failed", "the host create must return true or false; remove " .. path .. " after you correct it"
-			end
-			if not exclusive then
-				local again, second = pcall(host.create, path, bytes)
-				if not again or second ~= false then
-					return "failed",
-						("the host create made %s twice; it must return false when the file exists; "):format(path)
-							.. "remove that file after you correct it"
+			local placed, problem = place(fs, path, bytes)
+			if not placed then
+				if fs.exists(path) then
+					return "exists", "an immutable record already exists at " .. path
 				end
-				exclusive = true
+				return "failed", ("the record %s could not be written: %s"):format(path, problem)
 			end
-			local readable, stored = pcall(host.read, path)
+			local readable, stored = pcall(fs.readFileToString, path)
 			if not readable or stored ~= bytes then
 				return "failed", "the record did not read back as written: " .. path
 			end

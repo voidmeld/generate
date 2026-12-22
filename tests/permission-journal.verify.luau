@@ -76,7 +76,7 @@ describe("retained permission journal", function()
 		host.read = function()
 			return nil
 		end
-		expect(problem()):toEqual "chunk has a write-ahead without a terminal outcome; retry refused"
+		expect(problem()):toEqual("chunk has a write-ahead without a terminal outcome; retry refused: " .. ahead)
 	end)
 	it("reads every file under the source prefix, whatever the closure looks like", function()
 		for _, closure in { "1.2.3", "v9" } do

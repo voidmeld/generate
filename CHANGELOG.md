@@ -5,11 +5,12 @@ release may change a public contract.
 
 ## Unreleased
 
-- `Roblox.delivery.fileStore(host)` keeps delivery records in files, one new file for each change. The host supplies `list`, `read` and an exclusive `create`. An edited, damaged or missing file stops the delivery before anything is sent.
-- `Roblox.delivery.reconcile(config, store, options?)` settles every record of a journal after a crash. It reads the service, asks `options.resolve` about an upload without a known outcome, never sends a create, and calls a record approved only when the record holds the complete evidence.
-- `Roblox.delivery.resume(config, key)` continues a record without the bytes of the file. `Roblox.delivery.attach` accepts `{ absent = "<how you know>" }`, which lets the next upload send again after you established that the service holds nothing.
+- `Roblox.deliveryStore.files { root, json, fs }` keeps delivery records in files, one new file for each change. Pass Lute's `@std/fs` as `fs`; Generate creates each file exclusively. An edited, damaged or missing file stops the delivery before anything is sent.
+- `Roblox.delivery.reconcile(config, options?)` settles every record of `config.store` after a crash. It reads the service, asks `options.resolve` about an upload without a known outcome, never sends a create, and calls a record approved only when the record holds the complete evidence.
+- `Roblox.delivery.attach` accepts `{ absent = "<how you know>" }`, which lets the next upload send again after you established that the service holds nothing. It also accepts the native host, which reads the asset of a native save back.
+- Every change of a delivery record names the revision that it follows, so a slow process cannot overwrite an approval. When a wrong `absent` statement leads to a second asset, the record keeps both IDs, and `upload`, `save` and `reconcile` stop as `duplicate` until `attach` names the one to keep.
 - A retry of an unsent upload is claimed in the store before it is sent, so two flows that retry at once create one asset.
-- Two permission flows on one grant set can no longer both send a chunk. The store creates the write-ahead record exclusively, and the second flow stops with a reason that names the chunk.
+- Two permission flows on one grant set can no longer both send a chunk. `Roblox.permissionStore.files` creates the write-ahead file exclusively, and the second flow stops with a reason that names that file.
 - A semantic ID may contain a colon on every route: closure scans, native record attributes and Blender recipe files. Existing IDs keep their fingerprints and paths, and stored records read the same.
 - The closure scan passes over a file without asset text before it reads the file closely, and `options.include(path, bytes)` selects the files. A large tree scans many times faster.
 - The closure scan reads or reports every value of a field, column or property that names an asset ID. A value that is not a whole ID, such as `"111;222"`, `111.0` or `1.40693E+14`, is listed in `computed`, so the closure stays open. Elsewhere a decimal, a hash or a date is never taken for an ID.
@@ -23,9 +24,10 @@ release may change a public contract.
 
 Migration notes:
 
-- **Permission file host.** `Roblox.permissionStore.files` needs `create(path, bytes)` in place of `write(path, bytes)`. It must make the file only when none exists and return `true`, or `false` when one does. The [API reference](docs/api.md#delivery-journal) has an implementation for Lute. Existing journal files read the same.
-- **Retries.** A delivery record can hold `retries`, and a store can hold a claim record under `<key>_retry_<n>`. A store that copies records field by field must keep `retries`.
-- **Delivery results.** New reasons are `unrecorded`, `unreadable`, `unsent` and `concurrent`. A failed read no longer replaces a recorded verdict. HTTP 408 on a create is now `ambiguous`. A store that raises returns a result instead of an error.
+- **Permission file host.** Call `Roblox.permissionStore.files { fs = fs }` with Lute's `@std/fs`, in place of a host with `list`, `read` and `write`. Create the root directory once; a missing one now raises. Existing journal files read the same.
+- **Native attach.** `Roblox.delivery.native.attach(config, key, assetId)` is now `Roblox.delivery.attach(config, key, { assetId = assetId }, host)`. It reads the asset through `host.readback` before it records the ID, and returns the result that a second `save` returned before.
+- **Delivery stores.** A delivery record can hold `retries`, `revision` and `duplicates`, and a store that copies records field by field must keep them. A store can hold a claim record under `<key>_retry_<n>`. Delivery reads a record again before each write.
+- **Delivery results.** New reasons are `unrecorded`, `unreadable`, `unsent`, `concurrent` and `duplicate`. A failed read no longer replaces a recorded verdict. HTTP 408 on a create is now `ambiguous`. A store that raises returns a result instead of an error.
 - **Authority.** `authorize` must return a table or `nil`. Another value stops as `not_authorized`; before, it raised an error.
 - **Attach.** `Roblox.delivery.attach` records an operation or asset ID only after the service confirmed it. A reference that cannot be read leaves the record as it was; repeat the call later.
 - **Native readback.** `host.readback` must return the `assetId` that it was asked for. Another ID, or none, stops as `identity`.

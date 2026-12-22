@@ -11,13 +11,7 @@ export type Journal = {
 	write: (key: string, record: Delivery.Record) -> (),
 	list: () -> { string },
 }
-export type FileHost = {
-	root: string,
-	json: Delivery.Json,
-	list: (root: string) -> { string },
-	read: (path: string) -> string?,
-	create: (path: string, bytes: string) -> boolean,
-}
+export type Host = { root: string, json: Delivery.Json, fs: RecordFiles.FileSystem }
 export type State = "approved" | "rejected" | "failed" | "unsent" | "pending" | "unresolved"
 export type ReconcileRow = {
 	key: string,
@@ -42,7 +36,6 @@ export type ReconcileResult = {
 }
 
 local CONTRACT = "generate.roblox.delivery-record.v1"
-local MAX_CONTENTION = 100
 local TEXT_FIELDS: { string } = {
 	"source",
 	"sha256",
@@ -75,30 +68,6 @@ local function decodeKey(name: string): string?
 		return string.char(tonumber(digits, 16) or 0)
 	end)
 	return if key ~= "" and encodeKey(key) == name then key else nil
-end
-
-local function same(left: unknown, right: unknown): boolean
-	if type(left) ~= "table" or type(right) ~= "table" then
-		return left == right
-	end
-	local count = 0
-	for key, value in left do
-		local matched = false
-		for otherKey, other in right do
-			if otherKey == key then
-				matched = same(value, other)
-				break
-			end
-		end
-		if not matched then
-			return false
-		end
-		count += 1
-	end
-	for _ in right do
-		count -= 1
-	end
-	return count == 0
 end
 
 local function textMap(value: unknown): { [string]: string }?
@@ -231,6 +200,30 @@ local function restore(value: unknown): (Delivery.Record?, string)
 			derivationFingerprint = link.derivationFingerprint,
 		}
 	end
+	local duplicates = field(value, "duplicates")
+	if duplicates ~= nil then
+		if type(duplicates) ~= "table" then
+			return nil, "duplicates"
+		end
+		local held: { Delivery.Duplicate } = {}
+		for _, duplicate in duplicates do
+			local operation, assetId = field(duplicate, "operation"), field(duplicate, "assetId")
+			local settled = field(duplicate, "settled")
+			if
+				(operation ~= nil and type(operation) ~= "string")
+				or (assetId ~= nil and type(assetId) ~= "string")
+				or (operation == nil and assetId == nil)
+			then
+				return nil, "duplicates"
+			end
+			table.insert(held, {
+				operation = operation,
+				assetId = assetId,
+				settled = if settled == true then true else nil,
+			})
+		end
+		record.duplicates = held
+	end
 	local authority = field(value, "authority")
 	if authority ~= nil then
 		if type(authority) ~= "table" then
@@ -247,14 +240,14 @@ local function restore(value: unknown): (Delivery.Record?, string)
 	return record, ""
 end
 
-local function fileStore(host: FileHost): Journal
-	local files = RecordFiles.open(host, "delivery file store")
+local function files(host: Host): Journal
+	local records = RecordFiles.open(host.fs, "delivery store")
 	local root, json = host.root, host.json
 	if type(root) ~= "string" or root == "" or string.sub(root, -1) == "/" then
-		error("Generate delivery file store requires a root path without a final slash", 2)
+		error("Generate delivery store requires a root path without a final slash", 2)
 	end
 	if type(field(json, "encode")) ~= "function" or type(field(json, "decode")) ~= "function" then
-		error("Generate delivery file store requires json with encode and decode", 2)
+		error("Generate delivery store requires json with encode and decode", 2)
 	end
 
 	local function pathOf(key: string, revision: number): string
@@ -283,17 +276,22 @@ local function fileStore(host: FileHost): Journal
 		if body ~= value and field(value, "fingerprint") ~= Generate.fingerprint(record) then
 			error(path .. " changed after it was written; its record does not match its fingerprint", 0)
 		end
+		record.revision = revision
 		return record
 	end
 	local function open(key: string, revision: number): Delivery.Record?
 		local path = pathOf(key, revision)
-		local bytes = files.read(path)
+		local bytes = records.read(path)
 		return if bytes == nil then nil else parse(path, bytes, key, revision)
 	end
-	local highest: { [string]: number }? = nil
-	local function revisions(): { [string]: number }
-		local found: { [string]: { [number]: boolean } } = {}
-		for _, path in files.list(root) do
+	local known: { [string]: number } = {}
+	local scanned = false
+	local function learn(key: string, revision: number)
+		known[key] = math.max(known[key] or 0, revision)
+	end
+	local function scan(): { [string]: boolean }
+		local found: { [string]: boolean } = {}
+		for _, path in records.list(root) do
 			local name = string.match(string.sub(path, #root + 2), "^(.*)%.json$")
 			if name == nil then
 				continue
@@ -304,41 +302,33 @@ local function fileStore(host: FileHost): Journal
 			if key == nil or revision == nil or (digits ~= nil and revision < 2) then
 				error(path .. " is not a file of this journal; keep other files outside its root", 0)
 			end
-			local held = found[key] or {}
-			held[revision] = true
-			found[key] = held
+			found[key] = true
+			learn(key, revision)
 		end
-		local last: { [string]: number } = {}
-		for key, held in found do
-			for revision in held do
-				last[key] = math.max(last[key] or 0, revision)
-			end
-		end
-		highest = last
-		return last
+		scanned = true
+		return found
 	end
-	local function listedPast(key: string, revision: number): boolean
-		local last = highest or revisions()
-		if (last[key] or 0) > revision then
-			last = revisions()
-		end
-		return (last[key] or 0) > revision
-	end
-	local function latest(key: string): (number, Delivery.Record?)
+	local function latest(key: string, thorough: boolean): (number, Delivery.Record?)
 		local revision = 0
 		local record: Delivery.Record? = nil
+		local listed = false
 		while true do
 			local following = open(key, revision + 1)
-			if following == nil and listedPast(key, revision) then
+			if following == nil then
+				if not listed and (thorough or revision == 0 or not scanned) then
+					listed = true
+					scan()
+				end
+				if (known[key] or 0) <= revision then
+					return revision, record
+				end
 				following = open(key, revision + 1)
 				if following == nil then
 					error(("revision %d of the record %s is missing from %s"):format(revision + 1, key, root), 0)
 				end
 			end
-			if following == nil then
-				return revision, record
-			end
 			revision, record = revision + 1, following
+			learn(key, revision)
 		end
 	end
 	local function append(key: string, revision: number, record: Delivery.Record): boolean
@@ -357,13 +347,14 @@ local function fileStore(host: FileHost): Journal
 		if type(bytes) ~= "string" then
 			error("the json encoder returned no text", 0)
 		end
-		if not same(parse(path, bytes, key, revision), kept) then
+		if not pcall(parse, path, bytes, key, revision) then
 			error("the record of " .. key .. " does not survive its own encoding", 0)
 		end
-		local outcome, reason = files.create(path, bytes)
+		local outcome, reason = records.create(path, bytes)
 		if outcome == "failed" then
 			error(reason, 0)
 		end
+		learn(key, revision)
 		return outcome == "created"
 	end
 
@@ -377,27 +368,24 @@ local function fileStore(host: FileHost): Journal
 
 	return {
 		read = function(key: string): Delivery.Record?
-			local _, record = latest(key)
+			local _, record = latest(key, false)
 			return record
 		end,
 		create = function(key: string, record: Delivery.Record): boolean
-			return append(key, 1, record)
+			return latest(key, true) == 0 and append(key, 1, record)
 		end,
 		write = function(key: string, record: Delivery.Record)
-			for _ = 1, MAX_CONTENTION do
-				local revision, stored = latest(key)
-				if stored ~= nil and same(stored, restore(record)) then
-					return
-				end
-				if append(key, revision + 1, record) then
-					return
-				end
+			local target = record.revision
+			if target == nil or target < 2 or target % 1 ~= 0 then
+				error("a journal write must carry the revision that follows the record it replaces", 0)
 			end
-			error("other writers kept changing the record " .. key, 0)
+			if latest(key, true) ~= target - 1 or not append(key, target, record) then
+				error(("another writer changed the record %s before revision %d"):format(key, target), 0)
+			end
 		end,
 		list = function(): { string }
 			local keys: { string } = {}
-			for key in revisions() do
+			for key in scan() do
 				if not claims(key) then
 					table.insert(keys, key)
 				end
@@ -408,10 +396,20 @@ local function fileStore(host: FileHost): Journal
 	}
 end
 
+local function doubled(record: Delivery.Record): boolean
+	for _, duplicate in record.duplicates or {} do
+		if not duplicate.settled then
+			return true
+		end
+	end
+	return false
+end
+
 local function proven(config: Delivery.Config, key: string, record: Delivery.Record): boolean
 	local creator, assetId = record.creator, record.assetId
 	if
 		record.verdict ~= "approved"
+		or doubled(record)
 		or record.moderation ~= "Approved"
 		or assetId == nil
 		or string.match(assetId, "^[1-9]%d*$") == nil
@@ -430,7 +428,7 @@ local function proven(config: Delivery.Config, key: string, record: Delivery.Rec
 		and record.version ~= ""
 end
 
-local function reconcile(config: Delivery.Config, store: Journal, options: ReconcileOptions?): ReconcileResult
+local function reconcile(config: Delivery.Config, options: ReconcileOptions?): ReconcileResult
 	local opts: ReconcileOptions = options or {}
 	local result: ReconcileResult = {
 		status = "stop",
@@ -438,11 +436,11 @@ local function reconcile(config: Delivery.Config, store: Journal, options: Recon
 		rows = {},
 		counts = { approved = 0, rejected = 0, failed = 0, unsent = 0, pending = 0, unresolved = 0 },
 	}
-	for _, name in { "read", "create", "write", "list" } do
-		if type(field(store, name)) ~= "function" then
-			result.reason = "the journal needs read, create, write and list"
-			return result
-		end
+	local store = config.store
+	local list = if type(store) == "table" then store.list else nil
+	if list == nil then
+		result.reason = "config.store must have list, which returns every key; Roblox.deliveryStore.files has it"
+		return result
 	end
 	local creator = field(config, "creator")
 	local creatorKind, creatorId = field(creator, "kind"), field(creator, "id")
@@ -454,13 +452,11 @@ local function reconcile(config: Delivery.Config, store: Journal, options: Recon
 		result.reason = "a group or user creator with a numeric id is required"
 		return result
 	end
-	local listed, keys = pcall(store.list)
+	local listed, keys = pcall(list)
 	if not listed or type(keys) ~= "table" then
 		result.reason = "the journal could not be listed: " .. tostring(keys)
 		return result
 	end
-	local own = table.clone(config)
-	own.store = store
 	local connected = config.send ~= nil and config.headers ~= nil
 	local halted: string? = nil
 	local reads = 0
@@ -496,13 +492,13 @@ local function reconcile(config: Delivery.Config, store: Journal, options: Recon
 		}
 	end
 
-	local function settle(key: string, record: Delivery.Record): ReconcileRow
+	local function settle(key: string, record: Delivery.Record, repeated: boolean): ReconcileRow
 		local known: Delivery.Result = { verdict = "hold", reason = "pending", retry = "poll", record = record }
 		if proven(config, key, record) then
 			known.verdict, known.reason, known.retry = "approved", "approved", "never"
 			return describe(key, record, known)
 		end
-		if record.moderation == "Rejected" and record.verdict == "stop" then
+		if record.moderation == "Rejected" and record.verdict == "stop" and not doubled(record) then
 			known.verdict, known.reason, known.retry = "stop", "rejected", "never"
 			return describe(key, record, known)
 		end
@@ -536,11 +532,15 @@ local function reconcile(config: Delivery.Config, store: Journal, options: Recon
 			local unread = reach()
 			if unread then
 				known.detail = unread
+				if doubled(record) then
+					known.verdict, known.reason, known.retry = "stop", "duplicate", "never"
+					known.detail = "the service holds more than one upload for this record; " .. unread
+				end
 				return describe(key, record, known)
 			end
-			return describe(key, record, heed(Delivery.resume(own, key)))
+			return describe(key, record, heed(Delivery.resume(config, key)))
 		end
-		local outcome = Delivery.resume(own, key)
+		local outcome = Delivery.resume(config, key)
 		local resolve = opts.resolve
 		if resolve == nil or (outcome.reason ~= "ambiguous" and outcome.reason ~= "concurrent") then
 			return describe(key, record, outcome)
@@ -559,9 +559,13 @@ local function reconcile(config: Delivery.Config, store: Journal, options: Recon
 				outcome.detail = unread
 				return describe(key, record, outcome)
 			end
-			return describe(key, record, heed(Delivery.attach(own, key, reference)))
 		end
-		return describe(key, record, Delivery.attach(own, key, reference))
+		local attached = heed(Delivery.attach(config, key, reference))
+		local newest = attached.record
+		if attached.reason == "concurrent" and newest ~= nil and not repeated then
+			return settle(key, newest, true)
+		end
+		return describe(key, record, attached)
 	end
 
 	local function unreadable(key: string, detail: string): ReconcileRow
@@ -578,7 +582,7 @@ local function reconcile(config: Delivery.Config, store: Journal, options: Recon
 		local row: ReconcileRow = if not readable
 			then unreadable(key, tostring(record))
 			elseif record == nil then unreadable(key, "the listed record is missing")
-			else settle(key, record)
+			else settle(key, record, false)
 		result.counts[row.state] = (result.counts[row.state] or 0) + 1
 		if row.state == "unresolved" then
 			blocked = blocked or row
@@ -609,6 +613,6 @@ end
 
 return table.freeze {
 	CONTRACT = CONTRACT,
-	fileStore = fileStore,
+	files = files,
 	reconcile = reconcile,
 }

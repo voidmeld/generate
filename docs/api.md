@@ -243,14 +243,12 @@ A Lute tool cannot call an MCP server, so the agent makes each call. Generate de
 | Match an unobservable field | `Roblox.assetReadback.UNOBSERVABLE` has `privacy`, `moderation` and `state`. |
 | Read a root asset and the dependencies that you name | `Roblox.assetReadback.census(options, rootAssetId, dependencyAssetIds)` returns a `Census`. |
 | Read one asset | `Roblox.assetReadback.readback(options, assetId)` returns a `Record`. |
-| Record what the service did with an ambiguous upload | [`Roblox.delivery.attach(config, key, reference)`](#resolve-an-ambiguous-upload) |
-| Continue a recorded delivery without its bytes and without a create | [`Roblox.delivery.resume(config, key)`](#resolve-an-ambiguous-upload) |
-| Keep delivery records in files | [`Roblox.delivery.fileStore(host)`](#delivery-journal) returns a `DeliveryJournal`. |
-| Settle every recorded delivery after a crash | [`Roblox.delivery.reconcile(config, store, options?)`](#reconcile-a-journal) returns a `DeliveryReconcileResult`. |
+| Record what the service did with an ambiguous upload or native save | [`Roblox.delivery.attach(config, key, reference, host?)`](#resolve-an-ambiguous-upload) |
+| Keep delivery records in files | [`Roblox.deliveryStore.files(host)`](#delivery-journal) returns a `DeliveryJournal`. |
+| Settle every recorded delivery after a crash | [`Roblox.delivery.reconcile(config, options?)`](#reconcile-a-journal) returns a `DeliveryReconcileResult`. |
 | Get the store key of an upload | `Roblox.delivery.key(format, sha256, assetType)` |
 | Link a delivery record to the manifest entry it delivers | [`Roblox.delivery.provenance(manifest, semanticId)`](#provenance-links) returns a `DeliveryProvenance`, or `nil` and a reason. |
 | Record an asset that was published outside `save`, after a readback confirms it | `Roblox.delivery.native.adopt(config, host, key, assetId, review, kind, provenance?)` |
-| Record an asset ID after an ambiguous native save | `Roblox.delivery.native.attach(config, key, assetId)` |
 | Keep native records on a Studio Instance | `Roblox.delivery.native.attributeStore(instance, httpService)` |
 | Export the native records that you name as plain data | `Roblox.delivery.native.records(store, keys)` returns a `DeliveryNativeExport`. |
 | Save one native object | `Roblox.delivery.native.save(config, host, request)` |
@@ -311,9 +309,10 @@ Public types (definitions in [package source](../src/roblox/init.luau)):
 - `Roblox.DeliveryProvenance`
 - `Roblox.DeliveryStore`
 - `Roblox.DeliveryReference`
+- `Roblox.DeliveryDuplicate`
 - `Roblox.DeliveryJson`
 - `Roblox.DeliveryJournal`
-- `Roblox.DeliveryFileHost`
+- `Roblox.DeliveryStoreHost`
 - `Roblox.DeliveryReconcileOptions`
 - `Roblox.DeliveryReconcileRow`
 - `Roblox.DeliveryReconcileState`
@@ -370,6 +369,8 @@ Public types (definitions in [package source](../src/roblox/init.luau)):
 - `Roblox.ProjectFiles`
 - `Roblox.ProjectMemo`
 - `Roblox.ProjectHost`
+- `Roblox.RecordFileHandle`
+- `Roblox.RecordFileSystem`
 - `Roblox.SnapshotEvaluate`
 ## Record construction
 
@@ -731,12 +732,13 @@ Only `approved` permits the next action.
 | `ambiguous` | stop | The request may have been sent and has no recorded outcome. HTTP 408 and 5xx on a create count as sent. |
 | `rejected` | stop | Moderation rejected the asset. |
 | `refused` | stop | HTTP 401 or 403, or refusal text. The record keeps a refused file create. The adapter does not send it again. |
-| `concurrent` | stop | Another invocation owns this record or its retry. |
+| `concurrent` | stop | Another invocation owns this record or its retry, or changed the record during this call. |
+| `duplicate` | stop | The service holds more than one asset for this record. `detail` names each one. [Choose the one to keep](#two-assets-for-one-record). |
 | `identity`, `invalid`, `unreviewed`, `not_authorized`, `failed`, `warning`, `inspection` | stop | The input, record, creator or host result is unacceptable. |
 
 The consumer owns rights, review authenticity, native-object identity and authorized scope.
 This adapter checks the supplied records. It does not establish independent review and does not enforce the destination of the brief.
-Use a durable store whose `create` is atomic and returns `false` for an existing key, such as the [delivery journal](#delivery-journal). A store that raises stops the action before a send.
+Use a durable store whose `create` is atomic and returns `false` for an existing key, such as the [delivery journal](#delivery-journal). The store must keep every field of a `Roblox.DeliveryRecord`. A store that raises stops the action before a send.
 A record is recovery data. It is not an accepted core receipt.
 `stop` ends the assigned action. Recovery needs reconciled evidence.
 
@@ -770,7 +772,7 @@ A record is kept per bytes and asset type. The default type of a format keeps th
 #### Resolve an ambiguous upload
 
 A failure after the request left is `ambiguous`, and nothing is sent again until you resolve it.
-Find out what the service holds outside Generate. Then call `Roblox.delivery.attach(config, key, reference)` with one field of a `DeliveryReference`:
+Find out what the service holds outside Generate. Then call `Roblox.delivery.attach(config, key, reference, host?)` with one field of a `DeliveryReference`:
 
 | Reference | Use it when | Effect |
 | --- | --- | --- |
@@ -778,46 +780,45 @@ Find out what the service holds outside Generate. Then call `Roblox.delivery.att
 | `{ absent = "<how you know>" }` | The service holds nothing. | Records the statement, of at least 8 bytes, and returns `unsent`, so the next upload may send again. |
 
 - `attach` also accepts an `assetId` for an accepted upload whose operation expired, and a corrected reference while the attached ID is unconfirmed.
+- The transport of `config` reads the reference back. For a [native save](#native-objects), pass the native `host` as well, and its `readback` reads the asset.
 - An `absent` reference also reopens a create that was refused or failed, once you fixed its cause.
-- An `absent` statement is your word, and it is the only way to send again. A wrong statement creates a second asset. A record cannot show whether its sender crashed or is still waiting, so make sure that no other process is uploading before you state it.
-- `Roblox.delivery.resume(config, key)` continues a record without its bytes. It reads back an operation or an asset ID, returns `unsent` for a record that can be sent, and never creates anything.
+- An `absent` statement is your word, and it is the only way to send again. A record cannot show whether its sender crashed or is still waiting, so make sure that no other process is uploading before you state it.
+- A search by display name shows neither presence nor absence: names repeat, and the service can list a new asset late. Mark each upload, for example with its SHA-256 in `description`, and check once that the service returns the mark unchanged. Search for the mark, and state `absent` only when a wait that you chose has passed since `record.startedAt`.
+
+##### Two assets for one record
+
+After a wrong `absent` statement, the service can hold two assets for one record. The record then keeps the later one in `duplicates`, a list of `Roblox.DeliveryDuplicate` with an `operation` or `assetId`.
+Each later `upload`, `save` and `reconcile` stops as `duplicate` and sends nothing. Call `attach` with the `assetId` that you keep. The record then names that asset, and lists every other one as `settled`, so you can archive it in the service.
 
 #### Delivery journal
 
-`Roblox.delivery.fileStore(host)` keeps delivery records in files, so an upload survives a crash without journal code of your own. It returns a `DeliveryJournal`: `read`, `create` and `write` as `config.store` uses them, and `list()`, which returns the recorded keys.
-
-The `DeliveryFileHost` supplies `root`, `json` with `encode` and `decode`, `list(root)`, `read(path)` and `create(path, bytes)`. `list` returns file names, and `read` returns `nil` for an absent file.
-`create` must make a file only when none exists, and return `false` when one does. The journal tests that once, with a second create of its first file, and refuses a host that overwrites. The same function serves the [permission store](#journal-store).
+`Roblox.deliveryStore.files(host)` keeps delivery records in files, so an upload survives a crash without journal code of your own. It returns a `DeliveryJournal`: `read`, `create` and `write` as `config.store` uses them, and `list()`, which returns the recorded keys.
 
 ```luau
-local function createFile(path: string, bytes: string): boolean
-	for attempt = 1, 100 do
-		local pending = ("%s.%d.tmp"):format(path, attempt)
-		local opened, file = pcall(fs.open, pending, "x")
-		if opened then
-			fs.write(file, bytes)
-			fs.close(file)
-			local linked = pcall(fs.link, pending, path)
-			fs.remove(pending)
-			assert(linked or fs.exists(path), "could not create " .. path)
-			return linked
-		end
-	end
-	error("could not open a temporary file beside " .. path)
-end
+local store = Roblox.deliveryStore.files {
+	root = "records/deliveries",
+	json = { encode = Generate.orderedJson.value, decode = json.deserialize },
+	fs = require "@std/fs",
+}
 ```
 
-Here `fs` is `@std/fs`. The mode `x` gives each process its own temporary file. The hard link makes a whole file appear at once, or fails because another process was first. The [delivery journal example](../examples/delivery-journal.luau) runs the whole host through a crash and its recovery.
+The `DeliveryStoreHost` names an existing directory as `root`. Its `fs` is the file system module of the runtime; in Lute, pass `@std/fs` itself. The same `fs` serves the [permission store](#journal-store).
+Another runtime supplies the functions of a `Roblox.RecordFileSystem`: `exists`, `listDirectory`, `readFileToString`, `open`, `write`, `close`, `link` and `remove`. There, `open(path, "x")` and `link(from, to)` must raise when the file exists.
+
+Generate creates each file under a temporary name and gives it its own name with a hard link. The link fails when that name exists, so one of several processes wins, and no reader sees half a file. A file system without hard links stops the delivery before a send. A crash can leave a file that ends in `.tmp`. The store ignores it.
 
 - Each change of a record is a new file: `<key>.json`, then `<key>.2.json` and so on. No file is changed or removed. Every byte of a key outside letters, digits, `_` and `-` is written as `%XX`, so a key may contain a colon.
 - A file holds `contract`, `key`, `revision`, `record` and the `fingerprint` of that record, so a later edit is found. A `<key>.json` that holds only a record, as another store may have written it, is read as revision 1.
-- An edited or damaged file, a missing revision or a foreign `.json` file under `root` raises, and delivery then stops as `unreadable`. Name temporary files so that they do not end in `.json`.
-- To repair an unreadable record, restore its file from a copy. If only the last revision is damaged and no copy exists, move that file out of `root`. The record then stands at the revision before it, and the next call reads the service again or stops until you attach a reference. If the first revision is lost, do not upload that file again until you know that the service does not hold it.
-- Keep `root` in durable storage and in one place for every process that delivers for the same creator.
+- A record that is read carries its `revision`, and `write` takes only a record with the revision that follows the newest one. When another process wrote first, `write` raises, and the delivery reads the newest record before it goes on.
+- An edited or damaged file, a missing revision or a foreign `.json` file under `root` raises, and delivery then stops as `unreadable`. The store remembers the newest revision of each key, so it also notices a file that is lost while it runs.
+- To repair an unreadable record, restore its file from a copy. If only the last revision is damaged and no copy exists, move that file out of `root` and make a new store. The record then stands at the revision before it, and the next call reads the service again or stops until you attach a reference. If the first revision is lost, do not upload that file again until you know that the service does not hold it.
+- Keep `root` in durable storage and in one place for every process that delivers for the same creator. Lute has no call that forces a file to disk, so a power cut can lose the newest revision.
+
+The [delivery journal example](../examples/delivery-journal.luau) runs a crash and its recovery.
 
 #### Reconcile a journal
 
-`Roblox.delivery.reconcile(config, store, options?)` settles every record of a journal, for example at the start of each run. It never sends a create, so it is safe to repeat.
+`Roblox.delivery.reconcile(config, options?)` settles every record of `config.store`, for example at the start of each run. The store must have `list`, as a [delivery journal](#delivery-journal) has. It never sends a create, so it is safe to repeat.
 Without `config.send` it reports from the files alone.
 
 | `state` of a `DeliveryReconcileRow` | Meaning | Next step |
@@ -827,7 +828,7 @@ Without `config.send` it reports from the files alone.
 | `failed` | The service refused or failed the create. | Fix the cause, then attach an `absent` statement. |
 | `unsent` | Nothing was created. | Upload again. |
 | `pending` | The service has not finished, or it was not read. | Reconcile again later. |
-| `unresolved` | Something may exist that the journal cannot prove, or the record cannot be read. | Supply `options.resolve`, or attach a reference. For `unreadable`, repair the [journal](#delivery-journal) first. |
+| `unresolved` | Something may exist that the journal cannot prove, the service holds two assets, or the record cannot be read. | Supply `options.resolve`, or attach a reference. For `unreadable`, repair the [journal](#delivery-journal) first. |
 
 - The `status` is `settled` when no row is `pending` or `unresolved`, `hold` when one is `pending`, and `stop` when one is `unresolved` or the call cannot run. `reason` names the first open key. `counts` has one number per state.
 - A row keeps the `reason` of the [reason table](#direct-delivery). `unproven` is its own: the record claims an approval without the complete evidence.
@@ -837,9 +838,11 @@ Without `config.send` it reports from the files alone.
 - An approved row states what was recorded. To learn the moderation state now, use the [census](#asset-readback).
 
 ```luau
-local journal = Roblox.delivery.fileStore(host)
-local config = { creator = creator, store = journal, json = host.json, sha256 = sha256, send = send, headers = headers }
-local settled = Roblox.delivery.reconcile(config, journal, { resolve = findInInventory })
+local config = {
+	creator = creator, store = Roblox.deliveryStore.files(host), json = host.json,
+	sha256 = sha256, send = send, headers = headers, now = now,
+}
+local settled = Roblox.delivery.reconcile(config, { resolve = findByMark })
 assert(settled.status == "settled", settled.reason)
 for _, request in requests do
 	report(Roblox.delivery.upload(config, request))
@@ -856,8 +859,7 @@ It uses `AssetService:CreateAssetAsync` through `host.create`.
 - `host.inspect` can refuse the object before any save.
 - A throw, a result that is not `Success`, a missing ID or a warning stops the action and keeps the record.
 - `host.readback(assetId)` resumes a recorded asset ID. It returns `assetId`, `creator`, `assetType`, `version` and `moderation`. The object is never saved twice.
-- If a call never returned an ID, call `Roblox.delivery.native.attach(config, key, assetId)`. It records the ID and returns `hold`. Then call `save` again to read it back without a create.
-- If the service holds nothing for the key, call `Roblox.delivery.attach(config, key, { absent = "<how you know>" })`. The next `save` may then create once more.
+- If a call never returned an ID, [attach](#resolve-an-ambiguous-upload) the asset with `Roblox.delivery.attach(config, key, { assetId = assetId }, host)`. It records the ID after `host.readback` confirmed it. An `absent` reference lets the next `save` create once more.
 - If the save succeeds and its record cannot be written, the result is `unrecorded` and names the asset ID to attach.
 - `Roblox.delivery.native.attributeStore(instance, httpService)` keeps the records as JSON attributes on a Studio Instance, so that a session can resume. Keep that Instance durably. The attribute is `<key>Record`; a key that is not a valid attribute name, such as one with a colon, is written with `/XX` for each other byte and the ending `RecordKey`.
 - Native approval does not require a version. The readback must name the asset ID that was asked for; another ID or none stops as `identity`. The host must supply a trustworthy readback.
@@ -927,13 +929,11 @@ The link is the consumer's statement. The adapter checks its shape and the byte 
 | Upload several files, stopping at the first refusal | `Roblox.delivery.queue(config, items, options)` |
 | Get the store key of an upload | `Roblox.delivery.key(format, sha256, assetType)` |
 | Link a delivery record to the manifest entry it delivers | [`Roblox.delivery.provenance(manifest, semanticId)`](#provenance-links) returns a `DeliveryProvenance`, or `nil` and a reason. |
-| Record what the service did with an ambiguous upload | [`Roblox.delivery.attach(config, key, reference)`](#resolve-an-ambiguous-upload) |
-| Continue a recorded delivery without its bytes and without a create | [`Roblox.delivery.resume(config, key)`](#resolve-an-ambiguous-upload) |
-| Keep delivery records in files | [`Roblox.delivery.fileStore(host)`](#delivery-journal) returns a `DeliveryJournal`. |
-| Settle every recorded delivery after a crash | [`Roblox.delivery.reconcile(config, store, options?)`](#reconcile-a-journal) returns a `DeliveryReconcileResult`. |
+| Record what the service did with an ambiguous upload or native save | [`Roblox.delivery.attach(config, key, reference, host?)`](#resolve-an-ambiguous-upload) |
+| Keep delivery records in files | [`Roblox.deliveryStore.files(host)`](#delivery-journal) returns a `DeliveryJournal`. |
+| Settle every recorded delivery after a crash | [`Roblox.delivery.reconcile(config, options?)`](#reconcile-a-journal) returns a `DeliveryReconcileResult`. |
 | Save one native object | `Roblox.delivery.native.save(config, host, request)` |
 | Record an asset that was published outside `save`, after a readback confirms it | `Roblox.delivery.native.adopt(config, host, key, assetId, review, kind, provenance?)` |
-| Record an asset ID after an ambiguous native save | `Roblox.delivery.native.attach(config, key, assetId)` |
 | Export the native records that you name as plain data | `Roblox.delivery.native.records(store, keys)` returns a `DeliveryNativeExport`. |
 | Keep native records on a Studio Instance | `Roblox.delivery.native.attributeStore(instance, httpService)` |
 
@@ -1195,7 +1195,7 @@ Each journal row is one JSON object with `contract`, `status`, `source`, `closur
 local result = Roblox.permissionFlow.run({
 	universeId = universeId, groupId = groupId, credential = credential,
 	send = sendWithKey, decode = json.deserialize, encode = Generate.orderedJson.value, sha256 = sha256,
-	store = Roblox.permissionStore.files(journalFiles),
+	store = Roblox.permissionStore.files { fs = fs },
 	scope = { root = "ops/grants", source = commit, closure = closureDigest },
 	holds = { source = "studio-load-probe", read = readUniversePermissions },
 }, assetIds)
@@ -1223,18 +1223,9 @@ The report is as true as the reader. It sends nothing, grants nothing and author
 A `PermissionStore` keeps journal records. It has `list(root)`, which returns the sorted paths directly under a root, `read(path)`, and `create(path, bytes)`, which returns `true`, or `false` and a reason. A record is written once and never changed.
 
 - `Roblox.permissionStore.memory(seed?)` keeps records in memory, for tests and dry runs.
-- `Roblox.permissionStore.files(host)` wraps a `PermissionStoreHost` of `list(root)`, `read(path)` and `create(path, bytes)`. The host's `create` makes a file only when none exists and returns `false` when one does. The store tests that once with a second create, reads each record back and refuses bytes that differ. `list` accepts bare file names or paths under the root, ignores nested files and raises on a path outside the root.
+- `Roblox.permissionStore.files { fs = fs }` keeps records in files under an existing directory. A `PermissionStoreHost` holds only the `fs` that the [delivery journal](#delivery-journal) describes. The store creates each file exclusively, reads it back and refuses bytes that differ. `list` ignores nested directories.
 
-```luau
-local store = Roblox.permissionStore.files {
-	list = listNames,
-	read = function(path) return if fs.exists(path) then fs.readFileToString(path) else nil end,
-	create = createFile,
-}
-```
-
-`listNames(root)` returns the file names under a directory, and `createFile` is the function of the [delivery journal](#delivery-journal). A `create` that checks and then writes is not enough: two flows can both pass the check.
-With an exclusive `create`, two flows may start the same set: one creates the write-ahead file of a chunk and sends it, and the other stops with a reason that names the file. Two different sets of one source have different files and may run together. Keep the root in durable, versioned storage.
+Two flows may start the same set at once: one creates the write-ahead file of a chunk and sends it, and the other stops with a reason that names the file. Two different sets of one source have different files and may run together. Keep the root in durable, versioned storage.
 
 ### Permission batches
 

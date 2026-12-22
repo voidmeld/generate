@@ -4,6 +4,7 @@ local json = require "@std/json"
 local Generate = require "../src/core"
 local Roblox = require "../src/roblox"
 local Test = require "./harness"
+local memoryFiles = require "./fixtures/memory-files"
 local field = require("../src/roblox/wire").field
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
@@ -372,7 +373,8 @@ describe("permission flow", function()
 		expect(#w.patches):toBe(1)
 		local blocked = Flow.run(w.config, { "9002" })
 		expect(blocked.status):toBe "refused"
-		expect(blocked.reason):toBe "chunk has a write-ahead without a terminal outcome; retry refused"
+		expect(blocked.reason):toContain "chunk has a write-ahead without a terminal outcome; retry refused: grants/"
+		expect(blocked.reason):toContain ".chunk-001.attempt-1.write-ahead.json"
 		w.config.reconciled = function(path)
 			return string.find(path, "write-ahead.json", 1, true) ~= nil
 		end
@@ -951,100 +953,60 @@ describe("permission store", function()
 		expect(store.read "grants/missing.json"):toBeNil()
 	end)
 
-	it("creates each record once through the file host and checks that it reads back", function()
-		local disk: { [string]: string } = { ["grants/a.json"] = "kept" }
+	it("creates each record once and checks that it reads back", function()
+		local disk: { [string]: string } = { ["grants/a.json"] = "kept", ["grants/deep/c.json"] = "nested" }
+		local fault = ""
+		local base = memoryFiles(disk, "grants", function(call)
+			if call == fault then
+				error "read-only volume"
+			end
+		end)
 		local lossy = false
 		local store = Store.files {
-			list = function()
-				return { "b.json", "grants/a.json", "grants/deep/c.json" }
-			end,
-			read = function(path)
-				return disk[path]
-			end,
-			create = function(path, bytes)
-				if path == "grants/locked.json" then
-					error "read-only volume"
-				end
-				if disk[path] ~= nil then
-					return false
-				end
-				disk[path] = if lossy then string.sub(bytes, 1, 1) else bytes
-				return true
-			end,
+			fs = {
+				exists = base.exists,
+				listDirectory = base.listDirectory,
+				readFileToString = base.readFileToString,
+				open = base.open,
+				write = function(file, contents)
+					base.write(file, if lossy then string.sub(contents, 1, 1) else contents)
+				end,
+				close = base.close,
+				link = base.link,
+				remove = base.remove,
+			},
 		}
-		expect(store.list "grants"):toEqual { "grants/a.json", "grants/b.json" }
-		local stray = Store.files {
-			list = function()
-				return { "elsewhere/a.json" }
-			end,
-			read = function()
-				return nil
-			end,
-			create = function()
-				return true
-			end,
-		}
-		expect((Test.protectedCall(stray.list, "grants"))):toBe(false)
+		disk["grants/a.json.1.tmp"] = "left by a process that ended"
+		expect(store.list "grants"):toEqual { "grants/a.json" }
 		local kept, keptReason = store.create("grants/a.json", "new")
 		expect(kept):toBe(false)
 		expect(keptReason):toContain "already exists"
 		expect(disk["grants/a.json"]):toBe "kept"
 		expect((store.create("grants/n.json", "new"))):toBe(true)
 		expect(store.read "grants/n.json"):toBe "new"
-		local locked, lockedReason = store.create("grants/locked.json", "x")
-		expect(locked):toBe(false)
-		expect(lockedReason):toContain "read-only volume"
+		expect(store.read "grants/missing.json"):toBeNil()
+		for _, call in { "open", "write", "link" } do
+			fault = call
+			local locked, lockedReason = store.create("grants/locked.json", "x")
+			expect(locked):toBe(false)
+			expect(lockedReason):toContain "read-only volume"
+			expect(lockedReason):toContain "grants/locked.json"
+		end
+		fault = ""
 		lossy = true
 		local torn, tornReason = store.create("grants/t.json", "whole")
 		expect(torn):toBe(false)
 		expect(tornReason):toContain "did not read back"
+		local listed, reason = Test.protectedCall(store.list, "elsewhere")
+		expect(listed):toBe(false)
+		expect(tostring(reason)):toContain "the record directory elsewhere does not exist"
 	end)
 
-	it("refuses a file host that can replace a record", function()
+	it("names what replaces the functions of an earlier host", function()
 		local refused, why = Test.protectedCall(Store.files, { list = print, read = print, write = print })
 		expect(refused):toBe(false)
-		expect(tostring(why)):toContain "create makes a file only when none exists"
-		local disk: { [string]: string } = {}
-		local function host(answer: unknown): unknown
-			return {
-				list = function()
-					return {}
-				end,
-				read = function(path: string)
-					return disk[path]
-				end,
-				create = function(path: string, bytes: string)
-					disk[path] = bytes
-					return answer
-				end,
-			}
-		end
-		for index, answer in { true, "made" } do
-			local built, store = Test.protectedCall(Store.files, host(answer))
-			expect(built):toBe(true)
-			local create = field(store, "create")
-			local called, made = Test.protectedCall(create, ("grants/%d.json"):format(index), "x")
-			expect({ called, made }):toEqual { true, false }
-		end
-	end)
-
-	it("says what a file host did wrong", function()
-		local disk: { [string]: string } = {}
-		local store = Store.files {
-			list = function()
-				return {}
-			end,
-			read = function(path)
-				return disk[path]
-			end,
-			create = function(path, bytes)
-				disk[path] = bytes
-				return true
-			end,
-		}
-		local _, reason = store.create("grants/a.json", "x")
-		expect(reason):toContain "must return false when the file exists"
-		expect(reason):toContain "grants/a.json"
+		expect(tostring(why)):toContain "permission store requires fs"
+		expect(tostring(why)):toContain "it replaces the functions list, read, write and create"
 	end)
 end)
 
@@ -1060,28 +1022,11 @@ describe("two permission flows at once", function()
 			end
 		end
 		local files = Store.files {
-			list = function(root)
-				pause()
-				local names: { string } = {}
-				for path in disk do
-					if string.sub(path, 1, #root + 1) == root .. "/" then
-						table.insert(names, path)
-					end
+			fs = memoryFiles(disk, SCOPE.root, function(call)
+				if call ~= "open" and call ~= "write" and call ~= "read" then
+					pause()
 				end
-				return names
-			end,
-			read = function(path)
-				pause()
-				return disk[path]
-			end,
-			create = function(path, bytes)
-				pause()
-				if disk[path] ~= nil then
-					return false
-				end
-				disk[path] = bytes
-				return true
-			end,
+			end),
 		}
 		local send = w.config.send
 		w.config.store = files

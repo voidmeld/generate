@@ -25,6 +25,7 @@ return table.freeze {
 	"tests/permission-journal.verify.luau",
 	"tests/project-mounts.verify.luau",
 	"tests/project-snapshot.verify.luau",
+	"tests/record-files.lute.verify.luau",
 	"tests/roblox-destination.verify.luau",
 	"tests/semantic-id.lute.verify.luau",
 	"tests/studio.verify.luau",

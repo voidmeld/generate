@@ -7,7 +7,7 @@ export type Store = {
 	create: (path: string, bytes: string) -> (boolean, string),
 }
 
-export type Host = RecordFiles.Host
+export type Host = { fs: RecordFiles.FileSystem }
 
 local function memory(seed: { [string]: string }?): Store
 	local held: { [string]: string } = if seed then table.clone(seed) else {}
@@ -36,7 +36,7 @@ local function memory(seed: { [string]: string }?): Store
 end
 
 local function files(host: Host): Store
-	local records = RecordFiles.open(host, "permission store")
+	local records = RecordFiles.open(host.fs, "permission store")
 	return {
 		list = records.list,
 		read = records.read,
