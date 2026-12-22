@@ -336,7 +336,11 @@ local function files(host: Host): Journal
 			error(reason, 0)
 		end
 		learn(key, revision)
-		return outcome == "created"
+		if outcome ~= "created" then
+			return false
+		end
+		scan()
+		return known[key] == revision
 	end
 
 	local function claims(key: string): boolean

@@ -39,6 +39,7 @@ type Asset = {
 	moderation: string?,
 	operation: string,
 	assetId: string,
+	running: boolean?,
 	problem: { code: number, message: string, details: { unknown }? }?,
 }
 type Answer = (method: string, count: number) -> Roblox.DeliveryReply?
@@ -103,8 +104,10 @@ local function world(): World
 		end
 		for _, asset in assets do
 			if string.sub(request.url, -#asset.operation) == asset.operation then
-				local finished: { [string]: unknown } = { done = true }
-				if asset.problem then
+				local finished: { [string]: unknown } = { done = not asset.running }
+				if asset.running then
+					return { status = 200, body = JSON.encode(finished) }
+				elseif asset.problem then
 					finished.error = asset.problem
 				else
 					finished.response = { assetId = asset.assetId }
@@ -463,6 +466,48 @@ describe("delivery file store", function()
 		expect(written):toBe(false)
 		expect(tostring(reason)):toContain "another writer changed the record"
 		expect(assert(w.journal.read(KEY)).attempt):toBe "accepted"
+	end)
+
+	it("refuses a revision that fills a gap below newer ones", function()
+		local w = world()
+		local other = Store.files(w.host)
+		local path = ("%s/%s.2.json"):format(ROOT, KEY)
+		w.journal.create(KEY, { attempt = "sending" })
+		w.pause = function(call)
+			if call == "link" then
+				w.pause = nil
+				other.write(KEY, { attempt = "accepted", operation = "operations/1-a", revision = 2 })
+				other.write(KEY, { attempt = "accepted", assetId = "5", revision = 3 })
+				w.disk[path] = nil
+			end
+		end
+		local written, reason = Test.protectedCall(w.journal.write, KEY, { attempt = "unsent", revision = 2 })
+		expect(written):toBe(false)
+		expect(tostring(reason)):toContain "another writer changed the record"
+		expect(assert(w.journal.read(KEY)).assetId):toBe "5"
+	end)
+
+	it("sends nothing when the first revision was lost while another process uploaded", function()
+		local w = world()
+		local path = ROOT .. "/" .. KEY .. ".json"
+		w.pause = function(call)
+			if call == "link" then
+				w.pause = nil
+				local other = table.clone(w.config)
+				other.store = Store.files(w.host)
+				expect(Delivery.upload(other, upload(BYTES)).verdict):toBe "approved"
+				w.disk[path] = nil
+			end
+		end
+		local late = Delivery.upload(w.config, upload(BYTES))
+		expect({ late.verdict, late.reason }):toEqual { "stop", "concurrent" }
+		expect(w.posts):toBe(1)
+		for _, config in { w.config, restart(w) } do
+			local again = Delivery.upload(config, upload(BYTES))
+			expect({ again.verdict, again.assetId }):toEqual { "approved", "70001" }
+			expect(Delivery.reconcile(config).status):toBe "settled"
+		end
+		expect(w.posts):toBe(1)
 	end)
 
 	it("never treats a record as new after it lost its first revision or every file", function()
@@ -1102,6 +1147,91 @@ describe("delivery recovery", function()
 		expect(outcome.detail):toContain "asset 70001"
 		expect(outcome.detail):toContain "asset 70002"
 		expect(held(newest(w, w.journal))):toEqual { ["70001"] = true, ["70002"] = true }
+	end)
+
+	local function during(w: World, change: () -> ())
+		local entered = false
+		w.answer = function(method: string): Roblox.DeliveryReply?
+			if method == "GET" and not entered then
+				entered = true
+				change()
+			end
+			return nil
+		end
+	end
+
+	it("follows the choice between two assets that was made while the other one was read", function()
+		local w = world()
+		local first = started(w)
+		local config = restart(w)
+		Delivery.attach(config, KEY, { absent = ABSENT })
+		local later = started(w)
+		finished(first)
+		expect(finished(later).reason):toBe "duplicate"
+		expect(newest(w, w.journal).assetId):toBe "70002"
+		during(w, function()
+			expect(Delivery.attach(config, KEY, { assetId = "70001" }).verdict):toBe "approved"
+		end)
+		local late = Delivery.upload(restart(w), upload(BYTES))
+		expect({ late.reason, late.assetId }):toEqual { "concurrent", "70001" }
+		settled(w, config, "70001")
+	end)
+
+	it("never puts a failed operation back after another process sent the upload again", function()
+		local w = world()
+		w.answer = only("GET", 200, '{ "done": false }')
+		expect(Delivery.upload(w.config, upload(BYTES)).reason):toBe "pending"
+		w.assets[1].problem = { code = 3, message = "conversion broke" }
+		local config = restart(w)
+		during(w, function()
+			expect(Delivery.upload(config, upload(BYTES)).reason):toBe "failed"
+			expect(Delivery.attach(config, KEY, { absent = ABSENT }).reason):toBe "unsent"
+			expect(Delivery.upload(config, upload(BYTES)).verdict):toBe "approved"
+		end)
+		local late = Delivery.upload(restart(w), upload(BYTES))
+		expect({ late.reason, late.assetId }):toEqual { "concurrent", "70002" }
+		expect(newest(w, w.journal).duplicates):toBeNil()
+		settled(w, config, "70002")
+		expect(w.posts):toBe(2)
+	end)
+
+	it("never puts a wrong asset back after another process corrected it", function()
+		local w = world()
+		started(w)
+		table.insert(w.assets, {
+			bytes = "other",
+			assetType = "Image",
+			operation = "operations/cccc-0001",
+			assetId = "80001",
+		})
+		local config = restart(w)
+		expect(Delivery.attach(config, KEY, { assetId = "80001" }).reason):toBe "pending"
+		during(w, function()
+			expect(Delivery.attach(config, KEY, { assetId = "70001" }).verdict):toBe "approved"
+		end)
+		local late = Delivery.upload(restart(w), upload(BYTES))
+		expect({ late.reason, late.assetId }):toEqual { "concurrent", "70001" }
+		expect(newest(w, w.journal).duplicates):toBeNil()
+		settled(w, config, "70001")
+	end)
+
+	it("keeps an operation without an asset open when another asset is chosen", function()
+		local w = world()
+		local first = started(w)
+		local config = restart(w)
+		Delivery.attach(config, KEY, { absent = ABSENT })
+		w.assets[1].running = true
+		expect(Delivery.upload(config, upload(BYTES)).verdict):toBe "approved"
+		expect(finished(first).reason):toBe "duplicate"
+		local early = Delivery.attach(config, KEY, { assetId = "70002" })
+		expect(early.reason):toBe "duplicate"
+		expect(early.detail):toContain "operations/0001-0001"
+		expect(Delivery.reconcile(config).status):toBe "stop"
+		w.assets[1].running = nil
+		expect(Delivery.upload(config, upload(BYTES)).detail):toContain "asset 70001"
+		expect(Delivery.attach(config, KEY, { assetId = "70002" }).verdict):toBe "approved"
+		expect(held(newest(w, w.journal))):toEqual { ["70001"] = true, ["70002"] = true }
+		settled(w, config, "70002")
 	end)
 
 	it("settles every record when the service explains why an operation failed", function()

@@ -1013,7 +1013,7 @@ The scan reads a value or reports it. Where a field, a column or a property name
 
 The same holds for what stands below such a name: a YAML block, a TOML table, a list, or a Luau table inside `table.freeze`.
 
-Zero, `nil`, an empty value, an engine file and the name of another ID field hold no asset. A variable or a call is not reported; the literal behind it is read where it is written, if that place names an ID. A `.txt` file is prose, so a field there is reported only when its value starts with a number; `assetId: id=123` is passed over. Elsewhere a number is only a number, and the scan never takes an ID from part of a longer value.
+Zero, `nil`, an empty value, an engine file and the name of another ID field hold no asset. A variable or a call is not reported; the literal behind it is read where it is written, if that place names an ID. A `.txt` file is prose, so a field there is reported only when its value starts with a number; `assetId: id=123` is passed over. A key without quotes, which JSON5 allows, is not read in a JSON file. Elsewhere a number is only a number, and the scan never takes an ID from part of a longer value.
 
 The `AssetClosureScan` has sorted unique `assetIds` and `semanticIds`, every reference, `computed`, `diagnostics`, `scanned` and `skipped`. `computed` lists each `path:line`, and each `path: Class.Property` of a binary model, where the scan found an asset but could not name it. Besides the values above, that is an address or an `asset:` text which is assembled at run time or malformed, and an asset call with a number among several arguments. `diagnostics` lists each unreadable model and each `path:line` whose ID is 2^53 or more, which no record can hold exactly.
 

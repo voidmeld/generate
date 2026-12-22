@@ -319,6 +319,7 @@ describe("asset closure numbers", function()
 				"0",
 				"'rbxasset:" .. "//a.png'",
 				"`rbxasset:" .. "//{given}.png`",
+				"'rbxthumb:" .. "//type=Avatar&id=41'",
 				"find(5, other)",
 				"{}",
 				"{ 'https://www.example.com/sign' }",
@@ -329,6 +330,7 @@ describe("asset closure numbers", function()
 			expect(read("a.luau", "return { imageId = " .. value .. ", size = 5 }")):toEqual {}
 		end
 		expect(read("a.luau", "return { imageId = 'ImageId' }")):toEqual {}
+		expect(read("a.luau", "return sign['ImageId'] == (5)")):toEqual {}
 		expect(read("a.luau", "type ImageId = 'small' | 'large'")):toEqual {}
 		expect(read("a.luau", "send('/items?imageId=' .. other .. '&n=5')")):toEqual {}
 	end)
@@ -551,6 +553,8 @@ describe("asset closure files", function()
 			["a.jsonc"] = {
 				['{ "soundId": /* hit */ 71 }'] = "71",
 				['{ "soundId": // hit\n\t71 }'] = "71",
+				['{ "soundId":// hit\n\t71 }'] = "71",
+				["{ soundId: 71 }"] = "",
 				['{ "soundId" /* hit\n */ : 71 }'] = "71",
 				['{ "soundIds": ["' .. page .. '"] }'] = "?",
 				['{ "soundIds": ["https://www.example.com/asset/?id=71", "https://www.example.com/hit"] }'] = "71",

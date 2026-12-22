@@ -438,16 +438,12 @@ end
 
 local function entries(whole: string, isField: (string) -> boolean, take: (string) -> ()): boolean
 	local unread = false
-	local function keyed(before: string): string?
-		return string.match(before, "([%w_][%w_%-%. ]*)[\"']?%s*%]?%s*[=:]%s*[\"'`]?$")
-	end
-	for first, address in string.gmatch(whole, "()(%a+://[^%s\"'`<>]*)") do
-		if type(first) ~= "number" or type(address) ~= "string" or string.find(address, "%d") == nil then
+	for address in string.gmatch(whole, "%a+://[^%s\"'`<>]*") do
+		if string.find(address, "%d") == nil then
 			continue
 		end
-		local key = keyed(string.sub(whole, math.max(1, first - 64), first - 1))
 		local _, refused = weigh((string.gsub(address, "[%]%)},;]+$", "")))
-		unread = unread or (refused and (key == nil or not isField(key)))
+		unread = unread or refused
 	end
 	local inner = string.gsub(whole, "%a+://[^%s\"'`<>]*", "")
 	for first, token, last in string.gmatch(inner, "()%f[%w_%.](%d[%w_%.]*)()") do
@@ -455,7 +451,7 @@ local function entries(whole: string, isField: (string) -> boolean, take: (strin
 			continue
 		end
 		local before = string.sub(inner, math.max(1, first - 64), first - 1)
-		local key = keyed(before)
+		local key = string.match(before, "([%w_][%w_%-%. ]*)[\"']?%s*%]?%s*[=:]%s*[\"'`]?$")
 		local index = string.sub(before, -1) == "[" and string.find(inner, "^%]%s*=", last) ~= nil
 		if index or string.find(token, "^[0_%.]+$") ~= nil or (key ~= nil and isField(key)) then
 			continue
@@ -724,7 +720,7 @@ local function fields(text: string, syntax: Syntax, within: (number) -> boolean,
 		local name = string.sub(text, start, after - 1)
 		local equals = string.sub(text, separator, separator) == "="
 		local bracketed = string.find(string.sub(text, after, separator - 1), "]", 1, true) ~= nil
-		if string.find(text, if equals then "^==" else "^://", separator) ~= nil then
+		if (equals or not keyed) and string.find(text, if equals then "^==" else "^://", separator) ~= nil then
 			continue
 		elseif string.find(string.sub(text, separator - 1, separator - 1), "[%.%+]") ~= nil then
 			if syntax == "luau" and equals and not within(separator) then
