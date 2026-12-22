@@ -42,7 +42,10 @@ For a first use, follow the [quickstart](docs/quickstart.md).
 - Test public consumers and meaningful refusal and recovery paths. Report the [evidence limits](docs/evidence.md).
 - For record hot-path changes, follow [benchmarks](docs/benchmarks.md).
 - During edits, use `lute run tools/gate.luau --file tests/core.verify.luau` or `--tier fast`. The gate owns all selectors.
-- After adding or removing a specification, run `lute run tools/check-test-manifest.luau --write`.
+- After adding or removing a specification, run `lute run tools/check-test-manifest.luau --write`. The gate does not find a specification that the manifest does not list.
+- Run one producer of the gate, such as `format` or `types-src`, with `--only <producer>`.
+- Document each new option field, record field and file format yourself. The public surface check compares names of exports and types only.
+- Add each public change, with a migration note where behavior changes, to `Unreleased` in [CHANGELOG.md](CHANGELOG.md). The release commit moves the notes under its version.
 - Commit the candidate. Run `lute run tools/gate.luau` on the clean HEAD, including its fresh-clone check.
 - Do not change verified bytes before integration.
 - Reuse evidence while its inputs stay unchanged. Use existing tools and batch independent work.

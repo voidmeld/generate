@@ -22,7 +22,7 @@ if result.status ~= "complete" then
 end
 ```
 
-The [permission flow example](../examples/permission-flow.luau) runs it against an in-memory store and a scripted transport. Read the [status table](api.md#permission-flow) before you act on a result. A repeated call never sends a chunk twice, but only `refused` can succeed once its cause is fixed.
+The [permission flow example](../examples/permission-flow.luau) runs it against an in-memory store and a scripted transport. Read the [status table](api.md#permission-flow) before you act on a result. A repeated call never sends a chunk twice. After `refused`, fix the cause and call again. After `hold`, reconcile the chunk first.
 
 ## Keep the journal
 

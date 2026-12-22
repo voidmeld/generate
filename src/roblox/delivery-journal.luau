@@ -1,6 +1,7 @@
 --!strict
 
 local Delivery = require "./delivery"
+local Generate = require "../core"
 local RecordFiles = require "./record-files"
 local Wire = require "./wire"
 
@@ -279,6 +280,9 @@ local function fileStore(host: FileHost): Journal
 		if record == nil then
 			error(("%s has a malformed %s"):format(path, wrong), 0)
 		end
+		if body ~= value and field(value, "fingerprint") ~= Generate.fingerprint(record) then
+			error(path .. " changed after it was written; its record does not match its fingerprint", 0)
+		end
 		return record
 	end
 	local function open(key: string, revision: number): Delivery.Record?
@@ -286,7 +290,8 @@ local function fileStore(host: FileHost): Journal
 		local bytes = files.read(path)
 		return if bytes == nil then nil else parse(path, bytes, key, revision)
 	end
-	local function revisions(): { [string]: { [number]: boolean } }
+	local highest: { [string]: number }? = nil
+	local function revisions(): { [string]: number }
 		local found: { [string]: { [number]: boolean } } = {}
 		for _, path in files.list(root) do
 			local name = string.match(string.sub(path, #root + 2), "^(.*)%.json$")
@@ -303,33 +308,33 @@ local function fileStore(host: FileHost): Journal
 			held[revision] = true
 			found[key] = held
 		end
+		local last: { [string]: number } = {}
 		for key, held in found do
-			local count = 0
-			for _ in held do
-				count += 1
-			end
-			for revision = 1, count do
-				if not held[revision] then
-					error(("revision %d of the record %s is missing from %s"):format(revision, key, root), 0)
-				end
+			for revision in held do
+				last[key] = math.max(last[key] or 0, revision)
 			end
 		end
-		return found
+		highest = last
+		return last
+	end
+	local function listedPast(key: string, revision: number): boolean
+		local last = highest or revisions()
+		if (last[key] or 0) > revision then
+			last = revisions()
+		end
+		return (last[key] or 0) > revision
 	end
 	local function latest(key: string): (number, Delivery.Record?)
-		local record = open(key, 1)
-		if record == nil then
-			if revisions()[key] == nil then
-				return 0, nil
-			end
-			record = open(key, 1)
-			if record == nil then
-				error(("the record %s is listed but cannot be read"):format(key), 0)
-			end
-		end
-		local revision = 1
+		local revision = 0
+		local record: Delivery.Record? = nil
 		while true do
 			local following = open(key, revision + 1)
+			if following == nil and listedPast(key, revision) then
+				following = open(key, revision + 1)
+				if following == nil then
+					error(("revision %d of the record %s is missing from %s"):format(revision + 1, key, root), 0)
+				end
+			end
 			if following == nil then
 				return revision, record
 			end
@@ -337,12 +342,22 @@ local function fileStore(host: FileHost): Journal
 		end
 	end
 	local function append(key: string, revision: number, record: Delivery.Record): boolean
-		local bytes = json.encode { contract = CONTRACT, key = key, revision = revision, record = record }
+		local path = pathOf(key, revision)
+		local kept, wrong = restore(record)
+		if kept == nil then
+			error(("the record of %s has a malformed %s"):format(key, wrong), 0)
+		end
+		local bytes = json.encode {
+			contract = CONTRACT,
+			key = key,
+			revision = revision,
+			fingerprint = Generate.fingerprint(kept),
+			record = kept,
+		}
 		if type(bytes) ~= "string" then
 			error("the json encoder returned no text", 0)
 		end
-		local path = pathOf(key, revision)
-		if not same(parse(path, bytes, key, revision), restore(record)) then
+		if not same(parse(path, bytes, key, revision), kept) then
 			error("the record of " .. key .. " does not survive its own encoding", 0)
 		end
 		local outcome, reason = files.create(path, bytes)
@@ -350,6 +365,14 @@ local function fileStore(host: FileHost): Journal
 			error(reason, 0)
 		end
 		return outcome == "created"
+	end
+
+	local function claims(key: string): boolean
+		if string.find(key, "_retry_%d+$") == nil then
+			return false
+		end
+		local readable, record = pcall(open, key, 1)
+		return readable and record ~= nil and record.attempt == "claim"
 	end
 
 	return {
@@ -375,9 +398,7 @@ local function fileStore(host: FileHost): Journal
 		list = function(): { string }
 			local keys: { string } = {}
 			for key in revisions() do
-				local owner = string.match(key, "^(.*)_retry_%d+$")
-				local record = if owner then open(key, 1) else nil
-				if record == nil or record.attempt ~= "claim" then
+				if not claims(key) then
 					table.insert(keys, key)
 				end
 			end
@@ -424,7 +445,12 @@ local function reconcile(config: Delivery.Config, store: Journal, options: Recon
 		end
 	end
 	local creator = field(config, "creator")
-	if type(field(creator, "id")) ~= "string" or type(field(creator, "kind")) ~= "string" then
+	local creatorKind, creatorId = field(creator, "kind"), field(creator, "id")
+	if
+		(creatorKind ~= "group" and creatorKind ~= "user")
+		or type(creatorId) ~= "string"
+		or string.match(creatorId, "^[1-9]%d*$") == nil
+	then
 		result.reason = "a group or user creator with a numeric id is required"
 		return result
 	end

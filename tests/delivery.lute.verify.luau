@@ -544,6 +544,27 @@ describe("file upload", function()
 		expect(r.records[DIGEST]):toBeNil()
 	end)
 
+	it("refuses authority evidence that is not a table before anything is written", function()
+		local r = rig()
+		local base = r.config
+		local config = {
+			creator = base.creator,
+			store = base.store,
+			json = base.json,
+			sha256 = base.sha256,
+			send = base.send,
+			headers = base.headers,
+			authorize = function(): string
+				return "approved by the operator"
+			end,
+		}
+		local called, outcome = Test.protectedCall(Delivery.upload, config, request())
+		expect(called):toBe(true)
+		expect(field(outcome, "reason")):toBe "not_authorized"
+		expect(#r.requests):toBe(0)
+		expect(r.records[DIGEST]):toBeNil()
+	end)
+
 	it("records consumer authority evidence in the write-ahead record", function()
 		local r = rig()
 		r.config.authorize = function(key)

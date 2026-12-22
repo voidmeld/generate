@@ -332,6 +332,31 @@ describe("asset closure files", function()
 		expect(#scanned.scanned):toBe(4)
 	end)
 
+	it("reads the whole numbers under a table heading that names an asset ID", function()
+		local quoted = '\239\187\191key,"Icon Image ID",price,soundId\r\n'
+			.. "sign,61,900001,\r\n"
+			.. '"map, ""old""\nnorth","62",900002,63\r\n'
+			.. "bell,6.4,900003,0x41"
+		local scanned = Closure.scan {
+			["a.csv"] = quoted,
+			["b.tsv"] = "key\tmeshId\nhill\t64\nroad\t2026-12-21\n",
+			["c.csv"] = "key;texture_id;note\nwall;65;asset:town.wall\n",
+			["d.csv"] = "key,price\nsign,900004\n",
+			["e.txt"] = "key,meshId\nsign,900005\n",
+		}
+		expect(scanned.assetIds):toEqual { "61", "62", "63", "64", "65" }
+		expect(scanned.semanticIds):toEqual { "town.wall" }
+		local second = scanned.references[2]
+		expect({ second.path, second.text }):toEqual { "a.csv", "Icon Image ID = 62" }
+		expect(second.line):toBe(4)
+		local custom = Closure.scan({ ["d.csv"] = "key,price\nsign,900004\n" }, {
+			field = function(name)
+				return name == "price"
+			end,
+		})
+		expect(custom.assetIds):toEqual { "900004" }
+	end)
+
 	it("gives the file filter the path and the bytes", function()
 		local seen: { string } = {}
 		local scanned = Closure.scan({ ["a.luau"] = "return " .. "1", ["b.luau"] = "return '" .. uri(51) .. "'" }, {

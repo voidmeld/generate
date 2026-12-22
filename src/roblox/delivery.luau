@@ -910,6 +910,9 @@ local function deliver(config: Config, request: UploadRequest, beforePost: (() -
 		if granted == nil then
 			return stop("not_authorized", reason or "authorization refused")
 		end
+		if type(granted) ~= "table" then
+			return stop("not_authorized", "authorize must return a table of evidence, or nil and a reason")
+		end
 		evidence = granted
 	end
 	local record: Record = {

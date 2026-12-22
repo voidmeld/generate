@@ -16,7 +16,7 @@ Require the package roots that your task needs:
 
 ## Run the examples
 
-In a clone of this repository, run `rokit install`, `lute setup` and `lute pkg install --vendor` first. Every example runs offline: each one supplies a fake host, provider or transport where a consumer supplies a real one.
+In a clone of this repository, run `rokit install`, `lute setup` and `lute pkg install --vendor` first. Every example runs offline: each one supplies a fake host, provider or transport where a consumer supplies a real one. An example requires `../src/core`; in your project, write `@generate/src/core`.
 
 | Task | Run |
 | --- | --- |
@@ -31,6 +31,7 @@ In a clone of this repository, run `rokit install`, `lute setup` and `lute pkg i
 | Run a Blender recipe through a host | `lute run examples/blender-recipe.luau` |
 | Take a Studio generation from call to accepted receipt | `lute run examples/studio-generation.luau` |
 | Upload a reviewed file and save a native object | `lute run examples/roblox-delivery.luau` |
+| Keep delivery records in files and recover from a crash | `lute run examples/delivery-journal.luau` |
 | Find the assets a project references and check that they can ship | `lute run examples/asset-closure.luau` |
 | Grant asset permissions from authority check to proof | `lute run examples/permission-flow.luau` |
 | Write your own journaled grant host | `lute run examples/permission-batch.luau` |

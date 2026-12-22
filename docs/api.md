@@ -709,7 +709,7 @@ The consumer injects every effect through `Roblox.DeliveryConfig`:
 - `creator`: `{ kind = "group" | "user", id }`. It is required. Generate requires it. Generate does not read it from the environment or replace a group with a user.
 - `privacy` (default `restricted`), `store`, `json`, `sha256`, `now`, `wait`, `polls`, `interval`.
 - `send(request)` and `headers(purpose)`: the transport and the authentication headers. Generate never reads or stores credentials. It redacts the header values from transport error text.
-- `authorize(key)`: optional for file uploads. It runs before a fresh send, including an unsent retry. It returns evidence to record, or `nil, reason` to refuse. Native saves do not call it. The consumer must authorize them before it calls `save`.
+- `authorize(key)`: optional for file uploads. It runs before a fresh send, including an unsent retry. It returns a table of evidence to record, or `nil, reason` to refuse. Annotate it as `(key: string): (Roblox.DeliveryAuthority?, string?)`. Native saves do not call it. The consumer must authorize them before it calls `save`.
 
 Every function returns a `DeliveryResult`:
 
@@ -785,25 +785,33 @@ Find out what the service holds outside Generate. Then call `Roblox.delivery.att
 
 `Roblox.delivery.fileStore(host)` keeps delivery records in files, so an upload survives a crash without journal code of your own. It returns a `DeliveryJournal`: `read`, `create` and `write` as `config.store` uses them, and `list()`, which returns the recorded keys.
 
-The `DeliveryFileHost` supplies `root`, `json` with `encode` and `decode`, `list(root)`, `read(path)` and `create(path, bytes)`.
+The `DeliveryFileHost` supplies `root`, `json` with `encode` and `decode`, `list(root)`, `read(path)` and `create(path, bytes)`. `list` returns file names, and `read` returns `nil` for an absent file.
 `create` must make a file only when none exists, and return `false` when one does. The journal tests that once, with a second create of its first file, and refuses a host that overwrites. The same function serves the [permission store](#journal-store).
 
 ```luau
 local function createFile(path: string, bytes: string): boolean
-	local pending = path .. "." .. uniqueSuffix() .. ".tmp"
-	fs.writeStringToFile(pending, bytes)
-	local linked = pcall(fs.link, pending, path)
-	fs.remove(pending)
-	assert(linked or fs.exists(path), "could not create " .. path)
-	return linked
+	for attempt = 1, 100 do
+		local pending = ("%s.%d.tmp"):format(path, attempt)
+		local opened, file = pcall(fs.open, pending, "x")
+		if opened then
+			fs.write(file, bytes)
+			fs.close(file)
+			local linked = pcall(fs.link, pending, path)
+			fs.remove(pending)
+			assert(linked or fs.exists(path), "could not create " .. path)
+			return linked
+		end
+	end
+	error("could not open a temporary file beside " .. path)
 end
 ```
 
-The hard link makes a whole file appear at once, or fails because another process was first. The [delivery journal example](../examples/delivery-journal.luau) runs this host through a crash and its recovery.
+Here `fs` is `@std/fs`. The mode `x` gives each process its own temporary file. The hard link makes a whole file appear at once, or fails because another process was first. The [delivery journal example](../examples/delivery-journal.luau) runs the whole host through a crash and its recovery.
 
 - Each change of a record is a new file: `<key>.json`, then `<key>.2.json` and so on. No file is changed or removed. Every byte of a key outside letters, digits, `_` and `-` is written as `%XX`, so a key may contain a colon.
-- A file holds `contract`, `key`, `revision` and `record`. A `<key>.json` that holds only a record, as another store may have written it, is read as revision 1.
-- A damaged file, a missing revision or a foreign `.json` file under `root` raises, and delivery then stops as `unreadable`. Name temporary files so that they do not end in `.json`.
+- A file holds `contract`, `key`, `revision`, `record` and the `fingerprint` of that record, so a later edit is found. A `<key>.json` that holds only a record, as another store may have written it, is read as revision 1.
+- An edited or damaged file, a missing revision or a foreign `.json` file under `root` raises, and delivery then stops as `unreadable`. Name temporary files so that they do not end in `.json`.
+- To repair an unreadable record, restore its file from a copy. If only the last revision is damaged and no copy exists, move that file out of `root`. The record then stands at the revision before it, and the next call reads the service again or stops until you attach a reference. If the first revision is lost, do not upload that file again until you know that the service does not hold it.
 - Keep `root` in durable storage and in one place for every process that delivers for the same creator.
 
 #### Reconcile a journal
@@ -818,9 +826,10 @@ Without `config.send` it reports from the files alone.
 | `failed` | The service refused or failed the create. | Fix the cause, then attach an `absent` statement. |
 | `unsent` | Nothing was created. | Upload again. |
 | `pending` | The service has not finished, or it was not read. | Reconcile again later. |
-| `unresolved` | Something may exist that the journal cannot prove, or the record cannot be read. | Supply `options.resolve`, or attach a reference. |
+| `unresolved` | Something may exist that the journal cannot prove, or the record cannot be read. | Supply `options.resolve`, or attach a reference. For `unreadable`, repair the [journal](#delivery-journal) first. |
 
 - The `status` is `settled` when no row is `pending` or `unresolved`, `hold` when one is `pending`, and `stop` when one is `unresolved` or the call cannot run. `reason` names the first open key. `counts` has one number per state.
+- A row keeps the `reason` of the [reason table](#direct-delivery). `unproven` is its own: the record claims an approval without the complete evidence.
 - `options.resolve(key, record)` runs for a record without a known outcome. It returns a `DeliveryReference`, which passes through `attach` and its checks, or `nil`.
 - `options.spacing` waits that many seconds between records through `config.wait`. `options.log(row)` receives each row.
 - After the first rate limit, unreachable service or refused credential, the remaining records are not read and stay `pending`.
@@ -837,8 +846,6 @@ end
 ```
 
 #### Native objects
-
-Use `Roblox.delivery.native.save` to save one native object once.
 
 `Roblox.delivery.native.save(config, host, request)` saves one native object once.
 It uses `AssetService:CreateAssetAsync` through `host.create`.
@@ -981,7 +988,7 @@ Readback retries only HTTP 429 and 503, within `maxRetries`. A rate-limit reset 
 | --- | --- |
 | `.luau`, `.lua` | Text, with line and block comments removed first. Strings, including long strings, are kept. |
 | `.json`, `.jsonc`, `.rbxmx`, `.rbxlx` | Text as written. |
-| `.toml`, `.yaml`, `.yml`, `.csv`, `.txt` | Text as written, where a field and a semantic ID may stand without quotes. |
+| `.toml`, `.yaml`, `.yml`, `.csv`, `.tsv`, `.txt` | Text as written, where a field and a semantic ID may stand without quotes. In `.csv` and `.tsv`, a whole number under a column heading that names an ID is also a `field`. |
 | `.rbxm`, `.rbxl` | `Roblox.rbxm.read`; a file it cannot read adds a diagnostic. Each script inside is read as Luau and named `<model path>/<script name>.luau`. |
 | Anything else | Listed in `skipped`. |
 
@@ -1156,7 +1163,7 @@ One source revision has one closure digest per root: a row of the same source wi
 
 A held chunk has a write-ahead file and either a terminal file with status `HOLD` or no terminal file at all. While it is unresolved, the flow returns `hold` for that grant set and `refused` for every other set of the same source.
 
-1. Find out what the service did with the held chunk. Generate cannot tell. Fix the cause, such as a key without the write scope.
+1. Make sure that no other flow is still running this set. Then find out what the service did with the held chunk. Generate cannot tell. Fix the cause, such as a key without the write scope.
 2. Return `true` from `reconciled(path, bytes)` for that chunk's file: its terminal file, or its write-ahead file when no terminal file was written.
 3. If the service did grant some assets of that chunk, return their IDs from `confirmed(path, bytes)`. Without `confirmed`, every asset of the chunk counts as still pending.
 4. Run the flow again with the same asset IDs.
@@ -1164,7 +1171,7 @@ A held chunk has a write-ahead file and either a terminal file with status `HOLD
 The rerun starts the next attempt. It collects the assets still pending, the held chunk's minus the confirmed ones plus any chunk that was never sent, orders them into new chunks and sends each once as attempt `2`. Its rows carry `pendingAssetIds`. A held chunk of attempt `2` is resolved the same way and leads to attempt `3`.
 
 - `result.chunks` holds the grants that a service reply confirmed. `result.reconciled` holds one `PermissionFlowResolution` per resolved file, and its `grantedAssetIds` rest on the consumer's word alone. Pass `holds` whenever you use `confirmed`, so an observation checks those assets.
-- `confirmed` must give the same answer for a file on every call. The assets pending in an attempt are computed from it, and a call whose answer no longer matches that attempt's files is refused; nothing is sent.
+- `confirmed` must give the same answer for a file on every call, so save the answer the first time and return the saved one. A live observation can change between calls. The assets pending in an attempt are computed from it, and a call whose answer no longer matches that attempt's files is refused; nothing is sent.
 - Only a `HOLD` terminal or a write-ahead without a terminal is offered to `reconciled`. A journal file of this set that carries another contract, source, closure, universe, asset set, chunk size or pending list refuses the call. So does a file of a later attempt that the answers of this call no longer lead to.
 - A grant set stops at 20 attempts: a set held on attempt 20 with assets still pending is refused, while one that `confirmed` settles in full completes. Each attempt needs a reconciliation by a person, so a set that reaches the limit needs a new source revision and a look at why it keeps failing.
 - Keep returning `true` for a resolved file on every later call. A call without it refuses the whole source again, because the held file is still in the journal.
@@ -1210,13 +1217,13 @@ A `PermissionStore` keeps journal records. It has `list(root)`, which returns th
 
 ```luau
 local store = Roblox.permissionStore.files {
-	list = function(root) return fs.listDirectoryNames(root) end,
+	list = listNames,
 	read = function(path) return if fs.exists(path) then fs.readFileToString(path) else nil end,
 	create = createFile,
 }
 ```
 
-`createFile` is the function of the [delivery journal](#delivery-journal). A `create` that checks and then writes is not enough: two flows can both pass the check.
+`listNames(root)` returns the file names under a directory, and `createFile` is the function of the [delivery journal](#delivery-journal). A `create` that checks and then writes is not enough: two flows can both pass the check.
 With an exclusive `create`, two flows may start the same set: one creates the write-ahead file of a chunk and sends it, and the other stops with a reason that names the file. Two different sets of one source have different files and may run together. Keep the root in durable, versioned storage.
 
 ### Permission batches
@@ -1241,7 +1248,7 @@ The call appends one outcome per chunk to `outcomes`. It returns `true` when eve
 
 ### Permission journal
 
-`Roblox.permissionJournal` names the retained files of a batch and checks earlier attempts before a new one starts. A `PermissionJournalScope` is `{ root, source, closure }`: the retention directory, the source revision and the digest of the asset closure.
+`Roblox.permissionJournal` names the retained files of a batch and checks earlier attempts before a new one starts. A `PermissionJournalScope` is `{ root, source, closure }`: the retention directory, the source revision and the SHA-256 that identifies the asset closure. Use the same computation for every run, such as `sha256(Generate.canonical(report.assetIds))` of an [asset closure](#asset-closure) report.
 
 Every path starts with the stem `<root>/<source>.<first 16 hex digits of closure>`. A grant set adds the first 16 hex digits of its SHA-256.
 
@@ -1294,7 +1301,7 @@ These modules resolve which files a Rojo-style project mounts, so that a check r
 
 | Task | Call |
 | --- | --- |
-| Collect every `$path` of a decoded project | `Roblox.projectMounts.mounts(project, out, optional?)` appends to `out` and marks each optional path in `optional`. |
+| Collect every `$path` of a decoded project | `Roblox.projectMounts.mounts(project, out, optional?)` appends to `out`. It sets `optional[path]` to `true` for a path that every mount allows to be absent. |
 | List the files a project reaches | `Roblox.projectMounts.reachable(projectPath, project, files, directories, excluded)` returns sorted paths and diagnostics. |
 | Drop the project file and one binding file from a path list | `Roblox.projectMounts.productPaths(paths, project, binding)` returns a sorted copy. |
 | Rewrite one mount in a decoded tree | `Roblox.projectMounts.replaceMount(tree, path, replacement)` returns a fresh tree and the number of matches. |
@@ -1304,7 +1311,7 @@ These modules resolve which files a Rojo-style project mounts, so that a check r
 
 - `reachable` includes the descendants of a directory mount, collapses duplicate references and reports `missing project mount: <path>` for a required mount with no file or directory. A mount written as `{ "optional": "<path>" }` may be absent. The caller supplies the `excluded(path)` rule.
 - A project whose tree mounts `.` behind the ignore pair `*` and `!*/*` contributes only its nested mounts.
-- `capture` returns a `ProjectFiles` of `{ files, directories, diagnostics }`. The `ProjectHost` supplies `read`, `exists`, `list` and `decode`. An unreadable mounted file raises. A `ProjectMemo` of `{ read = {}, mounted = {} }` shares reads across projects in one frozen checkout.
+- `capture` returns a `ProjectFiles` of `{ files, directories, diagnostics }`. The `ProjectHost` supplies `read`, `exists`, `list` and `decode`. `root` is a directory that prefixes the paths passed to `exists` and `list`; `read` receives the paths without it. `list(path)` returns an array of new `{ name, type }` tables, where `type` is `file` or `dir`, and raises for a file. An unreadable mounted file raises. A `ProjectMemo` of `{ read = {}, mounted = {} }` shares reads across projects in one frozen checkout.
 - `capture` also follows each project file inside a mount: a `default.project.json`, or a mount that is itself a project file. Their paths are relative to that file.
 - `diagnostics` lists what was not read: an absent or malformed project, a missing mount, a mount outside the checkout, and an entry that is neither a file nor a directory, such as a symbolic link. An absent file of `extra` is not listed.
 - `digest` hashes the sorted file paths with their content hashes, the directories and then the bindings in the order given. The optional `hashes` memo maps file bytes to their digest and must stay with one hash function.

@@ -118,13 +118,21 @@ describe("frozen asset inputs", function()
 			["shared/icons/b.luau"] = "b",
 			["other/c.luau"] = "c",
 		}, {
-			main = { tree = { Kit = { ["$path"] = "packages/kit" } } },
+			main = {
+				tree = {
+					Kit = { ["$path"] = "packages/kit" },
+					Late = { ["$path"] = { optional = "a/late" } },
+					Never = { ["$path"] = { optional = "a/never" } },
+				},
+			},
 			kit = {
 				tree = {
 					["$path"] = "src",
 					Icons = { ["$path"] = "../../shared/icons" },
 					Out = { ["$path"] = "../../../out" },
 					Gone = { ["$path"] = "./gone" },
+					Late = { ["$path"] = "../../a/late" },
+					Never = { ["$path"] = { optional = "../../a/never" } },
 				},
 			},
 		})
@@ -141,6 +149,7 @@ describe("frozen asset inputs", function()
 			"shared/icons/b.luau",
 		}
 		expect(captured.diagnostics):toEqual {
+			"missing project mount: a/late",
 			"missing project mount: packages/kit/gone",
 			"the project packages/kit/default.project.json mounts ../../../out outside the checkout",
 		}

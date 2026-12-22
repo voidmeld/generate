@@ -104,12 +104,13 @@ local function capture(project: string, extra: { string }, root: string?, host: 
 				table.insert(diagnostics, ("the project %s mounts %s outside the checkout"):format(from, mount))
 			elseif result.files[path] == nil and not result.directories[path] then
 				table.insert(paths, path)
-				optional[path] = optional[path] or nestedOptional[mount]
+				optional[path] = nestedOptional[mount] and optional[path] ~= false
 			end
 		end
 	end
 	mounts(project, manifest)
 	local seen: { [string]: boolean } = {}
+	local absent: { string } = {}
 	local index = 1
 	while index <= #paths do
 		local mount = paths[index]
@@ -149,12 +150,17 @@ local function capture(project: string, extra: { string }, root: string?, host: 
 		for _, diagnostic in mounted.diagnostics or {} do
 			table.insert(diagnostics, diagnostic)
 		end
-		if not found and not optional[mount] then
-			table.insert(diagnostics, "missing project mount: " .. mount)
+		if not found then
+			table.insert(absent, mount)
 		end
 		table.sort(nested)
 		for _, path in nested do
 			mounts(path, result.files[path])
+		end
+	end
+	for _, mount in absent do
+		if not optional[mount] then
+			table.insert(diagnostics, "missing project mount: " .. mount)
 		end
 	end
 	table.sort(diagnostics)

@@ -9,7 +9,7 @@ The [terms](../../../docs/terms.md) define the words of this skill, including `R
 
 This skill executes or reviews a declared Generate production brief, from the validation of the brief and grant through the review packet.
 
-1. Read the `*.generate.luau` brief and its job or plan envelope. If the brief, capability, destination or authority is missing, stop with `REFUSE`.
+1. Read the `*.generate.luau` brief and its job or plan envelope. If the brief, capability, destination or authority is missing, stop with `REFUSE`. A reviewed file or native object that needs only delivery has no brief: go to step 6.
 2. Pick the [generation route](references/generation.md) from the brief kind. Use only the declared adapter and route. Preserve the inputs. Return artifacts with content digests, invocation facts, rights facts and transformation history.
 3. Measure prepared spatial candidates in world-space bounds. Run the declared technical checks and Verify checks. Submit the review packet for the exact candidate.
 4. Run the consumer's brief validation and assigned technical checks. Run the gate of the consumer once on the final bytes. Do not repeat it for each asset stage. Record HEAD, commands, exit codes, artifact digests and the receipt path.

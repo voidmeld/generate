@@ -36,8 +36,10 @@ local SYNTAX: { [string]: Syntax } = {
 	yaml = "plain",
 	yml = "plain",
 	csv = "plain",
+	tsv = "plain",
 	txt = "plain",
 }
+local DELIMITERS: { [string]: string } = { csv = ",", tsv = "\t" }
 local ASSET_PREFIX = "rbxassetid://"
 local THUMBNAIL_PREFIX = "rbxthumb:" .. "//"
 local QUERY = "^[^\"'`%s<>\\]*"
@@ -50,8 +52,12 @@ local TYPE_THEN_VALUE = "^%s*[%a_][%w_%.]*%??%s*=%s*()"
 local WHOLE_ARGUMENT = "()%(%s*(%d[%d_]*)%s*%)"
 local OPERATOR = "^%s*[%+%-%*/%%%^%.<>~]"
 
+local function extensionOf(path: string): string
+	return string.lower(string.match(path, "%.([%w]+)$") or "")
+end
+
 local function syntaxOf(path: string): Syntax?
-	return SYNTAX[string.lower(string.match(path, "%.([%w]+)$") or "")]
+	return SYNTAX[extensionOf(path)]
 end
 
 local function classify(raw: string): (string?, boolean)
@@ -373,6 +379,57 @@ local function fields(text: string, syntax: Syntax, rules: Rules?, add: (Found) 
 	end
 end
 
+local function columns(text: string, usual: string, rules: Rules?, add: (Found) -> ())
+	local custom = if rules then rules.field else nil
+	local heading = string.match(text, "^[^\r\n]*") or ""
+	local delimiter = if string.find(heading, usual, 1, true) == nil
+			and string.find(heading, ";", 1, true) ~= nil
+		then ";"
+		else usual
+	local boundary = "[" .. delimiter .. "\r\n]"
+	local wanted: { [number]: string } = {}
+	local size = #text
+	local at = if string.sub(text, 1, 3) == "\239\187\191" then 4 else 1
+	local column, header = 1, true
+	while at <= size do
+		local first, last = at, 0
+		if string.sub(text, at, at) == '"' then
+			first = at + 1
+			local from = first
+			while true do
+				local closing = string.find(text, '"', from, true) or size + 1
+				last = closing - 1
+				at = closing + 1
+				if string.sub(text, at, at) ~= '"' then
+					break
+				end
+				from = at + 1
+			end
+		end
+		local ending = string.find(text, boundary, at) or size + 1
+		if last == 0 then
+			last = ending - 1
+		end
+		local value = string.match(string.sub(text, first, last), "^%s*(.-)%s*$") or ""
+		if header then
+			local named = if custom then custom(value) else contentField((string.gsub(value, "[%s%-]", "_")))
+			wanted[column] = if named then value else nil
+		elseif wanted[column] ~= nil and string.match(value, "^%d+$") ~= nil then
+			add { at = first, pass = 6, kind = "field", raw = value, text = wanted[column] .. " = " .. value }
+		end
+		at = ending + 1
+		if string.sub(text, ending, ending) == delimiter then
+			column += 1
+		else
+			if header and next(wanted) == nil then
+				return
+			end
+			column, header = 1, false
+			at = string.match(text, "^\r?\n()", ending) or at
+		end
+	end
+end
+
 local function calls(code: string, rules: Rules?, add: (Found) -> ())
 	local isCall = if rules and rules.call then rules.call else assetCall
 	for opening, digits in string.gmatch(code, WHOLE_ARGUMENT) do
@@ -428,12 +485,16 @@ local function read(path: string, source: string, rules: Rules?): ({ Reference }
 	local computed: { string } = {}
 	local diagnostics: { string } = {}
 	local syntax: Syntax = syntaxOf(path) or "data"
-	if not holdsAssetText(string.lower(source), rules) then
-		return references, computed, diagnostics
-	end
 	local found: { Found } = {}
 	local function add(entry: Found)
 		table.insert(found, entry)
+	end
+	local delimiter = DELIMITERS[extensionOf(path)]
+	if delimiter ~= nil then
+		columns(source, delimiter, rules, add)
+	end
+	if #found == 0 and not holdsAssetText(string.lower(source), rules) then
+		return references, computed, diagnostics
 	end
 	local text = source
 	if syntax == "luau" then

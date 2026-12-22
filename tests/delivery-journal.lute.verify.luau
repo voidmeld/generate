@@ -309,6 +309,60 @@ describe("delivery file store", function()
 		expect(w.journal.list()):toEqual { "icon:search" }
 	end)
 
+	it("refuses a record that was edited, or that lost a revision between two others", function()
+		local w = world()
+		expect(Delivery.upload(w.config, upload(BYTES)).verdict):toBe "approved"
+		w.journal.create("whole", { attempt = "saved" })
+		local last = 1
+		while w.disk[("%s/%s.%d.json"):format(ROOT, KEY, last + 1)] ~= nil do
+			last += 1
+		end
+		expect(last > 2):toBe(true)
+		local path = ("%s/%s.%d.json"):format(ROOT, KEY, last)
+		local bytes = w.disk[path]
+		local edited = string.gsub(bytes, '"assetId": "7', '"assetId": "8')
+		expect(edited == bytes):toBe(false)
+		w.disk[path] = edited
+		local changed = Delivery.reconcile(w.config, w.journal)
+		expect(changed.status):toBe "stop"
+		expect(rowOf(changed, KEY).reason):toBe "unreadable"
+		expect(rowOf(changed, KEY).detail):toContain "changed after it was written"
+		expect(rowOf(changed, "whole").reason):toBe "ambiguous"
+
+		w.disk[path] = bytes
+		local middle = ("%s/%s.2.json"):format(ROOT, KEY)
+		local held = w.disk[middle]
+		w.disk[middle] = nil
+		for _, journal in { w.journal, Delivery.fileStore(w.host) } do
+			local config = table.clone(w.config)
+			config.store = journal
+			expect(Delivery.upload(config, upload(BYTES)).reason):toBe "unreadable"
+			local gap = Delivery.reconcile(config, journal)
+			expect(rowOf(gap, KEY).detail):toContain "revision 2 of the record"
+			expect(#gap.rows):toBe(2)
+		end
+		w.disk[middle] = held
+		expect(Delivery.upload(w.config, upload(BYTES)).verdict):toBe "approved"
+		expect(w.posts):toBe(1)
+	end)
+
+	it("reads a revision that another writer adds while the journal is listed", function()
+		local w = world()
+		w.journal.create(KEY, { attempt = "claim" })
+		local host = table.clone(w.host)
+		local pending = 1
+		host.list = function(root)
+			if pending > 0 then
+				pending -= 1
+				w.journal.write(KEY, { attempt = "sent" })
+			end
+			return w.host.list(root)
+		end
+		local other = Delivery.fileStore(host)
+		expect(assert(other.read(KEY)).attempt):toBe "sent"
+		expect(pending):toBe(0)
+	end)
+
 	it("refuses a host that cannot create a file exclusively", function()
 		local w = world()
 		local host = table.clone(w.host)
@@ -465,6 +519,30 @@ describe("delivery recovery", function()
 			w.answer = only("POST", 429, "", 1)
 			expect(Delivery.upload(w.config, upload(BYTES)).reason):toBe "rate_limited"
 		end, 2)
+	end)
+
+	it("sends nothing after the last revisions were taken out of the journal", function()
+		for removed = 1, 5 do
+			local w = world()
+			w.answer = only("POST", 429, "", 1)
+			expect(Delivery.upload(w.config, upload(BYTES)).reason):toBe "rate_limited"
+			w.answer = nil
+			expect(Delivery.upload(w.config, upload(BYTES)).verdict):toBe "approved"
+			local last = 1
+			while w.disk[("%s/%s.%d.json"):format(ROOT, KEY, last + 1)] ~= nil do
+				last += 1
+			end
+			for revision = math.max(last - removed + 1, 2), last do
+				w.disk[("%s/%s.%d.json"):format(ROOT, KEY, revision)] = nil
+			end
+			local config = restart(w)
+			local again = Delivery.upload(config, upload(BYTES))
+			expect(again.verdict == "approved" or again.verdict == "stop"):toBe(true)
+			expect(w.posts):toBe(2)
+			expect(Delivery.reconcile(config, w.journal, { resolve = inventory(w) }).status):toBe "settled"
+			expect(Delivery.upload(config, upload(BYTES)).verdict):toBe "approved"
+			expect(#w.assets):toBe(1)
+		end
 	end)
 
 	local function plain(): Roblox.DeliveryStore
@@ -795,6 +873,13 @@ describe("delivery reconcile", function()
 		expect(unlisted.status):toBe "stop"
 		expect(unlisted.reason):toContain "no such directory"
 		expect(Delivery.reconcile(w.config, w.journal).status):toBe "settled"
+		for _, id in { "abc", "0", "" } do
+			local config = table.clone(w.config)
+			config.creator = { kind = "group", id = id }
+			local unusable = Delivery.reconcile(config, w.journal)
+			expect(unusable.status):toBe "stop"
+			expect(unusable.reason):toContain "numeric id"
+		end
 	end)
 end)
 

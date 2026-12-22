@@ -5,7 +5,7 @@ It provides write-ahead recovery, moderation readback and a stop on the first re
 The consumer supplies the creator, destination, transport and authorization.
 
 - Keep the records of file uploads in a [delivery journal](../../../../docs/api.md#delivery-journal). Start each run with `Roblox.delivery.reconcile`. Report each `unresolved` row as `HOLD`, and do not upload that file.
-- Pass the [provenance link](../../../../docs/api.md#provenance-links) of the manifest entry, so the record names its receipt.
+- Pass the [provenance link](../../../../docs/api.md#provenance-links) of the manifest entry, so the record names its receipt. A standalone file has no manifest: keep your own map from its semantic ID to `Roblox.delivery.key`.
 - A `hold` or `stop` result ends the action.
 - An `ambiguous` result needs a fact from the service, and then [attach](../../../../docs/api.md#resolve-an-ambiguous-upload). Give the operation or asset ID that the service holds. State `absent` only when the owner or a read of the service shows that it holds nothing.
 - An `unrecorded` result names what the service created. Attach it before any other step.

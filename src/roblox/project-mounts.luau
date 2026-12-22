@@ -20,8 +20,8 @@ local function collectMounts(value: unknown, out: { string }, optional: { [strin
 		local path, mayBeAbsent = mountOf(child)
 		if path ~= nil then
 			table.insert(out, path)
-			if mayBeAbsent and optional ~= nil then
-				optional[path] = true
+			if optional ~= nil then
+				optional[path] = mayBeAbsent and optional[path] ~= false
 			end
 		end
 	end
@@ -84,8 +84,9 @@ local function reachable(
 				include(path)
 			end
 		end
-		if not found and not optional[mount] then
-			table.insert(diagnostics, ("missing project mount: %s"):format(mount))
+		local missing = ("missing project mount: %s"):format(mount)
+		if not found and not optional[mount] and table.find(diagnostics, missing) == nil then
+			table.insert(diagnostics, missing)
 		end
 	end
 	table.sort(paths)

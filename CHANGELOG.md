@@ -3,6 +3,39 @@
 Generate follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## Unreleased
+
+- `Roblox.delivery.fileStore(host)` keeps delivery records in files, one new file for each change. The host supplies `list`, `read` and an exclusive `create`. An edited, damaged or missing file stops the delivery before anything is sent.
+- `Roblox.delivery.reconcile(config, store, options?)` settles every record of a journal after a crash. It reads the service, asks `options.resolve` about an upload without a known outcome, never sends a create, and calls a record approved only when the record holds the complete evidence.
+- `Roblox.delivery.resume(config, key)` continues a record without the bytes of the file. `Roblox.delivery.attach` accepts `{ absent = "<how you know>" }`, which lets the next upload send again after you established that the service holds nothing.
+- A retry of an unsent upload is claimed in the store before it is sent, so two flows that retry at once create one asset.
+- Two permission flows on one grant set can no longer both send a chunk. The store creates the write-ahead record exclusively, and the second flow stops with a reason that names the file.
+- A semantic ID may contain a colon on every route: closure scans, native record attributes and Blender recipe files. Existing IDs keep their fingerprints and paths, and stored records read the same.
+- The closure scan passes over a file without asset text before it reads the file closely, and `options.include(path, bytes)` selects the files. It took 2.8 seconds in place of 58.7 on a tree of 1,264 files and 20.7 MB, and it found every reference that the old scan found.
+- The closure scan reads calls inside interpolated strings, scripts inside binary models, `.jsonc`, `.toml`, `.yaml`, `.yml`, `.csv`, `.tsv` and `.txt` files, and the columns of a table whose heading names an asset ID.
+- The closure scan takes only a whole number as an asset ID. It never reads one from a decimal, an exponent, a hexadecimal number, a hash, a UUID, a date or an arithmetic expression.
+- `Audio.measure` verifies the checksum and order of every Ogg page and refuses a stream without its last page. It also refuses a WAV or MP3 file that holds less audio than it declares, and lists `length` in `unmeasured` when the file declares none.
+- `Image.png.decode` and `Image.measure.measure` verify the checksum of every PNG chunk and refuse a file without its end. `decode` also verifies the checksum of the pixel data.
+- `Roblox.rbxm.read` returns the `scripts` of a model and what it could not read in `unread`, and refuses a file that is cut short.
+- A census reports assets that are not active in `inactive` and assets whose moderation it could not see in `moderationUnobserved`. A closure report lists the latter in `unobserved`.
+- `Roblox.projectSnapshot.capture` reads projects nested in a project and optional mounts, and lists in `diagnostics` each mount, project or file that it could not read. `Roblox.assetClosure.run` stays open on each of them.
+- The [delivery journal example](examples/delivery-journal.luau) recovers an upload from a crash, and the consumer skill routes that work.
+
+Migration notes:
+
+- **Permission file host.** `Roblox.permissionStore.files` needs `create(path, bytes)` in place of `write(path, bytes)`. It must make the file only when none exists and return `true`, or `false` when one does. The [API reference](docs/api.md#delivery-journal) has an implementation for Lute. Existing journal files read the same.
+- **Retries.** A delivery record can hold `retries`, and a store can hold a claim record under `<key>_retry_<n>`. A store that copies records field by field must keep `retries`.
+- **Delivery results.** New reasons are `unrecorded`, `unreadable`, `unsent` and `concurrent`. A failed read no longer replaces a recorded verdict. HTTP 408 on a create is now `ambiguous`. A store that raises returns a result instead of an error.
+- **Authority.** `authorize` must return a table or `nil`. Another value stops as `not_authorized`; before, it raised an error.
+- **Attach.** `Roblox.delivery.attach` records an operation or asset ID only after the service confirmed it. A reference that cannot be read leaves the record as it was; repeat the call later.
+- **Native readback.** `host.readback` must return the `assetId` that it was asked for. Another ID, or none, stops as `identity`.
+- **Closure results.** A closure that was closed can open, because the scan now reads more files, embedded scripts and snapshot diagnostics. Exclude files with `options.include`. A number that is only part of a longer value is no longer reported.
+- **Audio.** A damaged or shortened file that measured before is now refused. `skippedBytes` counts a partial WAV sample. A check that expects an empty `unmeasured` must allow `length`.
+- **PNG.** A file with a wrong checksum, which some hand-written encoders produce, is now refused. Write it again with a standard encoder, or with `Image.png.encodeRgba`.
+- **Census.** An asset whose state is known and is not `Active` leaves the census open. A record read from public details has the state `Roblox.assetReadback.UNOBSERVABLE.state` in place of `Active`. A malformed dependency ID is listed in `unresolved`, and a record that does not name its asset has a `diagnostic`.
+- **Binary models.** `Roblox.rbxm.read` returns `ok = false` for a file without its end chunk or with a malformed chunk; before, it returned what it had read.
+- **Project inputs.** `Roblox.projectMounts.mounts` returns optional mounts too. `capture` returns more files when a project mounts another project, so a cache key made with `digest` changes once.
+
 ## 0.16.0
 
 - `Roblox.grantProofs`, `Roblox.permissionBatch`, `Roblox.permissionJournal`, `Roblox.projectMounts`, `Roblox.projectSnapshot` and `Roblox.snapshotModules` are exported from the Roblox root with their types. Their file paths stay supported.
