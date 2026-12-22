@@ -1,0 +1,78 @@
+--!strict
+
+export type Chunk = { kind: string, first: number, length: number }
+
+local SIGNATURE = "\137PNG\r\n\26\n"
+local CRC_TABLE: { number } = table.create(256, 0)
+for value = 0, 255 do
+	local remainder = value
+	for _ = 1, 8 do
+		local shifted = bit32.rshift(remainder, 1)
+		remainder = if remainder % 2 == 1 then bit32.bxor(0xEDB88320, shifted) else shifted
+	end
+	CRC_TABLE[value + 1] = remainder
+end
+
+local function crc32(data: buffer, first: number, count: number): number
+	local remainder = 0xFFFFFFFF
+	for offset = first, first + count - 1 do
+		local index = bit32.band(bit32.bxor(remainder, buffer.readu8(data, offset)), 0xFF)
+		remainder = bit32.bxor(CRC_TABLE[index + 1], bit32.rshift(remainder, 8))
+	end
+	return bit32.bxor(remainder, 0xFFFFFFFF)
+end
+
+local function adler32(data: buffer): number
+	local low, high = 1, 0
+	local size = buffer.len(data)
+	for start = 0, size - 1, 5552 do
+		for offset = start, math.min(start + 5552, size) - 1 do
+			low += buffer.readu8(data, offset)
+			high += low
+		end
+		low %= 65521
+		high %= 65521
+	end
+	return high * 65536 + low
+end
+
+local function isPng(bytes: string): boolean
+	return string.sub(bytes, 1, #SIGNATURE) == SIGNATURE
+end
+
+local function chunks(bytes: string): ({ Chunk }?, string)
+	if not isPng(bytes) then
+		return nil, "the file does not carry a PNG signature"
+	end
+	local data = buffer.fromstring(bytes)
+	local size = #bytes
+	local found: { Chunk } = {}
+	local offset = #SIGNATURE
+	while offset + 8 <= size do
+		local length = bit32.byteswap(buffer.readu32(data, offset))
+		local kind = string.sub(bytes, offset + 5, offset + 8)
+		local first = offset + 8
+		if first + length + 4 > size then
+			return nil, ("chunk %s declares %d bytes the file does not carry"):format(kind, length)
+		end
+		if crc32(data, offset + 4, length + 4) ~= bit32.byteswap(buffer.readu32(data, first + length)) then
+			return nil, ("chunk %s at byte %d does not match its checksum"):format(kind, offset)
+		end
+		if #found == 0 and kind ~= "IHDR" then
+			return nil, "the PNG does not open with an IHDR chunk"
+		end
+		table.insert(found, { kind = kind, first = first, length = length })
+		if kind == "IEND" then
+			return found, ""
+		end
+		offset = first + length + 4
+	end
+	return nil, "the PNG stops before its IEND chunk"
+end
+
+return {
+	SIGNATURE = SIGNATURE,
+	crc32 = crc32,
+	adler32 = adler32,
+	chunks = chunks,
+}

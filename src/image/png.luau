@@ -1,42 +1,11 @@
 --!strict
 
 local Codec = require "./codec"
+local PngFile = require "./png-file"
 
 export type Rgba = Codec.Rgba
 export type Image = Codec.Image
 export type Decoded = Codec.Decoded
-
-local CRC_TABLE: { number } = {}
-do
-	for n = 0, 255 do
-		local c = n
-		for _ = 1, 8 do
-			if c % 2 == 1 then
-				c = bit32.bxor(0xEDB88320, bit32.rshift(c, 1))
-			else
-				c = bit32.rshift(c, 1)
-			end
-		end
-		CRC_TABLE[n] = c
-	end
-end
-
-local function crc32(bytes: string): number
-	local c = 0xFFFFFFFF
-	for i = 1, #bytes do
-		c = bit32.bxor(CRC_TABLE[bit32.band(bit32.bxor(c, string.byte(bytes, i)), 0xFF)], bit32.rshift(c, 8))
-	end
-	return bit32.bxor(c, 0xFFFFFFFF)
-end
-
-local function adler32(bytes: string): number
-	local a, b = 1, 0
-	for i = 1, #bytes do
-		a = (a + string.byte(bytes, i)) % 65521
-		b = (b + a) % 65521
-	end
-	return b * 65536 + a
-end
 
 local function be32(n: number): string
 	return string.pack(">I4", n)
@@ -50,7 +19,7 @@ end
 
 local function chunk(kind: string, payload: string): string
 	local body = kind .. payload
-	return be32(#payload) .. body .. be32(crc32(body))
+	return be32(#payload) .. body .. be32(PngFile.crc32(buffer.fromstring(body), 0, #body))
 end
 
 local function zlibStored(raw: string): string
@@ -63,7 +32,7 @@ local function zlibStored(raw: string): string
 		out[#out + 1] = string.sub(raw, pos, pos + take - 1)
 		pos += take
 	until pos > n
-	out[#out + 1] = be32(adler32(raw))
+	out[#out + 1] = be32(PngFile.adler32(buffer.fromstring(raw)))
 	return table.concat(out)
 end
 
@@ -80,7 +49,7 @@ local function encodeRgba(width: number, height: number, pixel: (x: number, y: n
 	end
 	local raw = table.concat(rows)
 	local ihdr = string.pack(">I4I4BBBBB", width, height, 8, 6, 0, 0, 0)
-	return "\137PNG\r\n\26\n" .. chunk("IHDR", ihdr) .. chunk("IDAT", zlibStored(raw)) .. chunk("IEND", "")
+	return PngFile.SIGNATURE .. chunk("IHDR", ihdr) .. chunk("IDAT", zlibStored(raw)) .. chunk("IEND", "")
 end
 
 local MAX_BITS = 15
@@ -401,6 +370,12 @@ local function inflate(bytes: string, expected: number): Inflated
 			),
 		}
 	end
+	if position + 3 > #bytes then
+		return { ok = false, reason = "the zlib stream ends before its checksum" }
+	end
+	if unpackNumber(">I4", bytes, position) ~= PngFile.adler32(out) then
+		return { ok = false, reason = "the image data does not match its zlib checksum" }
+	end
 	return { ok = true, bytes = out }
 end
 
@@ -456,22 +431,16 @@ local function unfilter(raw: buffer, width: number, height: number, channels: nu
 end
 
 local function decode(bytes: string): Decoded
-	if #bytes < 8 or string.sub(bytes, 1, 8) ~= "\137PNG\r\n\26\n" then
-		return refuse "the file does not carry a PNG signature"
+	local chunks, malformed = PngFile.chunks(bytes)
+	if chunks == nil then
+		return refuse(malformed)
 	end
-	local position = 9
 	local width, height, channels = 0, 0, 0
 	local compressed: { string } = {}
-	local sawHeader = false
-	while position + 7 <= #bytes do
-		local length = unpackNumber(">I4", bytes, position)
-		local kind = string.sub(bytes, position + 4, position + 7)
-		local payloadStart = position + 8
-		if payloadStart + length - 1 > #bytes then
-			return refuse(("chunk %s declares %d bytes the file does not carry"):format(kind, length))
-		end
-		if kind == "IHDR" then
-			if length < 13 then
+	for index, entry in chunks do
+		local payloadStart = entry.first + 1
+		if index == 1 then
+			if entry.length < 13 then
 				return refuse "the IHDR chunk is shorter than PNG defines"
 			end
 			width = unpackNumber(">I4", bytes, payloadStart)
@@ -499,16 +468,9 @@ local function decode(bytes: string): Decoded
 			if interlace ~= 0 then
 				return refuse "the PNG is interlaced; this decoder reads non-interlaced only"
 			end
-			sawHeader = true
-		elseif kind == "IDAT" then
-			table.insert(compressed, string.sub(bytes, payloadStart, payloadStart + length - 1))
-		elseif kind == "IEND" then
-			break
+		elseif entry.kind == "IDAT" then
+			table.insert(compressed, string.sub(bytes, payloadStart, payloadStart + entry.length - 1))
 		end
-		position = payloadStart + length + 4
-	end
-	if not sawHeader then
-		return refuse "the PNG carries no IHDR chunk"
 	end
 	if #compressed == 0 then
 		return refuse "the PNG carries no IDAT chunk"

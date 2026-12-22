@@ -6,20 +6,19 @@ local measure: Image.MeasureConfig = {
 	digest = function(bytes: string): string
 		return string.format("%08x", #bytes)
 	end,
-	bounds = { minShortSide = 896, maxLongSide = 2048 },
+	bounds = { minShortSide = 32, maxLongSide = 2048 },
 }
 
-local header = "\137PNG\r\n\26\n"
-	.. string.pack(">I4", 13)
-	.. "IHDR"
-	.. string.pack(">I4", 1024)
-	.. string.pack(">I4", 1024)
-	.. "example"
-local measured = Image.measure.measure(measure, header)
-assert(measured.ok, "a 1024 square PNG sits inside the declared envelope")
+local saved = Image.png.encodeRgba(64, 64, function(x: number, y: number): Image.Rgba
+	return { r = x * 4, g = y * 4, b = 96, a = 255 }
+end)
+local measured = Image.measure.measure(measure, saved)
+assert(measured.ok, "a 64 square PNG sits inside the declared envelope")
 local artifact =
 	Image.measure.artifact(measure, "example.wall.surface.original.v1", "art/wall.png", measured.measurement)
-assert(artifact.metadata.minShortSide == "896", "the artifact records the envelope it was judged against")
+local cut = Image.measure.measure(measure, string.sub(saved, 1, 200))
+assert(not cut.ok, "a file that was cut short is refused, even though its header still gives a size")
+assert(artifact.metadata.minShortSide == "32", "the artifact records the envelope it was judged against")
 
 local packet = Image.review.stage(Image.review.DEFAULT_CONFIG, {
 	packetId = "example.wall-surface.v1/review",

@@ -46,17 +46,75 @@ describe("Image.png", function()
 		end
 	end)
 
-	it("returns the inflater refusal when a PNG carries an invalid compressed stream", function()
+	local function checksum(bytes: string): string
+		local remainder = 0xFFFFFFFF
+		for index = 1, #bytes do
+			remainder = bit32.bxor(remainder, string.byte(bytes, index))
+			for _ = 1, 8 do
+				local carry = remainder % 2 == 1
+				remainder = bit32.rshift(remainder, 1)
+				if carry then
+					remainder = bit32.bxor(remainder, 0xEDB88320)
+				end
+			end
+		end
+		return string.pack(">I4", bit32.bnot(remainder))
+	end
+
+	local function withData(change: (data: string) -> string): string
 		local bytes = Png.encodeRgba(1, 1, function(): Image.Rgba
 			return { r = 12, g = 34, b = 56, a = 255 }
 		end)
 		local found = string.find(bytes, "IDAT", 1, true)
 		assert(found ~= nil)
-		local start = found + 4
-		local corrupted = string.sub(bytes, 1, start - 1) .. "\0\0" .. string.sub(bytes, start + 2)
-		local decoded = Png.decode(corrupted)
+		local length = string.unpack(">I4", bytes, found - 4)
+		assert(type(length) == "number")
+		local data = change(string.sub(bytes, found + 4, found + 3 + length))
+		return string.sub(bytes, 1, found - 5)
+			.. string.pack(">I4", #data)
+			.. "IDAT"
+			.. data
+			.. checksum("IDAT" .. data)
+			.. string.sub(bytes, found + 8 + length)
+	end
+
+	it("returns the inflater refusal when a PNG carries an invalid compressed stream", function()
+		local decoded = Png.decode(withData(function(data)
+			return "\0\0" .. string.sub(data, 3)
+		end))
 		assert(decoded.ok == false)
 		expect(decoded.reason):toBe "the compressed stream is not zlib deflate"
+	end)
+
+	it("refuses pixels that changed after they were compressed", function()
+		expect(Png.decode(withData(function(data)
+			return data
+		end)).ok):toBe(true)
+		local changed = Png.decode(withData(function(data)
+			return (string.gsub(data, "\12\34\56", "\12\35\56"))
+		end))
+		assert(changed.ok == false)
+		expect(changed.reason):toBe "the image data does not match its zlib checksum"
+		local cut = Png.decode(withData(function(data)
+			return string.sub(data, 1, -3)
+		end))
+		assert(cut.ok == false)
+		expect(cut.reason):toBe "the zlib stream ends before its checksum"
+	end)
+
+	it("refuses a damaged chunk, a cut file and a chunk before the header", function()
+		local whole = fromHex(COMPRESSED)
+		expect(Png.decode(whole).ok):toBe(true)
+		local cases: { { bytes: string, says: string } } = {
+			{ bytes = string.sub(whole, 1, 60) .. "\0" .. string.sub(whole, 62), says = "does not match its checksum" },
+			{ bytes = string.sub(whole, 1, -13), says = "stops before its IEND chunk" },
+			{ bytes = string.sub(whole, 1, 8) .. string.sub(whole, 34), says = "does not open with an IHDR chunk" },
+		}
+		for _, case in cases do
+			local decoded = Png.decode(case.bytes)
+			assert(decoded.ok == false)
+			expect(decoded.reason):toContain(case.says)
+		end
 	end)
 
 	it("refuses bytes without a PNG signature", function()
