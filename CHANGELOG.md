@@ -21,7 +21,7 @@ release may change a public contract.
 - A census reports assets that are not active in `inactive` and assets whose moderation it could not see in `moderationUnobserved`. A record that does not state whether the asset is active counts as not active.
 - `Roblox.projectSnapshot.capture` reads optional mounts and every `*.project.json` and `*.project.jsonc` that a mounted folder mounts, and lists in `diagnostics` each mount, project or file that it could not read. `Roblox.assetClosure.run` stays open on each of them.
 - The [delivery journal example](examples/delivery-journal.luau) recovers an upload from a crash, and the consumer skill routes that work.
-- The repository checks itself with Lute `1.0.1-nightly.20261219`, luau-lsp 1.71.0 and StyLua 2.7.0. The oldest supported Lute stays `1.0.1-nightly.20261120`.
+- The repository checks itself with Verify 0.21.1, Lute `1.0.1-nightly.20261219`, luau-lsp 1.71.0 and StyLua 2.7.0. The oldest supported Lute stays `1.0.1-nightly.20261120`.
 
 Migration notes:
 
