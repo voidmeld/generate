@@ -1193,6 +1193,21 @@ describe("native save", function()
 		expect(again.detail):toContain "already holds asset 555"
 	end)
 
+	it("refuses an absent statement while a native record names an asset", function()
+		local r = rig()
+		local throwing = native { throws = true }
+		Delivery.native.save(r.config, throwing, nativeRequest())
+		local waiting = native {}
+		expect(Delivery.attach(r.config, "model-1", { assetId = "555" }, waiting).reason):toBe "pending"
+		local refused = Delivery.attach(r.config, "model-1", { absent = "the inventory lists no such model" }, waiting)
+		expect(refused.reason):toBe "invalid"
+		expect(refused.detail):toContain "already holds asset 555"
+		local host, calls = native { moderation = "Approved" }
+		local saved = Delivery.native.save(r.config, host, nativeRequest())
+		expect({ saved.verdict, saved.assetId }):toEqual { "approved", "555" }
+		expect(calls.create):toBe(0)
+	end)
+
 	it("reports both assets when a statement reopens a save that is still running", function()
 		local r = rig()
 		local host, calls = native { moderation = "Approved" }

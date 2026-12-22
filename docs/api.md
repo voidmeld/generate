@@ -369,7 +369,6 @@ Public types (definitions in [package source](../src/roblox/init.luau)):
 - `Roblox.ProjectFiles`
 - `Roblox.ProjectMemo`
 - `Roblox.ProjectHost`
-- `Roblox.RecordFileHandle`
 - `Roblox.RecordFileSystem`
 - `Roblox.SnapshotEvaluate`
 ## Record construction
@@ -779,9 +778,9 @@ Find out what the service holds outside Generate. Then call `Roblox.delivery.att
 | `{ operation }` or `{ assetId }` | The service holds the upload. | Reads it back and records it only after the service answered and the creator and type match. |
 | `{ absent = "<how you know>" }` | The service holds nothing. | Records the statement, of at least 8 bytes, and returns `unsent`, so the next upload may send again. |
 
-- `attach` also accepts an `assetId` for an accepted upload whose operation expired, and a corrected reference while the attached ID is unconfirmed.
+- `attach` also accepts an `assetId` for an accepted upload whose operation expired, and a corrected reference while the attached ID is unconfirmed. A corrected reference drops the first one, so the record no longer names it.
 - The transport of `config` reads the reference back. For a [native save](#native-objects), pass the native `host` as well, and its `readback` reads the asset.
-- An `absent` reference also reopens a create that was refused or failed, once you fixed its cause.
+- An `absent` reference also reopens a create that was refused or failed, once you fixed its cause. It is refused while the record names an asset, or an operation that has not failed.
 - An `absent` statement is your word, and it is the only way to send again. A record cannot show whether its sender crashed or is still waiting, so make sure that no other process is uploading before you state it.
 - A search by display name shows neither presence nor absence: names repeat, and the service can list a new asset late. Mark each upload, for example with its SHA-256 in `description`, and check once that the service returns the mark unchanged. Search for the mark, and state `absent` only when a wait that you chose has passed since `record.startedAt`.
 
@@ -789,6 +788,7 @@ Find out what the service holds outside Generate. Then call `Roblox.delivery.att
 
 After a wrong `absent` statement, the service can hold two assets for one record. The record then keeps the later one in `duplicates`, a list of `Roblox.DeliveryDuplicate` with an `operation` or `assetId`.
 Each later `upload`, `save` and `reconcile` stops as `duplicate` and sends nothing. Call `attach` with the `assetId` that you keep. The record then names that asset, and lists every other one as `settled`, so you can archive it in the service.
+When the upload that the record names turns out to have failed, the record names the next one in `duplicates` instead.
 
 #### Delivery journal
 
@@ -833,7 +833,7 @@ Without `config.send` it reports from the files alone.
 - The `status` is `settled` when no row is `pending` or `unresolved`, `hold` when one is `pending`, and `stop` when one is `unresolved` or the call cannot run. `reason` names the first open key. `counts` has one number per state.
 - A row keeps the `reason` of the [reason table](#direct-delivery). `unproven` is its own: the record claims an approval without the complete evidence.
 - `options.resolve(key, record)` runs for a record without a known outcome. It returns a `DeliveryReference`, which passes through `attach` and its checks, or `nil`. Return `absent` only while no other process delivers from this journal.
-- `options.spacing` waits that many seconds between records through `config.wait`. `options.log(row)` receives each row.
+- `options.spacing` waits that many seconds between records through `config.wait`.
 - After the first rate limit, unreachable service or refused credential, the remaining records are not read and stay `pending`.
 - An approved row states what was recorded. To learn the moderation state now, use the [census](#asset-readback).
 

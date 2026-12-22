@@ -18,15 +18,12 @@ export type ReconcileRow = {
 	state: State,
 	reason: string,
 	detail: string?,
-	operation: string?,
 	assetId: string?,
-	version: string?,
 	record: Delivery.Record?,
 }
 export type ReconcileOptions = {
 	resolve: ((key: string, record: Delivery.Record) -> Delivery.Reference?)?,
 	spacing: number?,
-	log: ((row: ReconcileRow) -> ())?,
 }
 export type ReconcileResult = {
 	status: "settled" | "hold" | "stop",
@@ -81,22 +78,6 @@ local function textMap(value: unknown): { [string]: string }?
 				return nil
 			end
 			out[key] = item
-		end
-	end
-	return out
-end
-
-local function plain(value: unknown): unknown
-	if type(value) == "userdata" then
-		return nil
-	end
-	if type(value) ~= "table" then
-		return value
-	end
-	local out: { [unknown]: unknown } = {}
-	for key, item in value do
-		if type(key) == "string" or type(key) == "number" then
-			out[key] = plain(item)
 		end
 	end
 	return out
@@ -232,7 +213,7 @@ local function restore(value: unknown): (Delivery.Record?, string)
 		local evidence: Delivery.Authority = {}
 		for key, item in authority do
 			if type(key) == "string" then
-				evidence[key] = plain(item)
+				evidence[key] = Delivery.plain(item)
 			end
 		end
 		record.authority = evidence
@@ -485,9 +466,7 @@ local function reconcile(config: Delivery.Config, options: ReconcileOptions?): R
 			state = state,
 			reason = reason,
 			detail = detail,
-			operation = kept.operation,
 			assetId = kept.assetId,
-			version = kept.version,
 			record = kept,
 		}
 	end
@@ -590,9 +569,6 @@ local function reconcile(config: Delivery.Config, options: ReconcileOptions?): R
 			waiting = waiting or row
 		end
 		table.insert(result.rows, row)
-		if opts.log then
-			opts.log(row)
-		end
 	end
 	local open = blocked or waiting
 	if open == nil then

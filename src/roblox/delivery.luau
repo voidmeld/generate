@@ -283,6 +283,22 @@ local function copy(value: unknown): unknown
 	return clone
 end
 
+local function plain(value: unknown): unknown
+	if type(value) == "userdata" then
+		return nil
+	end
+	if type(value) ~= "table" then
+		return value
+	end
+	local out: { [unknown]: unknown } = {}
+	for key, item in value do
+		if type(key) == "string" or type(key) == "number" then
+			out[key] = plain(item)
+		end
+	end
+	return out
+end
+
 local function copyRecord(value: Record): Record
 	local result = table.clone(value)
 	result.creator = if value.creator then table.clone(value.creator) else nil
@@ -659,6 +675,15 @@ local function readAsset(config: Config, assetId: string, expectedType: string?,
 	return moderationVerdict(info, expectedType, config.creator, extra, true), true
 end
 
+local function errorText(json: Json?, value: unknown): string
+	local encoded, text = pcall(assert(json).encode, plain(value))
+	if encoded and type(text) == "string" then
+		return text
+	end
+	local message = field(value, "message")
+	return if type(message) == "string" then message else "the operation ended with an error"
+end
+
 local function readOperation(config: Config, operation: string, extra: Extra): (string?, Result?, boolean)
 	local reply = exchange(config, "read", "GET", operation, nil, nil)
 	local failed = readFailure(reply)
@@ -671,7 +696,7 @@ local function readOperation(config: Config, operation: string, extra: Extra): (
 		return nil, hold("malformed", "poll", "the operation readback is not a document", extra), false
 	end
 	if body.error ~= nil then
-		local text = if config.json then config.json.encode(body.error) else tostring(body.error)
+		local text = errorText(config.json, body.error)
 		return nil, stop(if refusalText(text) then "rejected" else "failed", text, extra), true
 	end
 	if body.done ~= true then
@@ -868,6 +893,10 @@ local function identify(config: Config, record: Record)
 	record.duplicates = if #kept > 0 then kept else nil
 end
 
+local function nameless(value: Record | Duplicate): boolean
+	return value.operation == nil and value.assetId == nil
+end
+
 local function report(record: Record, outcome: Result): Result
 	outcome.record = copyRecord(record)
 	if not doubled(record) then
@@ -884,7 +913,7 @@ local function report(record: Record, outcome: Result): Result
 		moderation = record.moderation,
 		record = copyRecord(record),
 	}
-	if record.operation == nil and record.assetId == nil then
+	if nameless(record) then
 		return stop(
 			"concurrent",
 			("the service accepted %s, while another upload of this record has no recorded outcome"):format(
@@ -912,9 +941,7 @@ local function unconfirmed(record: Record): boolean
 end
 
 local function waiting(record: Record): boolean
-	return (record.attempt == "sending" or record.attempt == "started")
-		and record.operation == nil
-		and record.assetId == nil
+	return (record.attempt == "sending" or record.attempt == "started") and nameless(record)
 end
 
 local function accept(config: Config, key: string, mine: Record): (Record?, string?)
@@ -944,7 +971,7 @@ local function settle(config: Config, key: string, record: Record, read: (Record
 	for _ = 1, MAX_READS do
 		local base = copyRecord(current)
 		local outcome = read(current)
-		if current.attempt == "failed" and promote(current) then
+		while current.attempt == "failed" and promote(current) do
 			outcome = read(current)
 		end
 		local stood, newest, problem = update(config, key, base, current)
@@ -955,7 +982,12 @@ local function settle(config: Config, key: string, record: Record, read: (Record
 			return report(newest, outcome)
 		end
 		if not matches(newest, base.operation, base.assetId) then
-			if knows(newest, base.operation, base.assetId) or current.attempt == "failed" or unconfirmed(base) then
+			if
+				nameless(base)
+				or knows(newest, base.operation, base.assetId)
+				or current.attempt == "failed"
+				or unconfirmed(base)
+			then
 				return overtaken(newest, "another invocation changed the record while the service was read")
 			end
 			local held, lost = accept(config, key, current)
@@ -1348,16 +1380,18 @@ local function reopen(config: Config, key: string, stored: Record, statement: st
 end
 
 local function choose(record: Record, assetId: string)
+	local kept: { Duplicate } = {}
 	for _, duplicate in record.duplicates or {} do
 		if duplicate.assetId == assetId and record.assetId ~= assetId then
 			duplicate.operation, record.operation = record.operation, duplicate.operation
 			duplicate.assetId, record.assetId = record.assetId, assetId
-			break
+		end
+		if not nameless(duplicate) then
+			duplicate.settled = if duplicate.assetId ~= nil then true else nil
+			table.insert(kept, duplicate)
 		end
 	end
-	for _, duplicate in record.duplicates or {} do
-		duplicate.settled = if duplicate.assetId ~= nil then true else nil
-	end
+	record.duplicates = if #kept > 0 then kept else nil
 end
 
 local function nativeReadback(host: NativeHost, assetId: string, kind: string, creator: Creator): (Result, boolean)
@@ -1407,7 +1441,7 @@ local function attach(config: Config, key: string, reference: Reference, host: N
 	if stored.creator ~= nil and not creatorMatches(config.creator, stored.creator) then
 		return stop("identity", "the stored record names a different creator", { record = stored })
 	end
-	local open = unconfirmed(stored)
+	local open = unconfirmed(stored) and reference.absent == nil
 	local ended = stored.attempt == "refused" or stored.attempt == "failed"
 	local settled = stored.assetId ~= nil and not open
 	local operating = stored.operation ~= nil and not open and not ended
@@ -1459,6 +1493,9 @@ local function attach(config: Config, key: string, reference: Reference, host: N
 	if not observed or state.reason == "identity" then
 		state.record = copyRecord(stored)
 		return state
+	end
+	while record.attempt == "failed" and promote(record) do
+		state = poll(config, record)
 	end
 	identify(config, record)
 	local stood, newest, problem = update(config, key, stored, record)
@@ -1789,6 +1826,7 @@ return table.freeze {
 	status = status,
 	resume = resume,
 	attach = attach,
+	plain = plain,
 	queue = queue,
 	native = table.freeze {
 		save = nativeSave,

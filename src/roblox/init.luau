@@ -105,7 +105,6 @@ export type PermissionJournalPolicy = PermissionJournal.Policy
 export type ProjectFiles = ProjectSnapshot.Files
 export type ProjectMemo = ProjectSnapshot.Memo
 export type ProjectHost = ProjectSnapshot.Host
-export type RecordFileHandle = RecordFiles.FileHandle
 export type RecordFileSystem = RecordFiles.FileSystem
 export type SnapshotEvaluate = SnapshotModules.Evaluate
 return {
