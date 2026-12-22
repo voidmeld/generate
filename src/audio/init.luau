@@ -30,6 +30,7 @@ type Stream = {
 	bitDepth: number?,
 	loudness: Loudness?,
 	skippedBytes: number,
+	lengthDeclared: boolean,
 }
 
 local MEDIA_TYPES: { [string]: string } = { wav = "audio/wav", mp3 = "audio/mpeg", ogg = "audio/ogg" }
@@ -37,6 +38,7 @@ local SILENCE_DBFS = -120
 local WAVE_PCM = 1
 local WAVE_FLOAT = 3
 local WAVE_EXTENSIBLE = 0xFFFE
+local STREAMED_LENGTH = 0x7FFFF000
 
 local function rounded(value: number): number
 	return math.floor(value * 1000000 + 0.5) / 1000000
@@ -86,7 +88,7 @@ local function sampleReader(data: buffer, formatTag: number, bits: number): ((of
 end
 
 type Layout = { formatTag: number, channels: number, sampleRate: number, blockAlign: number, bits: number }
-type Samples = { layout: Layout, offset: number, size: number }
+type Samples = { layout: Layout, offset: number, size: number, declared: boolean }
 
 local function wavSamples(bytes: string, data: buffer): (Samples?, string)
 	local size = #bytes
@@ -118,7 +120,12 @@ local function wavSamples(bytes: string, data: buffer): (Samples?, string)
 			if layout == nil then
 				return nil, "the WAVE file has no format chunk before its data"
 			end
-			return { layout = layout, offset = body, size = math.min(length, size - body) }, ""
+			local declared = length < STREAMED_LENGTH
+			if declared and body + length > size then
+				return nil, ("the WAVE data chunk declares %d bytes and the file holds %d"):format(length, size - body)
+			end
+			local held = if declared then length else size - body
+			return { layout = layout, offset = body, size = held, declared = declared }, ""
 		end
 		offset = body + length + length % 2
 	end
@@ -178,7 +185,8 @@ local function wav(bytes: string): (Stream?, string)
 			rmsDbfs = decibels(rms),
 			fullScaleSamples = fullScale,
 		},
-		skippedBytes = 0,
+		skippedBytes = dataSize - frames * blockAlign,
+		lengthDeclared = samples.declared,
 	},
 		""
 end
@@ -246,6 +254,24 @@ local function mpegFrame(data: buffer, offset: number, size: number): MpegFrame?
 	}
 end
 
+local function declaredFrames(bytes: string, data: buffer, start: number, sideInfo: number): (boolean, number?)
+	local marker = start + 4 + sideInfo
+	local name = string.sub(bytes, marker + 1, marker + 4)
+	if name == "Xing" or name == "Info" then
+		if marker + 12 <= #bytes and bit32.band(buffer.readu8(data, marker + 7), 1) == 1 then
+			return true, bit32.byteswap(buffer.readu32(data, marker + 8))
+		end
+		return true, nil
+	end
+	if string.sub(bytes, start + 37, start + 40) == "VBRI" then
+		if start + 54 <= #bytes then
+			return true, bit32.byteswap(buffer.readu32(data, start + 50))
+		end
+		return true, nil
+	end
+	return false, nil
+end
+
 local function mp3(bytes: string): (Stream?, string)
 	local data = buffer.fromstring(bytes)
 	local size = #bytes
@@ -266,6 +292,7 @@ local function mp3(bytes: string): (Stream?, string)
 	end
 	local sampleRate, channels = 0, 0
 	local frames, samples, skipped = 0, 0, 0
+	local declared: number? = nil
 	while offset + 4 <= size do
 		local frame = mpegFrame(data, offset, size)
 		local accepted = false
@@ -282,10 +309,9 @@ local function mp3(bytes: string): (Stream?, string)
 		sampleRate, channels = frame.sampleRate, frame.channels
 		offset += frame.length
 		if opening then
-			local start = offset - frame.length
-			local marker = start + 4 + frame.sideInfo
-			local name = string.sub(bytes, marker + 1, marker + 4)
-			if name == "Xing" or name == "Info" or string.sub(bytes, start + 37, start + 40) == "VBRI" then
+			local isHeader, count = declaredFrames(bytes, data, offset - frame.length, frame.sideInfo)
+			if isHeader then
+				declared = count
 				continue
 			end
 		end
@@ -295,14 +321,37 @@ local function mp3(bytes: string): (Stream?, string)
 	if sampleRate == 0 or frames == 0 then
 		return nil, "the file holds no MPEG audio frame"
 	end
+	if declared ~= nil and declared > frames + 1 then
+		return nil, ("the MPEG header frame declares %d frames and the file holds %d"):format(declared, frames)
+	end
 	return {
 		format = "mp3",
 		sampleRate = sampleRate,
 		channels = channels,
 		frames = samples,
 		skippedBytes = skipped + math.max(size - offset, 0),
+		lengthDeclared = declared ~= nil,
 	},
 		""
+end
+
+local OGG_CRC: { number } = table.create(256, 0)
+for value = 0, 255 do
+	local remainder = bit32.lshift(value, 24)
+	for _ = 1, 8 do
+		local shifted = bit32.lshift(remainder, 1)
+		remainder = if bit32.btest(remainder, 0x80000000) then bit32.bxor(shifted, 0x04C11DB7) else shifted
+	end
+	OGG_CRC[value + 1] = remainder
+end
+
+local function oggChecksum(data: buffer, first: number, last: number): number
+	local remainder = 0
+	for offset = first, last do
+		local byte = if offset >= first + 22 and offset < first + 26 then 0 else buffer.readu8(data, offset)
+		remainder = bit32.bxor(bit32.lshift(remainder, 8), OGG_CRC[bit32.bxor(bit32.rshift(remainder, 24), byte) + 1])
+	end
+	return remainder
 end
 
 local function ogg(bytes: string): (Stream?, string)
@@ -313,6 +362,8 @@ local function ogg(bytes: string): (Stream?, string)
 	local sampleRate, channels = 0, 0
 	local granule = 0
 	local pages = 0
+	local sequence = 0
+	local ended = false
 	while offset + 27 <= size do
 		if string.sub(bytes, offset + 1, offset + 4) ~= "OggS" or buffer.readu8(data, offset + 4) ~= 0 then
 			return nil, ("the Ogg stream has no page at byte %d"):format(offset)
@@ -331,6 +382,10 @@ local function ogg(bytes: string): (Stream?, string)
 		if payload + body > size then
 			return nil, "the last Ogg page is truncated"
 		end
+		if oggChecksum(data, offset, payload + body - 1) ~= buffer.readu32(data, offset + 22) then
+			return nil, ("the Ogg page at byte %d does not match its checksum"):format(offset)
+		end
+		local pageSequence = buffer.readu32(data, offset + 18)
 		if pages == 0 then
 			if body < 30 or string.sub(bytes, payload + 1, payload + 7) ~= "\1vorbis" then
 				return nil, "the Ogg stream does not open with a Vorbis identification header"
@@ -340,7 +395,13 @@ local function ogg(bytes: string): (Stream?, string)
 			sampleRate = buffer.readu32(data, payload + 12)
 		elseif pageSerial ~= serial then
 			return nil, "the Ogg file holds more than one stream"
+		elseif ended then
+			return nil, ("the Ogg stream continues at byte %d after its end"):format(offset)
+		elseif pageSequence ~= sequence + 1 then
+			return nil, ("the Ogg stream goes from page %d to page %d"):format(sequence, pageSequence)
 		end
+		sequence = pageSequence
+		ended = bit32.btest(buffer.readu8(data, offset + 5), 4)
 		if not (low == 0xFFFFFFFF and high == 0xFFFFFFFF) then
 			if high >= 0x200000 then
 				return nil, "the Ogg granule position is out of range"
@@ -353,12 +414,16 @@ local function ogg(bytes: string): (Stream?, string)
 	if sampleRate < 1 or channels < 1 then
 		return nil, "the Ogg stream names no sample rate or channel count"
 	end
+	if not ended then
+		return nil, "the Ogg stream stops before its last page"
+	end
 	return {
 		format = "ogg",
 		sampleRate = sampleRate,
 		channels = channels,
 		frames = granule,
 		skippedBytes = size - offset,
+		lengthDeclared = true,
 	},
 		""
 end
@@ -384,6 +449,9 @@ local function measure(config: Config, bytes: string): Result
 	local unmeasured: { string } = {}
 	if stream.loudness == nil then
 		table.insert(unmeasured, "loudness")
+	end
+	if not stream.lengthDeclared then
+		table.insert(unmeasured, "length")
 	end
 	return {
 		ok = true,

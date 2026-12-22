@@ -91,6 +91,22 @@ describe("Blender generation", function()
 		expect(assert(again.derivation.invocation).parametersFingerprint):toBe(invocation.parametersFingerprint)
 	end)
 
+	it("writes the recipe of an artifact ID with a colon to a portable file name", function()
+		local world = fake "5.1.2"
+		local result = Blender.run(
+			{ binary = "blender", scratch = "tmp", host = world.host },
+			job(function(value)
+				value.artifactId = "prop:town/wall.v1"
+				value.semanticId = "prop:town/wall"
+			end)
+		)
+		assert(result.ok, "the run failed")
+		expect(world.files["tmp/prop%3Atown%2Fwall.v1.recipe.json"] ~= nil):toBe(true)
+		expect(world.calls[2][7]):toBe "tmp/prop%3Atown%2Fwall.v1.recipe.json"
+		expect(result.artifact.id):toBe "prop:town/wall.v1"
+		expect(result.artifact.semanticId):toBe "prop:town/wall"
+	end)
+
 	it("refuses an invalid recipe before running anything", function()
 		local world = fake "5.1.2"
 		local result = Blender.run(

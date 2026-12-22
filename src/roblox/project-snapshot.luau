@@ -1,7 +1,11 @@
 --!strict
 local Mounts = require "./project-mounts"
 
-export type Files = { files: { [string]: string }, directories: { [string]: boolean } }
+export type Files = {
+	files: { [string]: string },
+	directories: { [string]: boolean },
+	diagnostics: { string }?,
+}
 export type Memo = { read: { [string]: string | false }, mounted: { [string]: Files } }
 type Entry = { read name: string, read type: string }
 export type Host = {
@@ -11,8 +15,29 @@ export type Host = {
 	decode: (string) -> unknown,
 }
 
+local function isProject(path: string): boolean
+	return string.find(path, "%.project%.jsonc?$") ~= nil
+end
+
+local function resolve(from: string, path: string): string?
+	local parts: { string } = {}
+	for _, part in string.split((string.match(from, "^(.*)/[^/]*$") or "") .. "/" .. path, "/") do
+		if part == ".." then
+			if #parts == 0 then
+				return nil
+			end
+			table.remove(parts)
+		elseif part ~= "" and part ~= "." then
+			table.insert(parts, part)
+		end
+	end
+	return table.concat(parts, "/")
+end
+
 local function capture(project: string, extra: { string }, root: string?, host: Host, memo: Memo?): Files
 	local result: Files = { files = {}, directories = {} }
+	local diagnostics: { string } = {}
+	result.diagnostics = diagnostics
 	local prefix = (root or "") .. "\0"
 	local function read(path: string): string?
 		if not memo then
@@ -30,7 +55,7 @@ local function capture(project: string, extra: { string }, root: string?, host: 
 	local function addFile(path: string, target: Files)
 		target.files[path] = assert(read(path), "project closure source is unreadable: " .. path)
 	end
-	local function collect(path: string, target: Files)
+	local function collect(path: string, target: Files, unread: { string })
 		local absolute = if root and root ~= "" then root .. "/" .. path else path
 		if not host.exists(absolute) then
 			return
@@ -44,9 +69,11 @@ local function capture(project: string, extra: { string }, root: string?, host: 
 		for _, entry in entries do
 			local child = path .. "/" .. entry.name
 			if entry.type == "dir" then
-				collect(child, target)
+				collect(child, target, unread)
 			elseif entry.type == "file" then
 				addFile(child, target)
+			else
+				table.insert(unread, ("%s is a %s and was not read"):format(child, entry.type))
 			end
 		end
 	end
@@ -56,31 +83,130 @@ local function capture(project: string, extra: { string }, root: string?, host: 
 	local manifest = read(project)
 	result.files[project] = manifest
 	if not manifest then
+		table.insert(diagnostics, "the project is absent: " .. project)
 		return result
 	end
-	local ok, value = pcall(host.decode, manifest)
-	if not ok then
-		return result
-	end
-	local paths = {}
-	Mounts.mounts(value, paths)
-	for _, mount in paths do
-		local key = prefix .. mount
-		local held = if memo then memo.mounted[key] else nil
-		local mounted: Files = held or { files = {}, directories = {} }
-		if not held then
-			collect(mount, mounted)
-			if memo then
-				memo.mounted[key] = mounted
+	local paths: { string } = {}
+	local optional: { [string]: boolean } = {}
+	local reached: { [string]: boolean } = {}
+	local whole: { [string]: boolean } = {}
+	local followed: { [string]: boolean } = { [project] = true }
+	local function mounts(from: string, bytes: string)
+		followed[from] = true
+		local ok, value = pcall(host.decode, bytes)
+		if not ok then
+			table.insert(diagnostics, ("the project %s does not decode: %s"):format(from, tostring(value)))
+			return
+		end
+		if from == project then
+			Mounts.mounts(value, paths, optional)
+			return
+		end
+		local nested: { string } = {}
+		local nestedOptional: { [string]: boolean } = {}
+		Mounts.mounts(value, nested, nestedOptional)
+		table.sort(nested)
+		for _, mount in nested do
+			local path = resolve(from, mount)
+			if path == nil then
+				table.insert(diagnostics, ("the project %s mounts %s outside the checkout"):format(from, mount))
+			else
+				reached[path] = true
+				if from == path .. "/default.project.json" or from == path .. "/default.project.jsonc" then
+					whole[path] = true
+				end
+				if result.files[path] == nil and not result.directories[path] then
+					table.insert(paths, path)
+					optional[path] = nestedOptional[mount] and optional[path] ~= false
+				end
 			end
 		end
-		for path, bytes in mounted.files do
-			result.files[path] = bytes
+	end
+	mounts(project, manifest)
+	local seen: { [string]: boolean } = {}
+	local absent: { string } = {}
+	local projects: { string } = {}
+	local function replaced(path: string): boolean
+		local folder = string.match(path, "^(.*)/[^/]*$")
+		while folder ~= nil do
+			local own = folder .. "/default.project.json"
+			if result.files[own] ~= nil or result.files[own .. "c"] ~= nil then
+				for mount in reached do
+					if
+						(#mount > #folder or whole[folder])
+						and string.sub(path .. "/", 1, #mount + 1) == mount .. "/"
+					then
+						return false
+					end
+				end
+				return true
+			end
+			folder = string.match(folder, "^(.*)/[^/]*$")
 		end
-		for path in mounted.directories do
-			result.directories[path] = true
+		return false
+	end
+	local function followProjects()
+		table.sort(projects)
+		for _, path in projects do
+			if not followed[path] and not replaced(path) then
+				mounts(path, result.files[path])
+			end
 		end
 	end
+	local index = 1
+	repeat
+		while index <= #paths do
+			local mount = paths[index]
+			index += 1
+			if seen[mount] then
+				continue
+			end
+			seen[mount] = true
+			reached[mount] = true
+			local key = prefix .. mount
+			local held = if memo then memo.mounted[key] else nil
+			local mounted: Files = held or { files = {}, directories = {} }
+			if not held then
+				local unread: { string } = {}
+				collect(mount, mounted, unread)
+				mounted.diagnostics = unread
+				if memo then
+					memo.mounted[key] = mounted
+				end
+			end
+			local nested: { string } = {}
+			local found = false
+			for path, bytes in mounted.files do
+				found = true
+				result.files[path] = bytes
+				if path ~= project and isProject(path) then
+					local decides = string.find(path, "/default%.project%.jsonc?$") ~= nil or path == mount
+					table.insert(if decides then nested else projects, path)
+				end
+			end
+			for path in mounted.directories do
+				found = true
+				result.directories[path] = true
+			end
+			for _, diagnostic in mounted.diagnostics or {} do
+				table.insert(diagnostics, diagnostic)
+			end
+			if not found then
+				table.insert(absent, mount)
+			end
+			table.sort(nested)
+			for _, path in nested do
+				mounts(path, result.files[path])
+			end
+		end
+		followProjects()
+	until index > #paths
+	for _, mount in absent do
+		if not optional[mount] then
+			table.insert(diagnostics, "missing project mount: " .. mount)
+		end
+	end
+	table.sort(diagnostics)
 	return result
 end
 

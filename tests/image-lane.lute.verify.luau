@@ -9,15 +9,27 @@ local describe, it, expect = Test.describe, Test.it, Test.expect
 local OUTPUT_ROOT = "art/reference"
 local BOUNDS: Image.MeasureBounds = { minShortSide = 896, maxLongSide = 2048 }
 local MEASURE: Image.MeasureConfig = { digest = Fixture.digest, bounds = BOUNDS }
+local function chunk(kind: string, payload: string): string
+	local body = kind .. payload
+	local remainder = 0xFFFFFFFF
+	for index = 1, #body do
+		remainder = bit32.bxor(remainder, string.byte(body, index))
+		for _ = 1, 8 do
+			local carry = remainder % 2 == 1
+			remainder = bit32.rshift(remainder, 1)
+			if carry then
+				remainder = bit32.bxor(remainder, 0xEDB88320)
+			end
+		end
+	end
+	return string.pack(">I4", #payload) .. body .. string.pack(">I4", bit32.bnot(remainder))
+end
+
 local function png(width: number, height: number, fill: string): string
-	return table.concat {
-		"\137PNG\r\n\26\n",
-		string.pack(">I4", 13),
-		"IHDR",
-		string.pack(">I4", width),
-		string.pack(">I4", height),
-		fill,
-	}
+	return "\137PNG\r\n\26\n"
+		.. chunk("IHDR", string.pack(">I4I4BBBBB", width, height, 8, 6, 0, 0, 0))
+		.. chunk("IDAT", fill)
+		.. chunk("IEND", "")
 end
 
 describe("Image.measure", function()
@@ -57,6 +69,29 @@ describe("Image.measure", function()
 		local wide: Image.MeasureConfig =
 			{ digest = Fixture.digest, bounds = { minShortSide = 64, maxLongSide = 4096 } }
 		expect(Measure.measure(wide, png(895, 1254, "x")).ok):toBe(true)
+	end)
+
+	it("refuses a PNG that was cut or changed after it was written", function()
+		local whole = png(1024, 1024, "pixels")
+		expect(Measure.measure(MEASURE, whole).ok):toBe(true)
+		local cases: { { bytes: string, says: string } } = {
+			{ bytes = string.sub(whole, 1, 24), says = "chunk IHDR declares 13 bytes the file does not carry" },
+			{ bytes = string.sub(whole, 1, -13), says = "stops before its IEND chunk" },
+			{ bytes = string.sub(whole, 1, -18), says = "bytes the file does not carry" },
+			{ bytes = (string.gsub(whole, "pixels", "pixelz")), says = "chunk IDAT at byte 33 does not match" },
+			{ bytes = (string.gsub(whole, "\8\6\0", "\8\2\0")), says = "chunk IHDR at byte 8 does not match" },
+			{
+				bytes = "\137PNG\r\n\26\n"
+					.. chunk("IHDR", string.pack(">I4I4BBBBB", 1024, 1024, 8, 6, 0, 0, 0))
+					.. chunk("IEND", ""),
+				says = "no IDAT chunk",
+			},
+		}
+		for _, case in cases do
+			local outcome = Measure.measure(MEASURE, case.bytes)
+			expect(outcome.ok):toBe(false)
+			expect(if outcome.ok then "" else outcome.diagnostic):toContain(case.says)
+		end
 	end)
 
 	it("carries every measured number and the declared envelope onto the artifact it emits", function()

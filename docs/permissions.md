@@ -22,11 +22,13 @@ if result.status ~= "complete" then
 end
 ```
 
-The [permission flow example](../examples/permission-flow.luau) runs it against an in-memory store and a scripted transport. Read the [status table](api.md#permission-flow) before you act on a result. A repeated call never sends a chunk twice, but only `refused` can succeed once its cause is fixed.
+The [permission flow example](../examples/permission-flow.luau) runs it against an in-memory store and a scripted transport. Read the [status table](api.md#permission-flow) before you act on a result. A repeated call never sends a chunk twice. After `refused`, fix the cause and call again. After `hold`, reconcile the chunk first.
 
 ## Keep the journal
 
-Give the flow a [store](api.md#journal-store) on durable storage and one retention root per destination and closure. The [journal](api.md#permission-journal) owns the file names. Keep every file: a later run reads them to decide what is already granted and what must not be sent again.
+Give the flow a [file store](api.md#journal-store) on durable storage and one retention root per destination and closure. The [journal](api.md#permission-journal) owns the file names. Keep every file: a later run reads them to decide what is already granted and what must not be sent again.
+
+Two flows that start the same set at once cannot both send a chunk. The second one returns `refused` or `hold` and names the chunk. Run it again after the first one ends.
 
 When you move old files to another directory, pass that directory in `retained`. The flow then still sees their attempts.
 

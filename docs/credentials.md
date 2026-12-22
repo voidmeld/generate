@@ -9,8 +9,8 @@ Create the key for the creator that owns the assets: the group for group-owned a
 | Module | Requests | Scope on the key |
 | --- | --- | --- |
 | `Roblox.delivery.upload`, `queue` | `POST assets/v1/assets` | `asset:write` |
-| `Roblox.delivery.upload`, `queue`, `status`, `attach` | `GET assets/v1/operations/<id>` | `asset:write`. The reference lists the operation read under the write scope, not under `asset:read`. |
-| `Roblox.delivery.upload`, `status`, `attach` | `GET assets/v1/assets/<id>` | `asset:read` |
+| `Roblox.delivery.upload`, `queue`, `status`, `attach`, `resume`, `reconcile` | `GET assets/v1/operations/<id>` | `asset:write`. The reference lists the operation read under the write scope, not under `asset:read`. |
+| `Roblox.delivery.upload`, `queue`, `status`, `attach`, `resume`, `reconcile` | `GET assets/v1/assets/<id>` | `asset:read` |
 | `Roblox.assetReadback.readback`, `census` | `GET assets/v1/assets/<id>` | `asset:read` |
 | The same operation read | `GET assets/v1/operations/<id>` | The reference also lists it under `universe-places:write` and `universe:publish`. Untested with Generate. |
 | `Roblox.permissionGrant.attempt` | `PATCH asset-permissions-api/v1/assets/permissions` | `asset-permissions:write` |
@@ -34,13 +34,13 @@ Give one key the fewest scopes its job needs. A read-only audit through `Roblox.
 local config = {
 	creator = { kind = "group", id = groupId },
 	headers = function(purpose)
-		return { ["x-api-key"] = if purpose == "create" then secrets.read "upload-key" else secrets.read "read-key" }
+		return { ["x-api-key"] = if purpose == "create" then secrets.read "upload-key" else secrets.read "poll-key" }
 	end,
 	send = sendHttp, store = store, json = json, sha256 = sha256,
 }
 ```
 
-Return a fresh table from `headers`. Generate adds `Content-Type`, sends the request and redacts every header value from transport error text. A record never stores a header.
+The `poll-key` holds both `asset:write` and `asset:read`, because one purpose covers both reads. Return a fresh table from `headers`. Generate adds `Content-Type`, sends the request and redacts every header value from transport error text. A record never stores a header.
 
 The permission and readback modules take a `send` function that already authorizes: they pass `Accept` and `Content-Type`, and the consumer's `send` adds `x-api-key`. A prepared permission request lists header names only.
 

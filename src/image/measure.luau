@@ -2,6 +2,7 @@
 
 local Codec = require "./codec"
 local Generate = require "../core"
+local PngFile = require "./png-file"
 
 export type Digest = Codec.Digest
 
@@ -24,7 +25,6 @@ export type Outcome = { ok: true, measurement: Measurement } | { ok: false, diag
 
 export type Deps = { exists: (path: string) -> boolean, read: (path: string) -> string }
 
-local PNG_SIGNATURE = "\137PNG\r\n\26\n"
 local MEDIA_TYPE = "image/png"
 
 local function bigEndian(bytes: buffer, offset: number): number
@@ -35,7 +35,7 @@ local function bigEndian(bytes: buffer, offset: number): number
 end
 
 local function pngDimensions(bytes: string): (number?, number?, string)
-	if #bytes < 24 or string.sub(bytes, 1, 8) ~= PNG_SIGNATURE then
+	if #bytes < 24 or string.sub(bytes, 1, 8) ~= PngFile.SIGNATURE then
 		return nil, nil, "the saved file does not carry a PNG signature"
 	end
 	if string.sub(bytes, 13, 16) ~= "IHDR" then
@@ -51,6 +51,17 @@ local function measure(config: Config, bytes: string): Outcome
 	local width, height, malformed = pngDimensions(bytes)
 	if width == nil or height == nil then
 		return { ok = false, diagnostic = malformed }
+	end
+	local chunks, damaged = PngFile.chunks(bytes)
+	if chunks == nil then
+		return { ok = false, diagnostic = "the saved PNG is damaged: " .. damaged }
+	end
+	local drawn = false
+	for _, entry in chunks do
+		drawn = drawn or entry.kind == "IDAT"
+	end
+	if not drawn then
+		return { ok = false, diagnostic = "the saved PNG is damaged: it carries no IDAT chunk" }
 	end
 	local shortSide, longSide = math.min(width, height), math.max(width, height)
 	if shortSide < config.bounds.minShortSide or longSide > config.bounds.maxLongSide then

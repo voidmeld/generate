@@ -72,7 +72,7 @@ local function check(scope: Scope, policy: Policy, host: Host, path: string, ahe
 			if host.reconciled(path, bytes or "") then
 				return nil
 			end
-			return "chunk has a write-ahead without a terminal outcome; retry refused"
+			return "chunk has a write-ahead without a terminal outcome; retry refused: " .. path
 		end
 		if host.reconciled(terminal, outcome) then
 			return nil

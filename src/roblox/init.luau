@@ -4,6 +4,7 @@ local AssetAudit = require "./roblox/asset-audit"
 local AssetClosure = require "./roblox/asset-closure"
 local AssetReadback = require "./roblox/asset-readback"
 local Delivery = require "./roblox/delivery"
+local DeliveryJournal = require "./roblox/delivery-journal"
 local PermissionGrant = require "./roblox/permission-grant"
 local Destination = require "./roblox/destination"
 local Rbxm = require "./roblox/rbxm"
@@ -17,6 +18,7 @@ local PermissionJournal = require "./roblox/permission-journal"
 local PermissionStore = require "./roblox/permission-store"
 local ProjectMounts = require "./roblox/project-mounts"
 local ProjectSnapshot = require "./roblox/project-snapshot"
+local RecordFiles = require "./roblox/record-files"
 local SnapshotModules = require "./roblox/snapshot-modules"
 
 export type AssetAuditFiles = AssetAudit.Files
@@ -42,6 +44,15 @@ export type DeliveryResult = Delivery.Result
 export type DeliveryRecord = Delivery.Record
 export type DeliveryProvenance = Delivery.Provenance
 export type DeliveryStore = Delivery.Store
+export type DeliveryReference = Delivery.Reference
+export type DeliveryDuplicate = Delivery.Duplicate
+export type DeliveryJson = Delivery.Json
+export type DeliveryJournal = DeliveryJournal.Journal
+export type DeliveryStoreHost = DeliveryJournal.Host
+export type DeliveryReconcileOptions = DeliveryJournal.ReconcileOptions
+export type DeliveryReconcileRow = DeliveryJournal.ReconcileRow
+export type DeliveryReconcileState = DeliveryJournal.State
+export type DeliveryReconcileResult = DeliveryJournal.ReconcileResult
 export type DeliveryReview = Delivery.Review
 export type DeliveryCreator = Delivery.Creator
 export type DeliveryRequest = Delivery.Request
@@ -64,6 +75,8 @@ export type RbxmClass = Rbxm.Class
 export type RbxmDocument = Rbxm.Document
 export type RbxmInstance = Rbxm.Instance
 export type RbxmReference = Rbxm.Reference
+export type RbxmScript = Rbxm.Script
+export type RbxmSemantic = Rbxm.Semantic
 export type RbxmTree = Rbxm.Tree
 export type PermissionRequest = PermissionRequestModule.Request
 export type PermissionRequestResult = PermissionRequestModule.Result
@@ -92,6 +105,7 @@ export type PermissionJournalPolicy = PermissionJournal.Policy
 export type ProjectFiles = ProjectSnapshot.Files
 export type ProjectMemo = ProjectSnapshot.Memo
 export type ProjectHost = ProjectSnapshot.Host
+export type RecordFileSystem = RecordFiles.FileSystem
 export type SnapshotEvaluate = SnapshotModules.Evaluate
 return {
 	assetAudit = AssetAudit,
@@ -102,7 +116,17 @@ return {
 		readback = AssetReadback.readback,
 		census = AssetReadback.census,
 	},
-	delivery = Delivery,
+	delivery = table.freeze {
+		upload = Delivery.upload,
+		queue = Delivery.queue,
+		status = Delivery.status,
+		attach = Delivery.attach,
+		reconcile = DeliveryJournal.reconcile,
+		key = Delivery.key,
+		provenance = Delivery.provenance,
+		native = Delivery.native,
+	},
+	deliveryStore = table.freeze { files = DeliveryJournal.files },
 	permissionGrant = PermissionGrant,
 	grantProofs = GrantProofs,
 	permissionBatch = PermissionBatch,
