@@ -295,6 +295,14 @@ describe("asset closure numbers", function()
 				["{ '" .. URI .. "41' }"] = "41",
 				["'asset:town.sign'"] = "town.sign",
 				["{ meshId = 41 }"] = "41",
+				["{ 41, 'https://www.example.com/library/42/sign' }"] = "41 computed",
+				["table.freeze({ sign = 41 })"] = "computed",
+				["table.freeze { 41 }"] = "41",
+				["({ 41 } :: { number })"] = "41",
+				["given or { sign = 41 }"] = "computed",
+				["41 or 42"] = "41 computed",
+				["'41' or '42'"] = "41 computed",
+				["`rbxthumb:" .. "//type={given}&id=41`"] = "computed",
 			}
 		do
 			local source = "return { imageId = " .. value .. " }"
@@ -304,7 +312,19 @@ describe("asset closure numbers", function()
 			)
 		end
 		for _, value in
-			{ "nil", "other", "''", "0", "'rbxasset:" .. "//a.png'", "find(5, other)", "{}", "other[5]", "other or 0" }
+			{
+				"nil",
+				"other",
+				"''",
+				"0",
+				"'rbxasset:" .. "//a.png'",
+				"`rbxasset:" .. "//{given}.png`",
+				"find(5, other)",
+				"{}",
+				"{ 'https://www.example.com/sign' }",
+				"other[5]",
+				"other or 0",
+			}
 		do
 			expect(read("a.luau", "return { imageId = " .. value .. ", size = 5 }")):toEqual {}
 		end
@@ -318,6 +338,8 @@ describe("asset closure numbers", function()
 			{
 				"local SIGN_IMAGE_ID: string | number = 41",
 				"local signImageId: { value: Id<number> } | number =\n\t41",
+				"local signImageId: string\n\t| number = 41",
+				"sign.rbxAssetId = 41",
 				"sign['image-id'] = 41",
 				"sign:SetAttribute('ImageId', 41)",
 				"local count, IMAGE_ID = 5, 41",
@@ -440,15 +462,16 @@ describe("asset closure files", function()
 		expect(custom.assetIds):toEqual { "900004" }
 	end)
 
-	it("reads or reports each cell under a heading that names an asset ID", function()
-		local function read(path: string, text: string): string
-			local out: { string } = {}
-			local found, computed = Closure.references(path, text)
-			for _, reference in found do
-				table.insert(out, assert(reference.assetId))
-			end
-			return table.concat(out, " ") .. string.rep("?", #computed)
+	local function read(path: string, text: string): string
+		local out: { string } = {}
+		local found, computed = Closure.references(path, text)
+		for _, reference in found do
+			table.insert(out, assert(reference.assetId or reference.semanticId))
 		end
+		return table.concat(out, " ") .. string.rep("?", #computed)
+	end
+
+	it("reads or reports each cell under a heading that names an asset ID", function()
 		expect(read("a.csv", "\239\187\191AssetId,name\r\n61,sign\r\n62,bell\r\n")):toBe "61 62"
 		for _, lead in { "\n", " ,\n", "sep=,\n", "# exported\n", '"sep=,"\r\n\r\n' } do
 			expect(read("a.csv", lead .. "name,Asset ID\nsign,61")):toBe "61"
@@ -456,6 +479,13 @@ describe("asset closure files", function()
 		for _, table in { "sep=;\nname;Asset ID\nsign;61", "Name, note;Asset ID\nsign;61", "name|Asset IDs\nsign|61" } do
 			expect(read("a.csv", table)):toBe "61"
 		end
+		for _, delimiter in { "^", "]", "%", ":", "x" } do
+			local rows = { "sep=" .. delimiter, "name" .. delimiter .. "Asset ID", "sign" .. delimiter .. "61" }
+			expect({ delimiter, read("a.csv", table.concat(rows, "\n")) }):toEqual { delimiter, "61" }
+		end
+		expect(read("a.csv", "icon,price\n" .. uri(61) .. ",5")):toBe "61"
+		expect(read("a.csv", uri(61) .. ",5\n" .. uri(62) .. ",6")):toBe "61 62"
+		expect(read("a.csv", 'name,AssetId\nsign,"' .. uri(61) .. ',62"')):toBe "61?"
 		expect(read("a.csv", 'name,"Asset, ID"\nsign,61')):toBe "61"
 		expect(read("a.csv", "name,assetId:number,mesh id (old)\nsign,61,62")):toBe "61 62"
 		for _, cell in { "1.40693E+14", "61.0", '"61,62"', "61;62", "'61", '="61"', "0x3D", "pending" } do
@@ -483,14 +513,56 @@ describe("asset closure files", function()
 			["icon: asset:town/map"] = "?",
 			["soundId:"] = "",
 			["soundId: ~\nsize: 5"] = "",
+			['"soundId": hit'] = "?",
+			["icon: " .. uri(71)] = "71",
+			['soundId: "' .. uri(71) .. ', 72"'] = "71?",
+			["soundIds: [" .. uri(71) .. ",72]"] = "71?",
 		}
 		for source, expected in cases do
-			local out: { string } = {}
-			local found, computed = Closure.references("a.yaml", source)
-			for _, reference in found do
-				table.insert(out, assert(reference.assetId or reference.semanticId))
+			expect({ source, read("a.yaml", source) }):toEqual { source, expected }
+		end
+	end)
+
+	it("reads or reports what is nested below a key that names an asset ID", function()
+		local page = "https://www.example.com/store/asset/71/hit"
+		local cases: { [string]: { [string]: string } } = {
+			["a.yaml"] = {
+				["soundIds:\n  hit: 71"] = "?",
+				["soundIds:\n  # combat\n\n  - 71"] = "71",
+				["soundIds:\n  combat:\n    - 71\n    - name: hit\n      file: 72\nsize: 5"] = "71?",
+				["soundIds:\n  - soundId: 71\n    name: hit"] = "71",
+				["- soundIds:\n  - 71\n- size: 5"] = "71",
+				["soundIds:\nsize: 5\nitems:\n  - 6"] = "",
+				["soundIds:\n  - " .. page] = "?",
+				["soundIds:\n  [71,\n  72]"] = "71 72",
+				["soundIds:\n  -\n    71"] = "71",
+				["soundId:\n  71"] = "71",
+			},
+			["a.toml"] = {
+				["[soundIds]\nhit = 71"] = "?",
+				['[[ui."soundIds"]]\nfile = 71 # hit\n[ui]\nsize = 5'] = "?",
+				["[soundIds.combat]\nhit = [\n  71,\n]"] = "?",
+				["[soundIds]\nsoundId = 71\nname = 'hit'"] = "71",
+				["[soundIds]\ncombat = [71, 72]"] = "71 72",
+				["soundIds.hit = 71\nsize = 5"] = "?",
+				["icon = '" .. uri(71) .. "'"] = "71",
+				['soundId = """71"""'] = "71",
+			},
+			["a.jsonc"] = {
+				['{ "soundId": /* hit */ 71 }'] = "71",
+				['{ "soundId": // hit\n\t71 }'] = "71",
+				['{ "soundId" /* hit\n */ : 71 }'] = "71",
+				['{ "soundIds": ["' .. page .. '"] }'] = "?",
+				['{ "soundIds": ["https://www.example.com/asset/?id=71", "https://www.example.com/hit"] }'] = "71",
+				['{ "soundIds": [71'] = "?",
+				['{ "rbxAssetId": 71 }'] = "71",
+			},
+			["a.txt"] = { ["assetId: 71"] = "71", ["assetId: 7.1"] = "?", ["assetId: id=71"] = "" },
+		}
+		for path, sources in cases do
+			for source, expected in sources do
+				expect({ source, read(path, source) }):toEqual { source, expected }
 			end
-			expect({ source, table.concat(out, " ") .. string.rep("?", #computed) }):toEqual { source, expected }
 		end
 	end)
 

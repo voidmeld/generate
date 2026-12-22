@@ -154,53 +154,53 @@ local function capture(project: string, extra: { string }, root: string?, host: 
 		end
 	end
 	local index = 1
-	while index <= #paths do
-		local mount = paths[index]
-		index += 1
-		if seen[mount] then
-			continue
-		end
-		seen[mount] = true
-		reached[mount] = true
-		local key = prefix .. mount
-		local held = if memo then memo.mounted[key] else nil
-		local mounted: Files = held or { files = {}, directories = {} }
-		if not held then
-			local unread: { string } = {}
-			collect(mount, mounted, unread)
-			mounted.diagnostics = unread
-			if memo then
-				memo.mounted[key] = mounted
+	repeat
+		while index <= #paths do
+			local mount = paths[index]
+			index += 1
+			if seen[mount] then
+				continue
+			end
+			seen[mount] = true
+			reached[mount] = true
+			local key = prefix .. mount
+			local held = if memo then memo.mounted[key] else nil
+			local mounted: Files = held or { files = {}, directories = {} }
+			if not held then
+				local unread: { string } = {}
+				collect(mount, mounted, unread)
+				mounted.diagnostics = unread
+				if memo then
+					memo.mounted[key] = mounted
+				end
+			end
+			local nested: { string } = {}
+			local found = false
+			for path, bytes in mounted.files do
+				found = true
+				result.files[path] = bytes
+				if path ~= project and isProject(path) then
+					local decides = string.find(path, "/default%.project%.jsonc?$") ~= nil or path == mount
+					table.insert(if decides then nested else projects, path)
+				end
+			end
+			for path in mounted.directories do
+				found = true
+				result.directories[path] = true
+			end
+			for _, diagnostic in mounted.diagnostics or {} do
+				table.insert(diagnostics, diagnostic)
+			end
+			if not found then
+				table.insert(absent, mount)
+			end
+			table.sort(nested)
+			for _, path in nested do
+				mounts(path, result.files[path])
 			end
 		end
-		local nested: { string } = {}
-		local found = false
-		for path, bytes in mounted.files do
-			found = true
-			result.files[path] = bytes
-			if path ~= project and isProject(path) then
-				local decides = string.find(path, "/default%.project%.jsonc?$") ~= nil or path == mount
-				table.insert(if decides then nested else projects, path)
-			end
-		end
-		for path in mounted.directories do
-			found = true
-			result.directories[path] = true
-		end
-		for _, diagnostic in mounted.diagnostics or {} do
-			table.insert(diagnostics, diagnostic)
-		end
-		if not found then
-			table.insert(absent, mount)
-		end
-		table.sort(nested)
-		for _, path in nested do
-			mounts(path, result.files[path])
-		end
-		if index > #paths then
-			followProjects()
-		end
-	end
+		followProjects()
+	until index > #paths
 	for _, mount in absent do
 		if not optional[mount] then
 			table.insert(diagnostics, "missing project mount: " .. mount)

@@ -182,6 +182,22 @@ describe("frozen asset inputs", function()
 		expect(captured.diagnostics):toEqual { "the project src/broken.project.json does not decode: not JSON" }
 	end)
 
+	it("follows the projects of a folder that is mounted more than once", function()
+		local host = tree({
+			main = "main",
+			["src/icons.project.json"] = "icons",
+			["kit/signs.project.json"] = "signs",
+			["shared/a.luau"] = "a",
+		}, {
+			main = { tree = { One = { ["$path"] = "src" }, Two = { ["$path"] = "src" } } },
+			icons = { tree = { One = { ["$path"] = "../kit" }, Two = { ["$path"] = "../kit" } } },
+			signs = { tree = { ["$path"] = "../shared/a.luau" } },
+		})
+		local captured = Snapshot.capture("main", {}, nil, host)
+		expect(captured.files["shared/a.luau"]):toBe "a"
+		expect(captured.diagnostics):toEqual {}
+	end)
+
 	it("loads root, sibling and init-relative modules from the same snapshot", function()
 		local files = {
 			["p/dir/init.luau"] = "@self/detail",

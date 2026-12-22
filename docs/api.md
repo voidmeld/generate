@@ -1008,9 +1008,12 @@ It reports five kinds of `AssetClosureReference`, each with `path`, `line`, `kin
 The scan reads a value or reports it. Where a field, a column or a property names an ID, a value that is not a whole ID goes to `computed`:
 
 - a decimal, an exponent such as `1.40693E+14`, a hexadecimal or negative number, a date, a hash, a word, or several numbers in one string;
-- an expression or a table with a number that the scan cannot place, such as `given or 123`.
+- an expression or a table with a number that the scan cannot place, such as `given or 123` or `{ hit = 123 }`;
+- the web page of an asset, such as `https://create.roblox.com/store/asset/123`.
 
-Zero, `nil`, an empty value, an engine file and the name of another ID field hold no asset. A variable or a call is not reported; the literal behind it is read where it is written, if that place names an ID. Elsewhere a number is only a number, and the scan never takes an ID from part of a longer value.
+The same holds for what stands below such a name: a YAML block, a TOML table, a list, or a Luau table inside `table.freeze`.
+
+Zero, `nil`, an empty value, an engine file and the name of another ID field hold no asset. A variable or a call is not reported; the literal behind it is read where it is written, if that place names an ID. A `.txt` file is prose, so a field there is reported only when its value starts with a number; `assetId: id=123` is passed over. Elsewhere a number is only a number, and the scan never takes an ID from part of a longer value.
 
 The `AssetClosureScan` has sorted unique `assetIds` and `semanticIds`, every reference, `computed`, `diagnostics`, `scanned` and `skipped`. `computed` lists each `path:line`, and each `path: Class.Property` of a binary model, where the scan found an asset but could not name it. Besides the values above, that is an address or an `asset:` text which is assembled at run time or malformed, and an asset call with a number among several arguments. `diagnostics` lists each unreadable model and each `path:line` whose ID is 2^53 or more, which no record can hold exactly.
 
