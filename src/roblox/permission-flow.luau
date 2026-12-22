@@ -318,18 +318,23 @@ local function run(config: Config, assetIds: { string }): Result
 			end
 			return Wire.sameIds(record.pendingAssetIds, round.pending)
 		end
+		local ahead = decode(aheadBytes)
+		if ahead == nil then
+			return invalid(
+				("has a write-ahead that cannot be read at %s; nothing shows whether it was sent; "):format(aheadPath)
+					.. "restore that file or start a new source revision"
+			)
+		end
 		local mismatch = "does not match the assets pending in this call; "
 			.. "keep the asset set, chunk size and confirmed answers unchanged"
-		if not fits(decode(aheadBytes), { "WRITE_AHEAD" }) then
+		if not fits(ahead, { "WRITE_AHEAD" }) then
 			return invalid(mismatch)
 		end
 		if terminalBytes == nil then
 			return {
 				state = "held",
-				reason = ("chunk %d of attempt %d has a write-ahead without a terminal outcome; retry refused"):format(
-					index,
-					attempt
-				),
+				reason = ("chunk %d of attempt %d has a write-ahead without a terminal outcome; "):format(index, attempt)
+					.. "retry refused; another flow may still be sending it",
 				path = aheadPath,
 				bytes = aheadBytes,
 			}
@@ -379,11 +384,8 @@ local function run(config: Config, assetIds: { string }): Result
 		}
 	end
 
-	local finishedReadable, finished = pcall(store.read, terminalPath)
-	if not finishedReadable then
-		return refuse("the journal could not be read: " .. tostring(finished))
-	end
-	if finished ~= nil then
+	local function recognize(finished: string): Result
+		result.chunks, result.reconciled = {}, {}
 		local terminal = decode(finished)
 		local receipts = if terminal then terminal.chunks else nil
 		local resolved = if terminal then terminal.reconciled else nil
@@ -474,6 +476,14 @@ local function run(config: Config, assetIds: { string }): Result
 		end
 		result.terminalSha256 = sha256(finished)
 		return prove()
+	end
+
+	local finishedReadable, finished = pcall(store.read, terminalPath)
+	if not finishedReadable then
+		return refuse("the journal could not be read: " .. tostring(finished))
+	end
+	if finished ~= nil then
+		return recognize(finished)
 	end
 
 	local reconcile = config.reconciled
@@ -663,7 +673,20 @@ local function run(config: Config, assetIds: { string }): Result
 					headerNames = prepared.headerNames,
 					bodySha256 = sha256(prepared.body),
 				}
-				return create(path, record)
+				local written, detail = create(path, record)
+				if written then
+					return true, detail
+				end
+				local readable, held = pcall(store.read, path)
+				if readable and held ~= nil then
+					return false,
+						("chunk %d of attempt %d was not sent, because its write-ahead already exists: %s; "):format(
+							chunk.index,
+							attempt,
+							detail
+						) .. "another flow started it first; run again after that flow ends"
+				end
+				return false, detail
 			end,
 			send = function(prepared: Request.Request): Request.Result
 				result.sent += 1
@@ -714,6 +737,10 @@ local function run(config: Config, assetIds: { string }): Result
 	terminal.authority = authority
 	local written, recorded = create(terminalPath, terminal)
 	if not written then
+		local readable, other = pcall(store.read, terminalPath)
+		if readable and other ~= nil then
+			return recognize(other)
+		end
 		result.status = "hold"
 		result.reason = "every chunk is granted but the batch terminal is unavailable: " .. recorded
 		return result

@@ -365,7 +365,10 @@ describe("permission flow", function()
 		w.state.refuseCreate = nil
 		local again = Flow.run(w.config, { "9001" })
 		expect(again.status):toBe "hold"
-		expect(again.reason):toBe "chunk 1 of attempt 1 has a write-ahead without a terminal outcome; retry refused"
+		expect(again.reason):toBe(
+			"chunk 1 of attempt 1 has a write-ahead without a terminal outcome; "
+				.. "retry refused; another flow may still be sending it"
+		)
 		expect(#w.patches):toBe(1)
 		local blocked = Flow.run(w.config, { "9002" })
 		expect(blocked.status):toBe "refused"
@@ -948,7 +951,7 @@ describe("permission store", function()
 		expect(store.read "grants/missing.json"):toBeNil()
 	end)
 
-	it("wraps a file host as create-once and checks that a record reads back", function()
+	it("creates each record once through the file host and checks that it reads back", function()
 		local disk: { [string]: string } = { ["grants/a.json"] = "kept" }
 		local lossy = false
 		local store = Store.files {
@@ -958,11 +961,15 @@ describe("permission store", function()
 			read = function(path)
 				return disk[path]
 			end,
-			write = function(path, bytes)
+			create = function(path, bytes)
 				if path == "grants/locked.json" then
 					error "read-only volume"
 				end
+				if disk[path] ~= nil then
+					return false
+				end
 				disk[path] = if lossy then string.sub(bytes, 1, 1) else bytes
+				return true
 			end,
 		}
 		expect(store.list "grants"):toEqual { "grants/a.json", "grants/b.json" }
@@ -973,10 +980,14 @@ describe("permission store", function()
 			read = function()
 				return nil
 			end,
-			write = function() end,
+			create = function()
+				return true
+			end,
 		}
 		expect((Test.protectedCall(stray.list, "grants"))):toBe(false)
-		expect((store.create("grants/a.json", "new"))):toBe(false)
+		local kept, keptReason = store.create("grants/a.json", "new")
+		expect(kept):toBe(false)
+		expect(keptReason):toContain "already exists"
 		expect(disk["grants/a.json"]):toBe "kept"
 		expect((store.create("grants/n.json", "new"))):toBe(true)
 		expect(store.read "grants/n.json"):toBe "new"
@@ -987,7 +998,226 @@ describe("permission store", function()
 		local torn, tornReason = store.create("grants/t.json", "whole")
 		expect(torn):toBe(false)
 		expect(tornReason):toContain "did not read back"
-		expect((Test.protectedCall(Store.files, { list = print }))):toBe(false)
+	end)
+
+	it("refuses a file host that can replace a record", function()
+		local refused, why = Test.protectedCall(Store.files, { list = print, read = print, write = print })
+		expect(refused):toBe(false)
+		expect(tostring(why)):toContain "create makes a file only when none exists"
+		local disk: { [string]: string } = {}
+		local function host(answer: unknown): Roblox.PermissionStore
+			local replacing: unknown = {
+				list = function()
+					return {}
+				end,
+				read = function(path: string)
+					return disk[path]
+				end,
+				create = function(path: string, bytes: string)
+					disk[path] = bytes
+					return answer
+				end,
+			}
+			local built, store = Test.protectedCall(Store.files, replacing)
+			assert(built and type(store) == "table")
+			return store
+		end
+		local twice, twiceReason = host(true).create("grants/a.json", "x")
+		expect(twice):toBe(false)
+		expect(twiceReason):toContain "must return false when the file exists"
+		local silent, silentReason = host(nil).create("grants/b.json", "x")
+		expect(silent):toBe(false)
+		expect(silentReason):toContain "must return true or false"
+	end)
+end)
+
+describe("two permission flows at once", function()
+	type Flight = { thread: thread, result: Roblox.PermissionFlowResult? }
+
+	local function race(w: World, ids: { string }): (Flight, Flight, (Flight) -> boolean)
+		local disk = w.files
+		local running = false
+		local function pause()
+			if running then
+				coroutine.yield()
+			end
+		end
+		local files = Store.files {
+			list = function(root)
+				pause()
+				local names: { string } = {}
+				for path in disk do
+					if string.sub(path, 1, #root + 1) == root .. "/" then
+						table.insert(names, path)
+					end
+				end
+				return names
+			end,
+			read = function(path)
+				pause()
+				return disk[path]
+			end,
+			create = function(path, bytes)
+				pause()
+				if disk[path] ~= nil then
+					return false
+				end
+				disk[path] = bytes
+				return true
+			end,
+		}
+		local send = w.config.send
+		w.config.store = files
+		w.config.send = function(request)
+			pause()
+			local response = send(request)
+			pause()
+			return response
+		end
+		local function flight(): Flight
+			local own: Flight = { thread = coroutine.create(function() end), result = nil }
+			own.thread = coroutine.create(function()
+				own.result = Flow.run(w.config, ids)
+			end)
+			return own
+		end
+		return flight(),
+			flight(),
+			function(own: Flight): boolean
+				if coroutine.status(own.thread) == "dead" then
+					return false
+				end
+				running = true
+				assert(coroutine.resume(own.thread))
+				running = false
+				return true
+			end
+	end
+
+	local function verify(w: World, ids: { string }, left: Flight, right: Flight, schedule: string): (string, string)
+		local times: { [string]: number } = {}
+		for _, sent in w.patches do
+			for _, id in sent do
+				times[id] = (times[id] or 0) + 1
+			end
+		end
+		for id, count in times do
+			if count ~= 1 then
+				error(("%s: asset %s was granted %d times"):format(schedule, id, count))
+			end
+		end
+		local first, second = assert(left.result), assert(right.result)
+		expect(first.sent + second.sent):toBe(#w.patches)
+		local finished = Flow.run(w.config, ids)
+		if finished.status ~= "complete" then
+			error(schedule .. ": " .. finished.reason)
+		end
+		expect(#w.patches):toBe(2)
+		return first.status .. " " .. first.reason, second.status .. " " .. second.reason
+	end
+
+	local IDS = { "9001", "9002", "9003" }
+	local LOST = "was not sent, because its write-ahead already exists"
+
+	it("sends each chunk once whenever a whole second flow runs inside the first", function()
+		local lost = 0
+		local before = 0
+		while true do
+			local w = world()
+			local left, right, step = race(w, IDS)
+			local alive = true
+			for _ = 1, before do
+				alive = step(left) and alive
+			end
+			while step(right) do
+			end
+			while step(left) do
+			end
+			local first, second = verify(w, IDS, left, right, ("second flow after %d steps"):format(before))
+			if string.find(first, LOST, 1, true) then
+				lost += 1
+				expect(first):toContain "refused chunk "
+				expect(first):toContain "another flow started it first; run again after that flow ends"
+				expect(second):toBe "complete "
+			end
+			if not alive then
+				break
+			end
+			before += 1
+		end
+		expect(before > 20):toBe(true)
+		expect(lost > 0):toBe(true)
+	end)
+
+	it("sends each chunk once under interleaved steps", function()
+		local seed = 7
+		local function draw(limit: number): number
+			seed = (seed * 48271) % 2147483647
+			return seed % limit
+		end
+		local outcomes: { [string]: number } = {}
+		for round = 1, 150 do
+			local w = world()
+			local left, right, step = race(w, IDS)
+			local turn, burst = draw(2) == 0, 1 + draw(6)
+			while true do
+				local moved = step(if turn then left else right)
+				if not moved and not step(if turn then right else left) then
+					break
+				end
+				burst -= 1
+				if burst <= 0 then
+					turn, burst = not turn, 1 + draw(6)
+				end
+			end
+			local first, second = verify(w, IDS, left, right, ("interleaving %d"):format(round))
+			for _, outcome in { first, second } do
+				local kind = if string.find(outcome, LOST, 1, true)
+					then "lost"
+					else string.match(outcome, "^%a+") or "none"
+				outcomes[kind] = (outcomes[kind] or 0) + 1
+			end
+		end
+		expect((outcomes.lost or 0) > 0):toBe(true)
+		expect((outcomes.complete or 0) > 0):toBe(true)
+	end)
+
+	it("completes from the record when the other flow writes the batch terminal first", function()
+		local w = world()
+		local base = w.config.store
+		local other = table.clone(w.config)
+		local entered = false
+		w.config.store = {
+			list = base.list,
+			read = base.read,
+			create = function(path, bytes)
+				if string.find(path, "chunk", 1, true) == nil and not entered then
+					entered = true
+					expect(Flow.run(other, IDS).status):toBe "complete"
+				end
+				return base.create(path, bytes)
+			end,
+		}
+		local result = Flow.run(w.config, IDS)
+		expect(result.status):toBe "complete"
+		expect(entered):toBe(true)
+		expect(result.sent):toBe(2)
+		expect(#result.chunks):toBe(2)
+		expect(result.terminalSha256):toBe(sha256(w.files[assert(result.terminalPath)]))
+	end)
+
+	it("names a write-ahead that cannot be read", function()
+		local w = world()
+		local stem = Journal.chunk(SCOPE, Flow.grantSet(sha256, IDS), 1) .. ".attempt-1."
+		assert(w.config.store.create(stem .. "write-ahead.json", '{ "contract": "gen'))
+		w.config.reconciled = function()
+			return true
+		end
+		local result = Flow.run(w.config, IDS)
+		expect(result.status):toBe "refused"
+		expect(result.reason):toContain(stem .. "write-ahead.json")
+		expect(result.reason):toContain "cannot be read"
+		expect(#w.patches):toBe(0)
 	end)
 end)
 
