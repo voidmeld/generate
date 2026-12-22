@@ -57,7 +57,6 @@ local format: { string } = { "stylua", "--check", "lint.config.luau" }
 local types: { string } = {
 	"luau-lsp",
 	"analyze",
-	"--flag:LuauSolverV2=true",
 	"--platform=standard",
 	"--ignore=**/.lute/**",
 	"--ignore=**/.lpm/**",

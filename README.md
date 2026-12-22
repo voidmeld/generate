@@ -92,7 +92,7 @@ explains how to connect tools.
 
 The supported unit is an exact commit. The package version follows
 [semantic versioning](https://semver.org) at `0.x`, so a minor release may change a contract;
-[CHANGELOG.md](CHANGELOG.md) records releases. Generate supports Lute `1.0.1-nightly.20261120`.
+[CHANGELOG.md](CHANGELOG.md) records releases. [rokit.toml](rokit.toml) pins the tools that its gate uses.
 Public package exports, record schemas and documented failure behavior are contracts.
 Update affected consumers with a contract change. Internal helpers and fixtures are not
 public APIs. External tools and Roblox services have their own requirements.
