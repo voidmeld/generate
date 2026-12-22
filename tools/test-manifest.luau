@@ -8,6 +8,7 @@ return table.freeze {
 	"tests/cloud-contracts.lute.verify.luau",
 	"tests/consumer-lint.lute.verify.luau",
 	"tests/core.verify.luau",
+	"tests/delivery-journal.lute.verify.luau",
 	"tests/delivery.lute.verify.luau",
 	"tests/grant-proofs.verify.luau",
 	"tests/image-lane.lute.verify.luau",

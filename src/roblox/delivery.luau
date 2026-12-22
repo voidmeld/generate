@@ -52,7 +52,10 @@ export type Record = {
 	moderation: string?,
 	verdict: Verdict?,
 	reason: string?,
+	retries: number?,
 }
+
+export type Reference = { operation: string?, assetId: string?, absent: string? }
 
 export type Store = {
 	read: (key: string) -> Record?,
@@ -180,6 +183,8 @@ type Extra = {
 
 local DEFAULT_BASE_URL = "https://apis.roblox.com/assets/v1/"
 local MAX_BYTES = 20000000
+local OPERATION = "^operations/[%x%-]+$"
+local ASSET_ID = "^[1-9]%d*$"
 
 type Format = { assetType: string, allowed: { [string]: boolean }, contentType: string }
 
@@ -439,13 +444,23 @@ local function exchange(
 	method: "GET" | "POST",
 	path: string,
 	body: string?,
-	contentType: string?
-): (Reply, { [string]: string }?)
-	local send = config.send
-	if send == nil or config.headers == nil then
-		return { failure = "unsent", detail = "no transport is configured" }, nil
+	contentType: string?,
+	prepared: { [string]: string }?
+): Reply
+	local send, authenticate = config.send, config.headers
+	if send == nil or authenticate == nil then
+		return { failure = "unsent", detail = "no transport is configured" }
 	end
-	local headers = table.clone(config.headers(purpose))
+	local headers: { [string]: string } = {}
+	if prepared then
+		headers = table.clone(prepared)
+	else
+		local made, given = pcall(authenticate, purpose)
+		if not made or type(given) ~= "table" then
+			return { failure = "unsent", detail = "the consumer could not make the request headers" }
+		end
+		headers = table.clone(given)
+	end
 	headers["Content-Type"] = contentType or "application/json"
 	local request: Request = {
 		method = method,
@@ -455,12 +470,19 @@ local function exchange(
 	}
 	local ok, reply = pcall(send, request)
 	if not ok then
-		return { failure = "unknown", detail = redact(tostring(reply), headers) }, headers
+		return { failure = "unknown", detail = redact(tostring(reply), headers) }
 	end
-	if type(reply) == "table" and reply.failure then
-		reply.detail = redact(tostring(reply.detail), headers)
+	local failure = field(reply, "failure")
+	if failure ~= nil then
+		return {
+			failure = if failure == "unsent" then "unsent" else "unknown",
+			detail = redact(tostring(field(reply, "detail")), headers),
+		}
 	end
-	return reply, headers
+	if type(field(reply, "status")) ~= "number" or type(field(reply, "body")) ~= "string" then
+		return { failure = "unknown", detail = "the transport returned no readable response" }
+	end
+	return reply
 end
 
 local function decodeBody(config: Config, body: string): { [string]: unknown }?
@@ -472,7 +494,7 @@ local function decodeBody(config: Config, body: string): { [string]: unknown }?
 	if ok and type(value) == "table" then
 		local fields: { [string]: unknown } = {}
 		for key, item in value do
-			if type(key) == "string" then
+			if type(key) == "string" and type(item) ~= "userdata" then
 				fields[key] = item
 			end
 		end
@@ -498,6 +520,19 @@ local function statusFailure(reply: Reply): Result?
 		return hold("rate_limited", "safe", text)
 	end
 	return stop("failed", text)
+end
+
+local function readFailure(reply: Reply): Result?
+	local status = reply.status
+	if reply.failure == nil and status ~= nil then
+		if status == 429 then
+			return hold("rate_limited", "poll", "HTTP 429")
+		end
+		if status == 408 or status >= 500 then
+			return hold("remote_unreachable", "poll", "HTTP " .. tostring(status))
+		end
+	end
+	return statusFailure(reply)
 end
 
 local function moderationVerdict(
@@ -528,31 +563,31 @@ local function moderationVerdict(
 	return hold("pending", "poll", info.moderation, extra)
 end
 
-local function readAsset(config: Config, assetId: string, expectedType: string?, extra: Extra): Result
+local function readAsset(config: Config, assetId: string, expectedType: string?, extra: Extra): (Result, boolean)
 	local reply = exchange(config, "read", "GET", "assets/" .. assetId, nil, nil)
-	local failed = statusFailure(reply)
+	local failed = readFailure(reply)
 	if failed then
 		applyExtra(failed, extra)
-		return failed
+		return failed, false
 	end
 	local body = decodeBody(config, assert(reply.body))
 	if body == nil or tostring(body.assetId) ~= assetId then
-		return hold("malformed", "poll", "the asset readback is not a matching document", extra)
+		return hold("malformed", "poll", "the asset readback is not a matching document", extra), false
 	end
 	local context = body.creationContext
 	if context ~= nil and type(context) ~= "table" then
-		return hold("malformed", "poll", "the asset readback carries an invalid creation context", extra)
+		return hold("malformed", "poll", "the asset readback carries an invalid creation context", extra), false
 	end
 	local creator = field(context, "creator")
 	local actual: Creator? = nil
 	if creator ~= nil then
 		if type(creator) ~= "table" then
-			return hold("malformed", "poll", "the asset readback carries an invalid creator", extra)
+			return hold("malformed", "poll", "the asset readback carries an invalid creator", extra), false
 		end
 		local groupId, userId = field(creator, "groupId"), field(creator, "userId")
 		for _, id in { groupId, userId } do
 			if id ~= nil and type(id) ~= "string" and type(id) ~= "number" then
-				return hold("malformed", "poll", "the asset readback carries an invalid creator id", extra)
+				return hold("malformed", "poll", "the asset readback carries an invalid creator id", extra), false
 			end
 		end
 		if groupId ~= nil and userId == nil then
@@ -564,15 +599,15 @@ local function readAsset(config: Config, assetId: string, expectedType: string?,
 	local assetType = body.assetType
 	local moderation: string? = nil
 	if assetType ~= nil and type(assetType) ~= "string" then
-		return hold("malformed", "poll", "the asset readback carries an invalid asset type", extra)
+		return hold("malformed", "poll", "the asset readback carries an invalid asset type", extra), false
 	end
 	if body.moderationResult ~= nil then
 		if type(body.moderationResult) ~= "table" then
-			return hold("malformed", "poll", "the asset readback carries an invalid moderation result", extra)
+			return hold("malformed", "poll", "the asset readback carries an invalid moderation result", extra), false
 		end
 		local state = field(body.moderationResult, "moderationState")
 		if state ~= nil and type(state) ~= "string" then
-			return hold("malformed", "poll", "the asset readback carries an invalid moderation state", extra)
+			return hold("malformed", "poll", "the asset readback carries an invalid moderation state", extra), false
 		end
 		moderation = if type(state) == "string" then state else nil
 	end
@@ -583,83 +618,190 @@ local function readAsset(config: Config, assetId: string, expectedType: string?,
 		version = if type(body.revisionId) == "string" then body.revisionId else nil,
 		moderation = moderation,
 	}
-	return moderationVerdict(info, expectedType, config.creator, extra, true)
+	return moderationVerdict(info, expectedType, config.creator, extra, true), true
 end
 
-local function readOperation(config: Config, operation: string, extra: Extra): (string?, Result?)
+local function readOperation(config: Config, operation: string, extra: Extra): (string?, Result?, boolean)
 	local reply = exchange(config, "read", "GET", operation, nil, nil)
-	local failed = statusFailure(reply)
+	local failed = readFailure(reply)
 	if failed then
 		applyExtra(failed, extra)
-		return nil, failed
+		return nil, failed, false
 	end
 	local body = decodeBody(config, assert(reply.body))
 	if body == nil then
-		return nil, hold("malformed", "poll", "the operation readback is not a document", extra)
+		return nil, hold("malformed", "poll", "the operation readback is not a document", extra), false
 	end
 	if body.error ~= nil then
 		local text = if config.json then config.json.encode(body.error) else tostring(body.error)
-		if refusalText(text) then
-			return nil, stop("rejected", text, extra)
-		end
-		return nil, stop("failed", text, extra)
+		return nil, stop(if refusalText(text) then "rejected" else "failed", text, extra), true
 	end
 	if body.done ~= true then
-		return nil, hold("pending", "poll", "operation is not done", extra)
+		return nil, hold("pending", "poll", "operation is not done", extra), true
 	end
-	local response = body.response
-	local assetId = field(response, "assetId")
-	if type(response) ~= "table" or assetId == nil then
-		return nil, stop("failed", "the finished operation returned no asset", extra)
+	local found = field(body.response, "assetId")
+	local assetId = if type(found) == "string" or type(found) == "number" then tostring(found) else ""
+	if string.match(assetId, ASSET_ID) == nil then
+		return nil, stop("failed", "the finished operation returned no asset", extra), true
 	end
-	return tostring(assetId), nil
+	return assetId, nil, true
 end
 
-local function readState(config: Config, record: Record): Result
-	local extra: Extra = { operation = record.operation }
-	local assetId = record.assetId
-	if assetId == nil then
-		if record.operation == nil then
-			return stop("ambiguous", "no operation or asset id is recorded", extra)
+local function note(record: Record, state: Result)
+	record.version = state.version or record.version
+	record.moderation = state.moderation or record.moderation
+	if state.moderation ~= nil or state.verdict == "stop" or record.verdict == nil then
+		record.verdict = state.verdict
+		record.reason = state.reason
+	end
+end
+
+local function readState(config: Config, record: Record): (Result, boolean)
+	local extra: Extra = { operation = record.operation, assetId = record.assetId }
+	local function read(assetId: string): (Result, boolean)
+		local state, answered = readAsset(config, assetId, record.assetType or record.kind, extra)
+		if answered then
+			note(record, state)
 		end
-		local found, pending = readOperation(config, record.operation, extra)
-		if pending then
-			return pending
-		end
-		assetId = found
+		return state, answered
+	end
+	if record.assetId ~= nil then
+		return read(record.assetId)
+	end
+	if record.operation == nil then
+		return stop("ambiguous", "no operation or asset id is recorded", extra), false
+	end
+	local found, unfinished, answered = readOperation(config, record.operation, extra)
+	if found ~= nil then
 		record.assetId = found
+		extra.assetId = found
+		return read(found)
 	end
-	if type(assetId) ~= "string" then
-		return stop("ambiguous", "the operation returned no asset id", extra)
+	local state = unfinished or stop("failed", "the operation returned no asset id", extra)
+	if answered then
+		note(record, state)
+		if state.verdict == "stop" then
+			record.attempt = "failed"
+		end
 	end
-	local state = readAsset(config, assetId, record.assetType, extra)
-	if state.version ~= nil then
-		record.version = state.version
-	end
-	if state.moderation ~= nil then
-		record.moderation = state.moderation
-	end
-	return state
+	return state, answered
 end
 
-local function pollSettled(config: Config, key: string, record: Record): Result
-	local polls = config.polls or 1
-	local interval = config.interval or 0
-	local state = readState(config, record)
-	for _ = 2, polls do
+local function poll(config: Config, record: Record): (Result, boolean)
+	local state, observed = readState(config, record)
+	for _ = 2, config.polls or 1 do
 		if state.verdict ~= "hold" then
 			break
 		end
 		if config.wait then
-			config.wait(interval)
+			config.wait(config.interval or 0)
 		end
-		state = readState(config, record)
+		local answered = false
+		state, answered = readState(config, record)
+		observed = observed or answered
 	end
-	record.verdict = state.verdict
-	record.reason = state.reason
-	config.store.write(key, copyRecord(record))
-	state.record = copyRecord(record)
-	return state
+	return state, observed
+end
+
+local function load(config: Config, key: string): (Record?, Result?)
+	local ok, stored = pcall(config.store.read, key)
+	if not ok then
+		return nil, stop("unreadable", "the stored record could not be read: " .. tostring(stored))
+	end
+	return stored, nil
+end
+
+local function save(config: Config, key: string, record: Record): string?
+	local ok, problem = pcall(config.store.write, key, copyRecord(record))
+	return if ok then nil else "the record could not be written: " .. tostring(problem)
+end
+
+local function conclude(config: Config, key: string, record: Record, outcome: Result, resumable: boolean): Result
+	local problem = save(config, key, record)
+	outcome.record = copyRecord(record)
+	if problem == nil then
+		return outcome
+	end
+	local seen = if outcome.detail then outcome.reason .. " (" .. outcome.detail .. ")" else outcome.reason
+	outcome.verdict = if resumable then "hold" else "stop"
+	outcome.retry = if resumable then "poll" else "never"
+	outcome.detail = ("the service answered %s, but %s"):format(seen, problem)
+	outcome.reason = "unrecorded"
+	return outcome
+end
+
+local function pollSettled(config: Config, key: string, record: Record): Result
+	local state = poll(config, record)
+	return conclude(config, key, record, state, true)
+end
+
+local function retryKey(key: string, retry: number): string
+	return ("%s_retry_%d"):format(key, retry)
+end
+
+local function claimed(retry: number): Result
+	return stop(
+		"concurrent",
+		("another invocation claimed retry %d of this record; "):format(retry)
+			.. "if none is running, find out what the service holds and call attach"
+	)
+end
+
+local function begin(config: Config, key: string, existing: Record?, record: Record): Result?
+	local function create(at: string, value: Record): (Result?, boolean)
+		local ok, made = pcall(config.store.create, at, value)
+		if not ok then
+			local detail = "nothing was sent, because the write-ahead record could not be created: " .. tostring(made)
+			return hold("unrecorded", "safe", detail), false
+		end
+		return nil, made == true
+	end
+	if existing == nil then
+		local failed, made = create(key, copyRecord(record))
+		if failed == nil and not made then
+			return stop("concurrent", "another invocation owns this record")
+		end
+		return failed
+	end
+	local retry = (existing.retries or 0) + 1
+	record.retries = retry
+	local claim = copyRecord(record)
+	claim.attempt = "claim"
+	local failed, made = create(retryKey(key, retry), claim)
+	if failed then
+		return failed
+	end
+	if not made then
+		return claimed(retry)
+	end
+	if save(config, key, record) then
+		return stop("ambiguous", "the write-ahead record could not be updated")
+	end
+	return nil
+end
+
+local function prior(config: Config, key: string, existing: Record): Result?
+	if existing.attempt == "claim" then
+		return stop("invalid", "this key holds a retry claim; use the key of the record that it belongs to")
+	end
+	if existing.attempt == "refused" or existing.attempt == "failed" then
+		return stop(
+			if existing.verdict == "stop" and existing.reason then existing.reason else existing.attempt,
+			"an earlier attempt for this record was refused or failed; nothing is sent again",
+			{ operation = existing.operation, assetId = existing.assetId, record = existing }
+		)
+	end
+	if existing.assetId ~= nil or existing.operation ~= nil then
+		return pollSettled(config, key, copyRecord(existing))
+	end
+	if existing.attempt ~= "unsent" then
+		return stop(
+			"ambiguous",
+			"an earlier send has no recorded outcome; resolve it with attach before anything is sent",
+			{ record = existing }
+		)
+	end
+	return nil
 end
 
 local function multipart(
@@ -742,7 +884,10 @@ local function deliver(config: Config, request: UploadRequest, beforePost: (() -
 		return stop("invalid", unlinked)
 	end
 	local key = recordKey(format, digest, assetType)
-	local existing = config.store.read(key)
+	local existing, unreadable = load(config, key)
+	if unreadable then
+		return unreadable
+	end
 	if existing then
 		if
 			existing.sha256 ~= digest
@@ -751,22 +896,9 @@ local function deliver(config: Config, request: UploadRequest, beforePost: (() -
 		then
 			return stop("identity", "the stored record names different bytes, creator or type")
 		end
-		if existing.attempt == "refused" or existing.attempt == "failed" then
-			return stop(
-				existing.attempt,
-				"an earlier attempt for these bytes was refused; nothing is sent again",
-				{ record = existing }
-			)
-		end
-		if existing.assetId ~= nil or existing.operation ~= nil then
-			return pollSettled(config, key, copyRecord(existing))
-		end
-		if existing.attempt ~= "unsent" then
-			return stop(
-				"ambiguous",
-				"an earlier send has no recorded outcome; resolve it with attach before anything is sent",
-				{ record = existing }
-			)
+		local settled = prior(config, key, existing)
+		if settled then
+			return settled
 		end
 	end
 	if beforePost then
@@ -795,20 +927,18 @@ local function deliver(config: Config, request: UploadRequest, beforePost: (() -
 		startedAt = now(config),
 		attempt = "sending",
 	}
-	if existing then
-		if not pcall(config.store.write, key, copyRecord(record)) then
-			return stop("ambiguous", "the write-ahead record could not be updated")
-		end
-	elseif not config.store.create(key, copyRecord(record)) then
-		return stop("concurrent", "another invocation owns these bytes")
-	end
 	local body, contentType = multipart(config, request, digest, format, assetType)
-	local reply = exchange(config, "create", "POST", "assets", body, contentType)
+	local headers = config.headers "create"
+	local refusal = begin(config, key, existing, record)
+	if refusal then
+		return refusal
+	end
+	local reply = exchange(config, "create", "POST", "assets", body, contentType, headers)
 	local failure = reply.failure
 	if failure == "unsent" then
 		record.attempt = "unsent"
-		config.store.write(key, copyRecord(record))
-		return hold("remote_unreachable", "safe", reply.detail, { record = copyRecord(record) })
+		local unsent = hold("remote_unreachable", "safe", reply.detail)
+		return conclude(config, key, record, unsent, false)
 	end
 	if failure == "unknown" then
 		return stop("ambiguous", reply.detail, { record = copyRecord(record) })
@@ -820,20 +950,29 @@ local function deliver(config: Config, request: UploadRequest, beforePost: (() -
 	if status >= 200 and status < 300 then
 		local decoded = decodeBody(config, assert(reply.body))
 		local operation = decoded and decoded.path
-		if type(operation) ~= "string" or string.match(operation, "^operations/[%x%-]+$") == nil then
+		if type(operation) ~= "string" or string.match(operation, OPERATION) == nil then
 			return stop("ambiguous", "the create call returned no operation", { record = copyRecord(record) })
 		end
 		record.operation = operation
 		record.attempt = "accepted"
-		config.store.write(key, copyRecord(record))
+		local problem = save(config, key, record)
+		if problem then
+			return stop(
+				"unrecorded",
+				("the service accepted the upload as %s, but %s; call attach with that operation"):format(
+					operation,
+					problem
+				),
+				{ operation = operation, record = copyRecord(record) }
+			)
+		end
 		return pollSettled(config, key, record)
 	end
 	if status == 429 then
 		record.attempt = "unsent"
-		config.store.write(key, copyRecord(record))
-		return hold("rate_limited", "safe", "HTTP 429", { record = copyRecord(record) })
+		return conclude(config, key, record, hold("rate_limited", "safe", "HTTP 429"), false)
 	end
-	if status >= 500 then
+	if status == 408 or status >= 500 then
 		return stop(
 			"ambiguous",
 			"HTTP " .. tostring(status) .. "; the server may have created the asset",
@@ -842,38 +981,111 @@ local function deliver(config: Config, request: UploadRequest, beforePost: (() -
 	end
 	local refused = assert(statusFailure(reply))
 	record.attempt = if refused.reason == "refused" then "refused" else "failed"
-	config.store.write(key, copyRecord(record))
-	refused.record = copyRecord(record)
-	return refused
+	return conclude(config, key, record, refused, false)
 end
 
 local function upload(config: Config, request: UploadRequest): Result
 	return deliver(config, request, nil)
 end
 
-local function attach(config: Config, key: string, reference: { operation: string?, assetId: string? }): Result
+local function resume(config: Config, key: string): Result
 	local invalid = validateConfig(config)
 	if invalid then
 		return stop("invalid", invalid)
 	end
-	local stored = config.store.read(key)
+	local stored, unreadable = load(config, key)
+	if unreadable then
+		return unreadable
+	end
 	if stored == nil then
 		return stop("invalid", "no record exists for this key")
 	end
-	local record = copyRecord(stored)
-	if record.assetId ~= nil or record.operation ~= nil then
-		return stop("invalid", "the record already has an outcome")
+	if stored.creator ~= nil and not creatorMatches(config.creator, stored.creator) then
+		return stop("identity", "the stored record names a different creator", { record = stored })
 	end
-	if reference.operation ~= nil and string.match(reference.operation, "^operations/[%x%-]+$") then
-		record.operation = reference.operation
-	elseif reference.assetId ~= nil and string.match(reference.assetId, "^[1-9]%d*$") then
-		record.assetId = reference.assetId
+	local settled = prior(config, key, stored)
+	if settled then
+		return settled
+	end
+	local retry = (stored.retries or 0) + 1
+	local claim, unread = load(config, retryKey(key, retry))
+	if unread then
+		return unread
+	end
+	if claim then
+		local owned = claimed(retry)
+		owned.record = stored
+		return owned
+	end
+	return hold("unsent", "safe", "nothing was created for this record; it can be sent", { record = stored })
+end
+
+local function unconfirmed(record: Record): boolean
+	return record.attempt == "resolved" and record.moderation == nil
+end
+
+local function reopen(config: Config, key: string, stored: Record, statement: string): Result
+	local record = copyRecord(stored)
+	record.attempt = "unsent"
+	record.reason = statement
+	record.operation, record.assetId, record.version = nil, nil, nil
+	record.moderation, record.verdict = nil, nil
+	local retry = (record.retries or 0) + 1
+	local claim, unread = load(config, retryKey(key, retry))
+	if unread then
+		return unread
+	end
+	if claim then
+		record.retries = retry
+	end
+	return conclude(config, key, record, hold("unsent", "safe", statement), true)
+end
+
+local function attach(config: Config, key: string, reference: Reference): Result
+	local invalid = validateConfig(config)
+	if invalid then
+		return stop("invalid", invalid)
+	end
+	local stored, unreadable = load(config, key)
+	if unreadable then
+		return unreadable
+	end
+	if stored == nil or stored.attempt == "claim" then
+		return stop("invalid", "no record exists for this key")
+	end
+	if stored.creator ~= nil and not creatorMatches(config.creator, stored.creator) then
+		return stop("identity", "the stored record names a different creator", { record = stored })
+	end
+	local open = unconfirmed(stored)
+	local ended = stored.attempt == "refused" or stored.attempt == "failed"
+	local settled = stored.assetId ~= nil and not open
+	local operating = stored.operation ~= nil and not open and not ended
+	local operation, assetId, absent = reference.operation, reference.assetId, reference.absent
+	if settled or (operating and assetId == nil) then
+		return stop("invalid", "the record already has an outcome", { record = stored })
+	end
+	if absent ~= nil then
+		if type(absent) ~= "string" or #absent < 8 or operation ~= nil or assetId ~= nil then
+			return stop("invalid", "absent takes only a statement of how you know that the service holds no asset")
+		end
+		return reopen(config, key, stored, absent)
+	end
+	local record = copyRecord(stored)
+	if operation ~= nil and string.match(operation, OPERATION) then
+		record.operation, record.assetId = operation, nil
+	elseif assetId ~= nil and string.match(assetId, ASSET_ID) then
+		record.assetId = assetId
 	else
 		return stop("invalid", "an operation path or numeric asset id is required")
 	end
 	record.attempt = "resolved"
-	config.store.write(key, copyRecord(record))
-	return pollSettled(config, key, record)
+	record.verdict, record.reason, record.version, record.moderation = nil, nil, nil, nil
+	local state, observed = poll(config, record)
+	if not observed or state.reason == "identity" then
+		state.record = copyRecord(stored)
+		return state
+	end
+	return conclude(config, key, record, state, true)
 end
 
 local function nativeAttach(config: Config, key: string, assetId: string): Result
@@ -881,23 +1093,22 @@ local function nativeAttach(config: Config, key: string, assetId: string): Resul
 	if invalid then
 		return stop("invalid", invalid)
 	end
-	local stored = config.store.read(key)
-	if stored == nil or stored.assetId ~= nil then
+	local stored, unreadable = load(config, key)
+	if unreadable then
+		return unreadable
+	end
+	if stored == nil or stored.attempt == "claim" or (stored.assetId ~= nil and not unconfirmed(stored)) then
 		return stop("invalid", "an unresolved record is required")
 	end
-	if string.match(assetId, "^[1-9]%d*$") == nil then
+	if string.match(assetId, ASSET_ID) == nil then
 		return stop("invalid", "a numeric asset id is required")
 	end
 	local record = copyRecord(stored)
 	record.assetId = assetId
 	record.attempt = "resolved"
-	config.store.write(key, copyRecord(record))
-	return hold(
-		"pending",
-		"poll",
-		"save again to read back the attached asset",
-		{ assetId = assetId, record = copyRecord(record) }
-	)
+	record.verdict, record.reason, record.version = nil, nil, nil
+	local pending = hold("pending", "poll", "save again to read back the attached asset", { assetId = assetId })
+	return conclude(config, key, record, pending, true)
 end
 
 local function status(config: Config, reference: string, expectedType: string?): Result
@@ -907,7 +1118,7 @@ local function status(config: Config, reference: string, expectedType: string?):
 	end
 	local extra: Extra = {}
 	local assetId = reference
-	if string.match(reference, "^operations/[%x%-]+$") then
+	if string.match(reference, OPERATION) then
 		extra.operation = reference
 		local found, pending = readOperation(config, reference, extra)
 		if pending then
@@ -918,10 +1129,11 @@ local function status(config: Config, reference: string, expectedType: string?):
 		end
 		assetId = found
 	end
-	if string.match(assetId, "^[1-9]%d*$") == nil then
+	if string.match(assetId, ASSET_ID) == nil then
 		return stop("invalid", "expected an asset id or operations/<id>")
 	end
-	return readAsset(config, assetId, expectedType, extra)
+	local state = readAsset(config, assetId, expectedType, extra)
+	return state
 end
 
 local function queue(config: Config, items: { Item }, options: QueueOptions?): QueueResult
@@ -981,31 +1193,55 @@ export type AttributeJson = {
 	JSONDecode: (self: AttributeJson, text: string) -> Record,
 }
 
+local function attributeName(key: string): string
+	if string.find(key, "[^%w%.%-_/]") == nil then
+		return key .. "Record"
+	end
+	local encoded = string.gsub(key, "[^%w%.%-_]", function(character: string): string
+		return ("/%02X"):format(string.byte(character))
+	end)
+	return encoded .. "RecordKey"
+end
+
 local function attributeStore(instance: AttributeInstance, http: AttributeJson): Store
 	return {
 		read = function(key)
-			local text = instance:GetAttribute(key .. "Record")
+			local text = instance:GetAttribute(attributeName(key))
 			return if type(text) == "string" then http:JSONDecode(text) else nil
 		end,
 		create = function(key, record)
-			if instance:GetAttribute(key .. "Record") ~= nil then
+			if instance:GetAttribute(attributeName(key)) ~= nil then
 				return false
 			end
-			instance:SetAttribute(key .. "Record", http:JSONEncode(record))
+			instance:SetAttribute(attributeName(key), http:JSONEncode(record))
 			return true
 		end,
 		write = function(key, record)
-			instance:SetAttribute(key .. "Record", http:JSONEncode(record))
+			instance:SetAttribute(attributeName(key), http:JSONEncode(record))
 		end,
 	}
 end
 
-local function nativeReadback(host: NativeHost, assetId: string, kind: string, creator: Creator): Result
+local function nativeReadback(host: NativeHost, assetId: string, kind: string, creator: Creator): (Result, boolean)
 	local ok, info = pcall(host.readback, assetId)
 	if not ok then
-		return hold("remote_unreachable", "poll", tostring(info), { assetId = assetId })
+		return hold("remote_unreachable", "poll", tostring(info), { assetId = assetId }), false
 	end
-	return moderationVerdict(info, kind, creator, {}, false)
+	if type(info) ~= "table" then
+		return hold("malformed", "poll", "the readback is not a record", { assetId = assetId }), false
+	end
+	if info.assetId == nil or tostring(info.assetId) ~= assetId then
+		return stop("identity", "the readback names a different asset", { assetId = assetId }), false
+	end
+	return moderationVerdict(info, kind, creator, { assetId = assetId }, false), true
+end
+
+local function nativeSettle(config: Config, host: NativeHost, key: string, record: Record, kind: string): Result
+	local state, observed = nativeReadback(host, assert(record.assetId), kind, config.creator)
+	if observed then
+		note(record, state)
+	end
+	return conclude(config, key, record, state, true)
 end
 
 local function nativeSave(config: Config, host: NativeHost, request: NativeRequest): Result
@@ -1022,25 +1258,27 @@ local function nativeSave(config: Config, host: NativeHost, request: NativeReque
 		return stop("invalid", unlinked)
 	end
 	local key = request.key
-	local existing = config.store.read(key)
+	local existing, unreadable = load(config, key)
+	if unreadable then
+		return unreadable
+	end
 	if existing then
 		if existing.kind ~= request.kind or not creatorMatches(config.creator, existing.creator) then
 			return stop("identity", "the stored record names a different kind or creator")
 		end
-		if existing.assetId ~= nil then
-			local record = copyRecord(existing)
-			local state = nativeReadback(host, existing.assetId, request.kind, config.creator)
-			record.moderation = state.moderation or record.moderation
-			record.version = state.version or record.version
-			config.store.write(key, copyRecord(record))
-			state.record = copyRecord(record)
-			return state
+		if existing.attempt == "claim" then
+			return stop("invalid", "this key holds a retry claim; use the key of the record that it belongs to")
 		end
-		return stop(
-			"ambiguous",
-			"an earlier save has no recorded asset id; resolve it with attach before anything is sent",
-			{ record = existing }
-		)
+		if existing.assetId ~= nil then
+			return nativeSettle(config, host, key, copyRecord(existing), request.kind)
+		end
+		if existing.attempt ~= "unsent" then
+			return stop(
+				"ambiguous",
+				"an earlier save has no recorded asset id; resolve it with attach before anything is sent",
+				{ record = existing }
+			)
+		end
 	end
 	if host.inspect then
 		local ok, detail = host.inspect(request.object)
@@ -1058,39 +1296,46 @@ local function nativeSave(config: Config, host: NativeHost, request: NativeReque
 		startedAt = now(config),
 		attempt = "started",
 	}
-	if not config.store.create(key, copyRecord(record)) then
-		return stop("concurrent", "another invocation owns this key")
+	local refusal = begin(config, key, existing, record)
+	if refusal then
+		return refusal
 	end
 	local ok, created =
 		pcall(host.create, request.object, request.kind, { creator = table.clone(config.creator), name = request.name })
 	if not ok then
 		return stop("ambiguous", tostring(created), { record = copyRecord(record) })
 	end
-	local assetId = if created.assetId ~= nil and string.match(tostring(created.assetId), "^[1-9]%d*$")
-		then tostring(created.assetId)
-		else nil
+	local answer, given = field(created, "result"), tostring(field(created, "assetId"))
+	if answer == nil then
+		return stop("ambiguous", "the save returned no result", { record = copyRecord(record) })
+	end
+	local assetId = if string.match(given, ASSET_ID) then given else nil
 	if assetId ~= nil then
 		record.assetId = assetId
 	end
-	if created.result ~= "Success" then
-		record.attempt = tostring(created.result)
-		config.store.write(key, copyRecord(record))
-		return stop("failed", tostring(created.result), { record = copyRecord(record), assetId = assetId })
+	if answer ~= "Success" then
+		record.attempt = tostring(answer)
+		local failed = stop("failed", tostring(answer), { assetId = assetId })
+		return conclude(config, key, record, failed, false)
 	end
 	if assetId == nil then
 		return stop("ambiguous", "the save reported success without a usable asset id", { record = copyRecord(record) })
 	end
 	record.attempt = "saved"
-	config.store.write(key, copyRecord(record))
 	if created.warnings and #created.warnings > 0 then
-		return stop("warning", table.concat(created.warnings, "; "), { record = copyRecord(record), assetId = assetId })
+		record.verdict, record.reason = "stop", "warning"
+		local warned = stop("warning", table.concat(created.warnings, "; "), { assetId = assetId })
+		return conclude(config, key, record, warned, false)
 	end
-	local state = nativeReadback(host, assetId, request.kind, config.creator)
-	record.moderation = state.moderation
-	record.version = state.version
-	config.store.write(key, copyRecord(record))
-	state.record = copyRecord(record)
-	return state
+	local problem = save(config, key, record)
+	if problem then
+		return stop(
+			"unrecorded",
+			("the service saved asset %s, but %s; call native.attach with that asset"):format(assetId, problem),
+			{ assetId = assetId, record = copyRecord(record) }
+		)
+	end
+	return nativeSettle(config, host, key, record, request.kind)
 end
 
 local function nativeAdopt(
@@ -1120,10 +1365,13 @@ local function nativeAdopt(
 	if type(kind) ~= "string" or kind == "" then
 		return stop("invalid", "the expected asset kind is required")
 	end
-	if type(assetId) ~= "string" or string.match(assetId, "^[1-9]%d*$") == nil then
+	if type(assetId) ~= "string" or string.match(assetId, ASSET_ID) == nil then
 		return stop("invalid", "a numeric asset id is required")
 	end
-	local existing = config.store.read(key)
+	local existing, unreadable = load(config, key)
+	if unreadable then
+		return unreadable
+	end
 	if existing then
 		if
 			existing.assetId ~= assetId
@@ -1132,23 +1380,10 @@ local function nativeAdopt(
 		then
 			return stop("identity", "the stored record names a different asset, kind or creator", { record = existing })
 		end
-		local record = copyRecord(existing)
-		local state = nativeReadback(host, assetId, kind, config.creator)
-		record.moderation = state.moderation or record.moderation
-		record.version = state.version or record.version
-		config.store.write(key, copyRecord(record))
-		state.record = copyRecord(record)
-		return state
+		return nativeSettle(config, host, key, copyRecord(existing), kind)
 	end
-	local ok, info = pcall(host.readback, assetId)
-	if not ok then
-		return hold("remote_unreachable", "poll", tostring(info), { assetId = assetId })
-	end
-	if info.assetId == nil or tostring(info.assetId) ~= assetId then
-		return stop("identity", "the readback names a different asset", { assetId = assetId })
-	end
-	local state = moderationVerdict(info, kind, config.creator, {}, false)
-	if state.reason == "identity" then
+	local state, observed = nativeReadback(host, assetId, kind, config.creator)
+	if not observed or state.reason == "identity" then
 		return state
 	end
 	local record: Record = {
@@ -1164,8 +1399,9 @@ local function nativeAdopt(
 		verdict = state.verdict,
 		reason = state.reason,
 	}
-	if not config.store.create(key, copyRecord(record)) then
-		return stop("concurrent", "another invocation owns this key")
+	local refusal = begin(config, key, nil, record)
+	if refusal then
+		return refusal
 	end
 	state.record = copyRecord(record)
 	return state
@@ -1194,6 +1430,7 @@ return table.freeze {
 	provenance = provenanceOf,
 	key = storeKey,
 	status = status,
+	resume = resume,
 	attach = attach,
 	queue = queue,
 	native = table.freeze {

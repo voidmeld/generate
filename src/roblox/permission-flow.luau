@@ -333,8 +333,10 @@ local function run(config: Config, assetIds: { string }): Result
 		if terminalBytes == nil then
 			return {
 				state = "held",
-				reason = ("chunk %d of attempt %d has a write-ahead without a terminal outcome; "):format(index, attempt)
-					.. "retry refused; another flow may still be sending it",
+				reason = ("chunk %d of attempt %d has a write-ahead without a terminal outcome; "):format(
+					index,
+					attempt
+				) .. "retry refused; another flow may still be sending it",
 				path = aheadPath,
 				bytes = aheadBytes,
 			}

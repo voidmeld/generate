@@ -1005,8 +1005,8 @@ describe("permission store", function()
 		expect(refused):toBe(false)
 		expect(tostring(why)):toContain "create makes a file only when none exists"
 		local disk: { [string]: string } = {}
-		local function host(answer: unknown): Roblox.PermissionStore
-			local replacing: unknown = {
+		local function host(answer: unknown): unknown
+			return {
 				list = function()
 					return {}
 				end,
@@ -1018,16 +1018,33 @@ describe("permission store", function()
 					return answer
 				end,
 			}
-			local built, store = Test.protectedCall(Store.files, replacing)
-			assert(built and type(store) == "table")
-			return store
 		end
-		local twice, twiceReason = host(true).create("grants/a.json", "x")
-		expect(twice):toBe(false)
-		expect(twiceReason):toContain "must return false when the file exists"
-		local silent, silentReason = host(nil).create("grants/b.json", "x")
-		expect(silent):toBe(false)
-		expect(silentReason):toContain "must return true or false"
+		for index, answer in { true, "made" } do
+			local built, store = Test.protectedCall(Store.files, host(answer))
+			expect(built):toBe(true)
+			local create = field(store, "create")
+			local called, made = Test.protectedCall(create, ("grants/%d.json"):format(index), "x")
+			expect({ called, made }):toEqual { true, false }
+		end
+	end)
+
+	it("says what a file host did wrong", function()
+		local disk: { [string]: string } = {}
+		local store = Store.files {
+			list = function()
+				return {}
+			end,
+			read = function(path)
+				return disk[path]
+			end,
+			create = function(path, bytes)
+				disk[path] = bytes
+				return true
+			end,
+		}
+		local _, reason = store.create("grants/a.json", "x")
+		expect(reason):toContain "must return false when the file exists"
+		expect(reason):toContain "grants/a.json"
 	end)
 end)
 
