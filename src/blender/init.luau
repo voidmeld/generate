@@ -171,7 +171,10 @@ local function run(config: Config, job: Job): Result
 	end
 	local recipeText = encode(job.recipe)
 	local scriptPath = `{config.scratch}/generate-blender.py`
-	local recipePath = `{config.scratch}/{job.artifactId}.recipe.json`
+	local fileName = string.gsub(job.artifactId, "[^%w%._%-]", function(character: string): string
+		return ("%%%02X"):format(string.byte(character))
+	end)
+	local recipePath = `{config.scratch}/{fileName}.recipe.json`
 	host.write(scriptPath, Script)
 	host.write(recipePath, recipeText)
 	local ran = host.run {
