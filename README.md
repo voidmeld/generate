@@ -10,7 +10,7 @@ Generate owns asset generation end to end for Luau: briefs, generation, measurem
 | Meshes | Binary glTF measurement, geometry decoding and runtime mesh data | [Mesh](docs/api.md#mesh) |
 | Blender | Headless mesh generation from a recipe with recorded provenance | [Blender](docs/api.md#blender) |
 | Studio | Roblox Studio generation calls, readback and acceptance with recorded provenance | [Studio](docs/api.md#studio) |
-| Roblox | Reviewed file/native delivery, destinations, readback, journaled permission grants, project inputs, asset closure checks, auditing and binary model reading | [Roblox](docs/api.md#roblox) |
+| Roblox | Reviewed file/native delivery with a crash-safe journal, destinations, readback, journaled permission grants, project inputs, asset closure checks, auditing and binary model reading | [Roblox](docs/api.md#roblox) |
 
 ## Example
 
@@ -78,6 +78,7 @@ explains how to connect tools.
 | Create an Open Cloud key and map its headers | [Credentials](docs/credentials.md) |
 | Decide which rights facts a brief requires | [Rights policy](docs/rights.md) |
 | Grant a universe the use of assets | [Permissions](docs/permissions.md) |
+| Upload files once and recover after a crash | [Delivery journal](docs/api.md#delivery-journal) |
 | Understand package boundaries | [Architecture](docs/architecture.md) |
 | Look up record terminology | [Terms](docs/terms.md) |
 | Understand what checks establish | [Check coverage and limits](docs/evidence.md) |

@@ -114,7 +114,7 @@ Public types (definitions in [package source](../src/core/init.luau)):
 | Convert an RGB or RGBA image to an RGBA copy | `Image.codec.rgba(image)` |
 | Round a measurement to four decimals | `Image.codec.rounded(value)` |
 | Set the luminance of one pixel in a buffer | `Image.codec.setLuma(pixels, base, wanted)` |
-| Decode an 8-bit RGB or RGBA PNG | `Image.png.decode(bytes)` |
+| Decode an 8-bit RGB or RGBA PNG and verify its checksums | `Image.png.decode(bytes)` |
 | Encode RGBA pixels as a PNG | `Image.png.encodeRgba(width, height, sample)` |
 | Read one channel of a decoded pixel | `Image.png.sample(image, x, y, channel)` |
 | Resample a PNG to its declared size and record both sides | [`Image.deliver.run(config, bytes, declaredWidth, declaredHeight)`](#image-delivery) returns a `DeliverResult`. |
@@ -180,11 +180,11 @@ A brief may declare the kinds `audio`, `voice`, `music` and `sound-effect`. Gene
 
 | Format | Read | Not read |
 | --- | --- | --- |
-| WAV | The format chunk, including the extensible form, and every sample of 8, 16, 24 or 32-bit PCM and 32 or 64-bit float | Compressed WAV codecs are refused, and so is a float sample that is not a finite number. |
-| MP3 | MPEG-1, 2 and 2.5 frame headers in layers I to III, past ID3 tags and an `Xing`, `Info` or `VBRI` header frame | Samples are not decoded, so `loudness` is absent and `unmeasured` lists it. Encoder delay and padding are not subtracted, so the duration can run long by under 0.1 seconds. |
-| Ogg | The Vorbis identification header and the last granule position | Samples are not decoded. Page checksums are not verified, and the duration trusts the last granule position in the file. Opus and chained streams are refused. |
+| WAV | The format chunk, including the extensible form, and every sample of 8, 16, 24 or 32-bit PCM and 32 or 64-bit float | Compressed WAV codecs, a float sample that is not a finite number and a data chunk that declares more bytes than the file holds are refused. |
+| MP3 | MPEG-1, 2 and 2.5 frame headers in layers I to III, past ID3 tags, and the frame count of an `Xing`, `Info` or `VBRI` header frame | Samples are not decoded, so `loudness` is absent and `unmeasured` lists it. A file with fewer frames than its header frame declares is refused. Encoder delay and padding are not subtracted, so the duration can run long by under 0.1 seconds. |
+| Ogg | The Vorbis identification header, the last granule position, and the checksum and order of every page | Samples are not decoded. A page that fails its checksum, a missing page, and a stream without its last page are refused. So are Opus and chained streams. |
 
-`skippedBytes` counts bytes of an MP3 that belong to no frame; a large count means a damaged file. The peak and RMS are sample levels. They are not a perceptual loudness in LUFS and not a true-peak estimate.
+`skippedBytes` counts bytes that belong to no MP3 frame or to no whole WAV sample; a large count means a damaged file. `unmeasured` lists `length` when the file does not declare its own length: a streamed WAV, or an MP3 without a header frame that counts its frames. Such a file can be cut short without a sign. MP3 frames carry no checksum that Generate reads, so a changed byte inside a frame is not detected. The peak and RMS are sample levels. They are not a perceptual loudness in LUFS and not a true-peak estimate.
 
 Generate sets no limit. Compare the measurement with your own length, rate and headroom rules, and with the destination's rules:
 
@@ -209,7 +209,7 @@ local fits = measured.measurement.durationSeconds <= consumerLimits.maxSeconds
 
 - `Blender.script` is Generate's own modelling script. A recipe is `{ parts }`; each part has a `name`, a `shape` (`block`, `cylinder` or `wedge`), `size`, `position`, optional `rotation` in degrees, a `color` from 0 to 1, and optional `sides`, `bevel` and `roughness`.
 - `Blender.validate(recipe)` returns the first problem, or `nil`. `Blender.encode(recipe)` writes the recipe JSON the script reads.
-- `Blender.run(config, job)` validates the recipe, reads the Blender version, writes the script and recipe under `config.scratch`, runs `config.binary --background --factory-startup --python <script> -- <recipe> <locator>`, reads the exported file and measures it. It refuses a model over `job.budget.triangles` or wider than `job.budget.size` on any axis. A success returns `bytes`, `reading`, an `artifact` with media type `model/gltf-binary` and a `derivation` that names `blender`, its version and the recipe fingerprint as a deterministic invocation. A failure returns `stage` (`recipe`, `tool`, `run`, `measure`, `budget` or `record`) and `reason`.
+- `Blender.run(config, job)` validates the recipe, reads the Blender version, writes the script and `<artifact id>.recipe.json` under `config.scratch`, runs `config.binary --background --factory-startup --python <script> -- <recipe> <locator>`, reads the exported file and measures it. It refuses a model over `job.budget.triangles` or wider than `job.budget.size` on any axis. A success returns `bytes`, `reading`, an `artifact` with media type `model/gltf-binary` and a `derivation` that names `blender`, its version and the recipe fingerprint as a deterministic invocation. A failure returns `stage` (`recipe`, `tool`, `run`, `measure`, `budget` or `record`) and `reason`.
 - `config.host` supplies `run`, `write`, `read`, `digest` and `decode`. Generate holds no process or filesystem of its own, so tests run the same code with a fake host.
 - `Blender.MEDIA_TYPE` is `model/gltf-binary`.
 - The types are `Blender.Recipe`, `Blender.Part` and `Blender.Shape` for the recipe, `Blender.Config`, `Blender.Host` and `Blender.Ran` for the injected host, `Blender.Job` and `Blender.Budget` for one run, and `Blender.Result` with its `Blender.Stage` for the outcome.
@@ -234,16 +234,19 @@ A Lute tool cannot call an MCP server, so the agent makes each call. Generate de
 | Public call or value | Contract |
 | --- | --- |
 | List the violations of a manifest of reference and model rows | [`Roblox.assetAudit.referenceViolations(input)`](#asset-audit) returns sorted violation strings. |
-| Find the asset references in one Luau or JSON source | [`Roblox.assetClosure.references(path, source, options?)`](#asset-closure) returns the references, the places of computed addresses and the diagnostics. |
+| Find the asset references in one text source | [`Roblox.assetClosure.references(path, source, options?)`](#asset-closure) returns the references, the places of computed addresses and the diagnostics. |
 | Find the asset references in a captured file map | `Roblox.assetClosure.scan(files, options?)` returns an `AssetClosureScan`. |
 | Check scanned references for owner, moderation, coverage and permission | `Roblox.assetClosure.check(options, scan)` returns an `AssetClosureReport`. |
 | Scan a snapshot and check it in one call | `Roblox.assetClosure.run(snapshot, options)` returns an `AssetClosureReport`. |
 | Match a closure report | `Roblox.assetClosure.CONTRACT` names the report contract. |
 | Match the source of a record | `Roblox.assetReadback.SOURCES` has `record` and `details`. |
-| Match an unobservable field | `Roblox.assetReadback.UNOBSERVABLE` has `privacy` and `moderation`. |
+| Match an unobservable field | `Roblox.assetReadback.UNOBSERVABLE` has `privacy`, `moderation` and `state`. |
 | Read a root asset and the dependencies that you name | `Roblox.assetReadback.census(options, rootAssetId, dependencyAssetIds)` returns a `Census`. |
 | Read one asset | `Roblox.assetReadback.readback(options, assetId)` returns a `Record`. |
-| Record an operation or asset ID after an ambiguous upload | `Roblox.delivery.attach(config, key, reference)` |
+| Record what the service did with an ambiguous upload | [`Roblox.delivery.attach(config, key, reference)`](#resolve-an-ambiguous-upload) |
+| Continue a recorded delivery without its bytes and without a create | [`Roblox.delivery.resume(config, key)`](#resolve-an-ambiguous-upload) |
+| Keep delivery records in files | [`Roblox.delivery.fileStore(host)`](#delivery-journal) returns a `DeliveryJournal`. |
+| Settle every recorded delivery after a crash | [`Roblox.delivery.reconcile(config, store, options?)`](#reconcile-a-journal) returns a `DeliveryReconcileResult`. |
 | Get the store key of an upload | `Roblox.delivery.key(format, sha256, assetType)` |
 | Link a delivery record to the manifest entry it delivers | [`Roblox.delivery.provenance(manifest, semanticId)`](#provenance-links) returns a `DeliveryProvenance`, or `nil` and a reason. |
 | Record an asset that was published outside `save`, after a readback confirms it | `Roblox.delivery.native.adopt(config, host, key, assetId, review, kind, provenance?)` |
@@ -281,7 +284,7 @@ A Lute tool cannot call an MCP server, so the agent makes each call. Generate de
 | Get the path of one instance | `Roblox.rbxm.instancePath(tree, referent)` |
 | Read the instance tree | `Roblox.rbxm.instances(bytes)` |
 | Test whether bytes are a binary instance file | `Roblox.rbxm.isBinary(bytes)` |
-| Read the classes, the asset references and the asset IDs | `Roblox.rbxm.read(bytes)` |
+| Read the classes, the asset references, the asset IDs and the scripts | `Roblox.rbxm.read(bytes)` returns an `RbxmDocument`. |
 | Read the typed fields of a normalized destination | [`Roblox.readDestination(destination)`](#roblox-destinations) returns a `Roblox.Destination` and raises on a descriptor that is not normalized. |
 Public types (definitions in [package source](../src/roblox/init.luau)):
 - `Roblox.AssetAuditFiles`
@@ -307,6 +310,14 @@ Public types (definitions in [package source](../src/roblox/init.luau)):
 - `Roblox.DeliveryRecord`
 - `Roblox.DeliveryProvenance`
 - `Roblox.DeliveryStore`
+- `Roblox.DeliveryReference`
+- `Roblox.DeliveryJson`
+- `Roblox.DeliveryJournal`
+- `Roblox.DeliveryFileHost`
+- `Roblox.DeliveryReconcileOptions`
+- `Roblox.DeliveryReconcileRow`
+- `Roblox.DeliveryReconcileState`
+- `Roblox.DeliveryReconcileResult`
 - `Roblox.DeliveryReview`
 - `Roblox.DeliveryCreator`
 - `Roblox.DeliveryRequest`
@@ -329,6 +340,7 @@ Public types (definitions in [package source](../src/roblox/init.luau)):
 - `Roblox.RbxmDocument`
 - `Roblox.RbxmInstance`
 - `Roblox.RbxmReference`
+- `Roblox.RbxmScript`
 - `Roblox.RbxmTree`
 - `Roblox.PermissionRequest`
 - `Roblox.PermissionRequestResult`
@@ -514,10 +526,10 @@ The consumer owns registry adoption and runtime acceptance.
 
 ### Image measurement
 
-`Image.measure.measure(config, bytes)` reads the PNG header, checks the saved size and digests the bytes. The `config` has `digest` and `bounds`, a `MeasureBounds` of `{ minShortSide, maxLongSide }`.
+`Image.measure.measure(config, bytes)` reads the PNG header, checks the saved size, verifies the checksum of every chunk and digests the bytes. The `config` has `digest` and `bounds`, a `MeasureBounds` of `{ minShortSide, maxLongSide }`.
 
 - A success returns `{ ok = true, measurement }`. The `Measurement` has `digest`, `byteCount`, `width`, `height`, `shortSide` and `longSide`.
-- A refusal returns `{ ok = false, diagnostic }`. It covers bytes without a PNG signature or header chunk, and a size outside the bounds.
+- A refusal returns `{ ok = false, diagnostic }`. It covers bytes without a PNG signature or header chunk, a size outside the bounds, and a damaged file: a chunk that fails its checksum or is cut short, or a file without image data or its `IEND` chunk.
 - `Image.measure.artifact` copies the measurement into an artifact with media type `image/png`. Its metadata records the size and the bounds it was judged against, as strings.
 - `Image.measure.runStage(config, deps, evidence)` measures each `MeasureEvidence` of `{ id, view, role, path }` through `deps.exists` and `deps.read`. It returns `returned` with one artifact per file, or `rejected` with the first missing or refused file.
 
@@ -711,15 +723,19 @@ Only `approved` permits the next action.
 | `approved` | approved | The creator and type match and moderation is approved. A file readback also requires a version. |
 | `malformed` | hold, `poll` | The readback identity or field shapes do not match the declared schema. |
 | `pending` | hold, `poll` | The operation or moderation is unfinished. Read again. Never create again. |
-| `remote_unreachable`, `rate_limited` | hold | File creates marked `safe` were unsent or got HTTP 429. Read failures use `poll`. Consumer policy bounds retries. |
-| `ambiguous` | stop | The request may have been sent and has no recorded outcome. |
+| `remote_unreachable`, `rate_limited` | hold | `safe` marks a create that did not happen: the request was not sent, or the service answered HTTP 429. A read that failed, or that answered HTTP 408, 429 or 5xx, uses `poll`. Consumer policy bounds retries. |
+| `unsent` | hold, `safe` | Nothing was created for this record. The next upload may send it. |
+| `unrecorded` | hold or stop | The store refused a write. With `safe`, nothing was sent. With `poll`, the service answered and the next read finds the same answer. A stop names what the service created, so attach it. |
+| `unreadable` | stop | The store could not read the record. Nothing was sent. |
+| `ambiguous` | stop | The request may have been sent and has no recorded outcome. HTTP 408 and 5xx on a create count as sent. |
 | `rejected` | stop | Moderation rejected the asset. |
 | `refused` | stop | HTTP 401 or 403, or refusal text. The record keeps a refused file create. The adapter does not send it again. |
-| `identity`, `invalid`, `unreviewed`, `not_authorized`, `failed`, `warning`, `inspection`, `concurrent` | stop | The input, record, creator or host result is unacceptable. |
+| `concurrent` | stop | Another invocation owns this record or its retry. |
+| `identity`, `invalid`, `unreviewed`, `not_authorized`, `failed`, `warning`, `inspection` | stop | The input, record, creator or host result is unacceptable. |
 
 The consumer owns rights, review authenticity, native-object identity and authorized scope.
 This adapter checks the supplied records. It does not establish independent review and does not enforce the destination of the brief.
-Use a durable store with atomic `create`. Complete record writes before effects.
+Use a durable store whose `create` is atomic and returns `false` for an existing key, such as the [delivery journal](#delivery-journal). A store that raises stops the action before a send.
 A record is recovery data. It is not an accepted core receipt.
 `stop` ends the assigned action. Recovery needs reconciled evidence.
 
@@ -743,16 +759,82 @@ The function runs these steps:
 5. It reads the asset back for creator, type, version and moderation.
 
 The record under the SHA-256 of the bytes holds the source label, hash, size, reviewer, creator, privacy, authority evidence, [provenance link](#provenance-links), operation, asset ID, version and moderation.
-A repeated call resumes from the record.
+A repeated call resumes from the record. A record that ended as `unsent` is sent again only by the invocation that first creates its retry claim, `<key>_retry_<n>`, so two retries never send twice. A failed read never replaces a recorded verdict.
 
 A record is kept per bytes and asset type. The default type of a format keeps the bare SHA-256 as its key. Another type uses `<sha256>_<assetType>`. `Roblox.delivery.key(format, sha256, assetType)` returns the key, or `nil` for an unsupported type. Pass that key to `attach`.
 
 - `status(config, reference, assetType)` reads an operation path or an asset ID. It does not update a stored attempt.
 - `queue(config, items, options)` uploads one item at a time. It stops at the first result that is not approved and reports each `Row` through `options.log`. Each item prepares its request when the queue reaches it.
 
-A failure after the request left is `ambiguous`.
-To resolve it, find the operation or asset ID outside Generate. Then call `Roblox.delivery.attach(config, key, { operation | assetId })`, which reads it back.
-Nothing is sent again before that.
+#### Resolve an ambiguous upload
+
+A failure after the request left is `ambiguous`, and nothing is sent again until you resolve it.
+Find out what the service holds outside Generate. Then call `Roblox.delivery.attach(config, key, reference)` with one field of a `DeliveryReference`:
+
+| Reference | Use it when | Effect |
+| --- | --- | --- |
+| `{ operation }` or `{ assetId }` | The service holds the upload. | Reads it back and records it only after the service answered and the creator and type match. |
+| `{ absent = "<how you know>" }` | The service holds nothing. | Records the statement, of at least 8 bytes, and returns `unsent`, so the next upload may send again. |
+
+- `attach` also accepts an `assetId` for an accepted upload whose operation expired, and a corrected reference while the attached ID is unconfirmed.
+- An `absent` reference also reopens a create that was refused or failed, once you fixed its cause.
+- An `absent` statement is your word, and it is the only way to send again. A wrong statement creates a second asset.
+- `Roblox.delivery.resume(config, key)` continues a record without its bytes. It reads back an operation or an asset ID, returns `unsent` for a record that can be sent, and never creates anything.
+
+#### Delivery journal
+
+`Roblox.delivery.fileStore(host)` keeps delivery records in files, so an upload survives a crash without journal code of your own. It returns a `DeliveryJournal`: `read`, `create` and `write` as `config.store` uses them, and `list()`, which returns the recorded keys.
+
+The `DeliveryFileHost` supplies `root`, `json` with `encode` and `decode`, `list(root)`, `read(path)` and `create(path, bytes)`.
+`create` must make a file only when none exists, and return `false` when one does. The journal tests that once, with a second create of its first file, and refuses a host that overwrites. The same function serves the [permission store](#journal-store).
+
+```luau
+local function createFile(path: string, bytes: string): boolean
+	local pending = path .. "." .. uniqueSuffix() .. ".tmp"
+	fs.writeStringToFile(pending, bytes)
+	local linked = pcall(fs.link, pending, path)
+	fs.remove(pending)
+	assert(linked or fs.exists(path), "could not create " .. path)
+	return linked
+end
+```
+
+The hard link makes a whole file appear at once, or fails because another process was first. The [delivery journal example](../examples/delivery-journal.luau) runs this host through a crash and its recovery.
+
+- Each change of a record is a new file: `<key>.json`, then `<key>.2.json` and so on. No file is changed or removed. Every byte of a key outside letters, digits, `_` and `-` is written as `%XX`, so a key may contain a colon.
+- A file holds `contract`, `key`, `revision` and `record`. A `<key>.json` that holds only a record, as another store may have written it, is read as revision 1.
+- A damaged file, a missing revision or a foreign `.json` file under `root` raises, and delivery then stops as `unreadable`. Name temporary files so that they do not end in `.json`.
+- Keep `root` in durable storage and in one place for every process that delivers for the same creator.
+
+#### Reconcile a journal
+
+`Roblox.delivery.reconcile(config, store, options?)` settles every record of a journal, for example at the start of each run. It never sends a create, so it is safe to repeat.
+Without `config.send` it reports from the files alone.
+
+| `state` of a `DeliveryReconcileRow` | Meaning | Next step |
+| --- | --- | --- |
+| `approved` | The record holds the approval of the service: creator, asset ID, moderation and, for a file, the version and the digest that is its key. | None. |
+| `rejected` | Moderation rejected the asset. | Correct the asset. |
+| `failed` | The service refused or failed the create. | Fix the cause, then attach an `absent` statement. |
+| `unsent` | Nothing was created. | Upload again. |
+| `pending` | The service has not finished, or it was not read. | Reconcile again later. |
+| `unresolved` | Something may exist that the journal cannot prove, or the record cannot be read. | Supply `options.resolve`, or attach a reference. |
+
+- The `status` is `settled` when no row is `pending` or `unresolved`, `hold` when one is `pending`, and `stop` when one is `unresolved` or the call cannot run. `reason` names the first open key. `counts` has one number per state.
+- `options.resolve(key, record)` runs for a record without a known outcome. It returns a `DeliveryReference`, which passes through `attach` and its checks, or `nil`.
+- `options.spacing` waits that many seconds between records through `config.wait`. `options.log(row)` receives each row.
+- After the first rate limit, unreachable service or refused credential, the remaining records are not read and stay `pending`.
+- An approved row states what was recorded. To learn the moderation state now, use the [census](#asset-readback).
+
+```luau
+local journal = Roblox.delivery.fileStore(host)
+local config = { creator = creator, store = journal, json = host.json, sha256 = sha256, send = send, headers = headers }
+local settled = Roblox.delivery.reconcile(config, journal, { resolve = findInInventory })
+assert(settled.status == "settled", settled.reason)
+for _, request in requests do
+	report(Roblox.delivery.upload(config, request))
+end
+```
 
 #### Native objects
 
@@ -767,8 +849,10 @@ It uses `AssetService:CreateAssetAsync` through `host.create`.
 - A throw, a result that is not `Success`, a missing ID or a warning stops the action and keeps the record.
 - `host.readback(assetId)` resumes a recorded asset ID. It returns `assetId`, `creator`, `assetType`, `version` and `moderation`. The object is never saved twice.
 - If a call never returned an ID, call `Roblox.delivery.native.attach(config, key, assetId)`. It records the ID and returns `hold`. Then call `save` again to read it back without a create.
-- `Roblox.delivery.native.attributeStore(instance, httpService)` keeps the records as JSON attributes on a Studio Instance, so that a session can resume. Keep that Instance durably.
-- Native approval does not require a version. It does not require the readback ID to match the requested ID. The host must supply a trustworthy readback.
+- If the service holds nothing for the key, call `Roblox.delivery.attach(config, key, { absent = "<how you know>" })`. The next `save` may then create once more.
+- If the save succeeds and its record cannot be written, the result is `unrecorded` and names the asset ID to attach.
+- `Roblox.delivery.native.attributeStore(instance, httpService)` keeps the records as JSON attributes on a Studio Instance, so that a session can resume. Keep that Instance durably. The attribute is `<key>Record`; a key that is not a valid attribute name, such as one with a colon, is written with `/XX` for each other byte and the ending `RecordKey`.
+- Native approval does not require a version. The readback must name the asset ID that was asked for; another ID or none stops as `identity`. The host must supply a trustworthy readback.
 
 The `kind` is the `Enum.AssetType` name that `host.create` passes to the engine. The adapter passes any kind through, and the readback must report the same type.
 
@@ -835,7 +919,10 @@ The link is the consumer's statement. The adapter checks its shape and the byte 
 | Upload several files, stopping at the first refusal | `Roblox.delivery.queue(config, items, options)` |
 | Get the store key of an upload | `Roblox.delivery.key(format, sha256, assetType)` |
 | Link a delivery record to the manifest entry it delivers | [`Roblox.delivery.provenance(manifest, semanticId)`](#provenance-links) returns a `DeliveryProvenance`, or `nil` and a reason. |
-| Record an operation or asset ID after an ambiguous upload | `Roblox.delivery.attach(config, key, reference)` |
+| Record what the service did with an ambiguous upload | [`Roblox.delivery.attach(config, key, reference)`](#resolve-an-ambiguous-upload) |
+| Continue a recorded delivery without its bytes and without a create | [`Roblox.delivery.resume(config, key)`](#resolve-an-ambiguous-upload) |
+| Keep delivery records in files | [`Roblox.delivery.fileStore(host)`](#delivery-journal) returns a `DeliveryJournal`. |
+| Settle every recorded delivery after a crash | [`Roblox.delivery.reconcile(config, store, options?)`](#reconcile-a-journal) returns a `DeliveryReconcileResult`. |
 | Save one native object | `Roblox.delivery.native.save(config, host, request)` |
 | Record an asset that was published outside `save`, after a readback confirms it | `Roblox.delivery.native.adopt(config, host, key, assetId, review, kind, provenance?)` |
 | Record an asset ID after an ambiguous native save | `Roblox.delivery.native.attach(config, key, assetId)` |
@@ -873,10 +960,11 @@ Every request is a `GET`. A readback proves ownership and state. It authorizes n
 | Read one asset | `Roblox.assetReadback.readback(options, assetId)` returns a `Record`. |
 | Read a root asset and the dependencies that you name | `Roblox.assetReadback.census(options, rootAssetId, dependencyAssetIds)` returns a `Census`. |
 | Match the source of a record | `Roblox.assetReadback.SOURCES` has `record` and `details`. |
-| Match an unobservable field | `Roblox.assetReadback.UNOBSERVABLE` has `privacy` and `moderation`. |
+| Match an unobservable field | `Roblox.assetReadback.UNOBSERVABLE` has `privacy`, `moderation` and `state`. |
 
-A `Record` has the creator, type, moderation state, privacy, revision, `source` and a `diagnostic`. A field that the reply does not carry is `unknown` and never a passing value.
-A `Census` reports foreign owners, unapproved moderation, unresolved IDs and whether the census is closed. It reads exactly the IDs that you name.
+A `Record` has the creator, type, moderation state, privacy, revision, `source` and a `diagnostic`. A field that the reply does not carry is `unknown` and never a passing value. A reply that does not name the asset, or names another, has a `diagnostic`.
+A `Census` reports foreign owners, unapproved moderation, assets that are not active, unresolved IDs and whether the census is closed. It reads exactly the IDs that you name, and an ID that is not a positive integer is unresolved.
+`moderationUnobserved` lists each asset whose moderation the public details do not carry. Such an asset does not open the census, so check that list when you rely on moderation.
 
 Readback retries only HTTP 429 and 503, within `maxRetries`. A rate-limit reset is capped at 60 seconds. HTTP 401 stops immediately. The optional public-details read after HTTP 403 remains an observation; missing moderation stays unknown.
 `options` has `send`, `decode` and `owner`. Optional fields are `sendPublic`, `sleep`, `clock`, `paced`, `baseUrl`, `detailsBaseUrl`, `maxRetries` (default `5`) and `minIntervalSeconds` (default `0.55`).
@@ -892,21 +980,26 @@ Readback retries only HTTP 429 and 503, within `maxRetries`. A rate-limit reset 
 | Files | Reader |
 | --- | --- |
 | `.luau`, `.lua` | Text, with line and block comments removed first. Strings, including long strings, are kept. |
-| `.json`, `.rbxmx`, `.rbxlx` | Text as written. |
-| `.rbxm`, `.rbxl` | `Roblox.rbxm.read`; a file it cannot read adds a diagnostic. |
+| `.json`, `.jsonc`, `.rbxmx`, `.rbxlx` | Text as written. |
+| `.toml`, `.yaml`, `.yml`, `.csv`, `.txt` | Text as written, where a field and a semantic ID may stand without quotes. |
+| `.rbxm`, `.rbxl` | `Roblox.rbxm.read`; a file it cannot read adds a diagnostic. Each script inside is read as Luau and named `<model path>/<script name>.luau`. |
 | Anything else | Listed in `skipped`. |
+
+A text file without any asset text is passed over before it is read closely, and it still counts as `scanned`. That test only skips a file in which no rule below could match, so it cannot hide a reference.
 
 It reports five kinds of `AssetClosureReference`, each with `path`, `line`, `kind` and `text`:
 
 - `uri`: a literal asset URI, an `asset/?id=` web address, or a thumbnail address whose `type` is `Asset`. A thumbnail of a user, group or other type is not an asset reference.
-- `field`: a whole number assigned to a field whose name ends in asset, mesh, texture, animation, sound, image, model or cage ID. It reads `name = 123`, `name: number = 123`, `["name"] = 123` and `"name": 123`, with or without quotes around the number and with `_` digit separators.
-- `call`: a whole number passed as the only argument of a function whose name ends in `Asset`, `AssetAsync` or `AssetId`, such as `LoadAsset(123)`. Luau files only; a function declaration is skipped, and so is anything inside a string, including a call inside a backtick interpolation.
-- `semantic`: a quoted `asset:<semantic-id>`.
+- `field`: a whole number assigned to a field whose name ends in asset, mesh, texture, animation, sound, image, model or cage ID. It reads `name = 123`, `name: number = 123`, `["name"] = 123` and `"name": 123`, with or without quotes around the number and with `_` digit separators outside quotes.
+- `call`: a whole number passed as the only argument of a function whose name ends in `Asset`, `AssetAsync` or `AssetId`, such as `LoadAsset(123)`. Luau files only. A call inside the braces of an interpolated string is read; a function declaration and the text of any string are not.
+- `semantic`: a quoted `asset:<semantic-id>`. A semantic ID starts with a letter or digit and continues with letters, digits, `.`, `_`, `-` and `:`. It does not end in a colon.
 - `instance`: a content property of a binary model, with `line` zero.
 
-The `AssetClosureScan` has sorted unique `assetIds` and `semanticIds`, every reference, `computed`, `diagnostics`, `scanned` and `skipped`. `computed` lists each `path:line` where an asset URI prefix is followed by something other than digits. Such an address is assembled at run time, so the scan cannot name its asset. `diagnostics` lists each unreadable model and each `path:line` whose ID is 2^53 or more, which no record can hold exactly. Zero is ignored.
+The number must be the whole value. The scan never takes an ID from part of a decimal, an exponent, a hexadecimal number, a hash, a date or an arithmetic expression.
 
-`options.include(path)` selects the files to read, for example the paths from `Roblox.projectMounts.reachable`. `options.field(name)` replaces the rule that decides which field names hold IDs, and `options.call(name)` the rule for function names. `Roblox.assetClosure.references` returns the references, the computed places and the diagnostics of one source.
+The `AssetClosureScan` has sorted unique `assetIds` and `semanticIds`, every reference, `computed`, `diagnostics`, `scanned` and `skipped`. `computed` lists each `path:line` where an asset URI, an asset query or `asset:` is followed by something other than an ID, and each `path: Class.Property` of a binary model that holds such an address. The address is assembled at run time or malformed, so the scan cannot name its asset. `diagnostics` lists each unreadable model and each `path:line` whose ID is 2^53 or more, which no record can hold exactly. Zero is ignored.
+
+`options.include(path, bytes)` selects the files to read, for example the paths from `Roblox.projectMounts.reachable`. A refused file is listed in `skipped`. `options.field(name)` replaces the rule that decides which field names hold IDs, and `options.call(name)` the rule for function names. `Roblox.assetClosure.references` returns the references, the computed places and the diagnostics of one source.
 
 #### Check
 
@@ -917,11 +1010,11 @@ The `AssetClosureScan` has sorted unique `assetIds` and `semanticIds`, every ref
 3. `Roblox.assetReadback.census` reads every asset through `options.readback`.
 4. With `options.holds` and `options.universeId`, `Roblox.permissionHolds.verify` checks what the universe may use. An unusable reader or universe raises before any read, and so does a `universeId` given without a reader that is not a positive whole number below 2^53.
 
-The `AssetClosureReport` has `assetIds`, the `scan`, `coverage`, `unverifiable`, the `census` and `permissions` when assets exist, `open` and `closed`. `closed` is `true` only when `open` is empty. A closure with assets never closes without `options.holds`, because nothing then shows that the universe may use them. `open` lists every reason the closure is not proven, sorted:
+The `AssetClosureReport` has `assetIds`, the `scan`, `coverage`, `unverifiable`, the `census` and `permissions` when assets exist, `unobserved`, `open` and `closed`. `unobserved` lists facts that no reader could see, such as the moderation of an asset whose record is refused; they do not open the closure. `closed` is `true` only when `open` is empty. A closure with assets never closes without `options.holds`, because nothing then shows that the universe may use them. `open` lists every reason the closure is not proven, sorted:
 
-- a scan that read no file, a scan diagnostic or a computed address;
+- a scan that read no file, a scan diagnostic, a diagnostic of the captured snapshot or a computed address;
 - an unresolved semantic ID or an address without an asset ID;
-- a foreign owner, a moderation state that is not approved or an unresolved asset;
+- a foreign owner, a moderation state that is not approved, an asset that is not active or an unresolved asset;
 - an absent or unknown universe permission, a permission read diagnostic, or assets with no permission reader supplied.
 
 ```luau
@@ -934,6 +1027,8 @@ local report = Roblox.assetClosure.run(snapshot, {
 })
 assert(report.closed, table.concat(report.open, "\n"))
 ```
+
+`run` also reads `snapshot.diagnostics`, so a mount that the capture could not read keeps the closure open; `check` with a scan of `snapshot.files` does not.
 
 The scan is lexical. It does not evaluate code. It does not find an ID that arrives from a variable, a table of IDs keyed by other names, a remote value or a model loaded at run time. It also misses a literal number passed with other arguments, or to a function with another name, unless `options.call` names that function. A closed report covers the references the scan can read; it does not prove that the running universe loads nothing else.
 
@@ -993,10 +1088,13 @@ A violation names its section, row and field with the configured names.
 The instance tree retains both `TexturePack` and `TexturePackContent` slots, including empty values.
 An empty slot is distinct from an omitted property; neither proves rendering or asset permissions.
 
+An `RbxmDocument` also has `scripts`, the class, name and source of each script, and `unread`, each `Class.Property` whose address holds no whole ID.
+A file that ends before its `END` chunk, or a property that points at text the file does not hold, sets `ok` to `false` and adds a diagnostic. An asset ID stored as a number in an attribute or a value object is not found.
+
 | Task | Call |
 | --- | --- |
 | Test whether bytes are a binary instance file | `Roblox.rbxm.isBinary(bytes)` |
-| Read the classes, the asset references and the asset IDs | `Roblox.rbxm.read(bytes)` |
+| Read the classes, the asset references, the asset IDs and the scripts | `Roblox.rbxm.read(bytes)` returns an `RbxmDocument`. |
 | Read the instance tree | `Roblox.rbxm.instances(bytes)` |
 | Get the path of one instance | `Roblox.rbxm.instancePath(tree, referent)` |
 
@@ -1039,8 +1137,8 @@ The `PermissionFlowResult` has `status`, `reason`, `contract`, `universeId`, the
 | --- | --- | --- |
 | `complete` | Every asset is covered: by a recorded chunk grant in `chunks`, or by the consumer's own confirmation in `reconciled`. With `holds`, the universe was also observed to hold every asset. | None. A repeated call returns `complete` and sends nothing. |
 | `unproven` | The grant is recorded, but the observation did not show every asset as held. | Read `proof`. Observe again later, or investigate the absent assets. Do not grant again. |
-| `refused` | The call stopped with no unconfirmed send: malformed input, an earlier attempt that forbids a batch, authority that is not bound, or a `check` refusal. | Fix the cause in `reason` and call again. Chunks already granted are kept. |
-| `hold` | A PATCH of this grant set was sent and has no confirmed, recorded result. A repeated call returns `hold` again and sends nothing until the chunk is reconciled. | [Recover from a hold](#recover-from-a-hold). |
+| `refused` | The call stopped with no unconfirmed send of its own: malformed input, an earlier attempt that forbids a batch, authority that is not bound, a `check` refusal, or another flow that started the same chunk first. | Fix the cause in `reason` and call again. Chunks already granted are kept. |
+| `hold` | A PATCH of this grant set was sent and has no confirmed, recorded result, or another flow is still sending it. A repeated call returns `hold` again and sends nothing until the chunk is reconciled. | [Recover from a hold](#recover-from-a-hold). |
 
 A chunk file is written once, and an attempt is never repeated: a retry is a new attempt with its own files, and only after a reconciliation.
 
@@ -1108,17 +1206,18 @@ The report is as true as the reader. It sends nothing, grants nothing and author
 A `PermissionStore` keeps journal records. It has `list(root)`, which returns the sorted paths directly under a root, `read(path)`, and `create(path, bytes)`, which returns `true`, or `false` and a reason. A record is written once and never changed.
 
 - `Roblox.permissionStore.memory(seed?)` keeps records in memory, for tests and dry runs.
-- `Roblox.permissionStore.files(host)` wraps a `PermissionStoreHost` of `list(root)`, `read(path)` and `write(path, bytes)`. `create` refuses an existing path, writes, reads the record back and refuses bytes that differ. `list` accepts bare file names or paths under the root, ignores nested files and raises on a path outside the root.
+- `Roblox.permissionStore.files(host)` wraps a `PermissionStoreHost` of `list(root)`, `read(path)` and `create(path, bytes)`. The host's `create` makes a file only when none exists and returns `false` when one does. The store tests that once with a second create, reads each record back and refuses bytes that differ. `list` accepts bare file names or paths under the root, ignores nested files and raises on a path outside the root.
 
 ```luau
 local store = Roblox.permissionStore.files {
 	list = function(root) return fs.listDirectoryNames(root) end,
 	read = function(path) return if fs.exists(path) then fs.readFileToString(path) else nil end,
-	write = fs.writeStringToFile,
+	create = createFile,
 }
 ```
 
-The file store checks for an existing record and then writes; it does not lock. Two flows that start the same chunk together write identical bytes, so the read-back cannot detect the race and both may send. Run one flow at a time per retention root, or supply a `write` that fails when the path exists. Keep the root in durable, versioned storage.
+`createFile` is the function of the [delivery journal](#delivery-journal). A `create` that checks and then writes is not enough: two flows can both pass the check.
+With an exclusive `create`, two flows may start the same set: one creates the write-ahead file of a chunk and sends it, and the other stops with a reason that names the file. Two different sets of one source have different files and may run together. Keep the root in durable, versioned storage.
 
 ### Permission batches
 
@@ -1195,7 +1294,7 @@ These modules resolve which files a Rojo-style project mounts, so that a check r
 
 | Task | Call |
 | --- | --- |
-| Collect every `$path` of a decoded project | `Roblox.projectMounts.mounts(project, out)` appends to `out`. |
+| Collect every `$path` of a decoded project | `Roblox.projectMounts.mounts(project, out, optional?)` appends to `out` and marks each optional path in `optional`. |
 | List the files a project reaches | `Roblox.projectMounts.reachable(projectPath, project, files, directories, excluded)` returns sorted paths and diagnostics. |
 | Drop the project file and one binding file from a path list | `Roblox.projectMounts.productPaths(paths, project, binding)` returns a sorted copy. |
 | Rewrite one mount in a decoded tree | `Roblox.projectMounts.replaceMount(tree, path, replacement)` returns a fresh tree and the number of matches. |
@@ -1203,9 +1302,11 @@ These modules resolve which files a Rojo-style project mounts, so that a check r
 | Hash a captured set with consumer bindings | `Roblox.projectSnapshot.digest(files, directories, bindings, hash, hashes?)` |
 | Load authored modules from the captured files | `Roblox.snapshotModules.loader(files, sourceRoot, evaluate)` |
 
-- `reachable` includes the descendants of a directory mount, collapses duplicate references and reports `missing project mount: <path>` for a mount with no file or directory. The caller supplies the `excluded(path)` rule.
+- `reachable` includes the descendants of a directory mount, collapses duplicate references and reports `missing project mount: <path>` for a required mount with no file or directory. A mount written as `{ "optional": "<path>" }` may be absent. The caller supplies the `excluded(path)` rule.
 - A project whose tree mounts `.` behind the ignore pair `*` and `!*/*` contributes only its nested mounts.
-- `capture` returns a `ProjectFiles` of `{ files, directories }`. The `ProjectHost` supplies `read`, `exists`, `list` and `decode`. An unreadable mounted file raises. A `ProjectMemo` of `{ read = {}, mounted = {} }` shares reads across projects in one frozen checkout.
+- `capture` returns a `ProjectFiles` of `{ files, directories, diagnostics }`. The `ProjectHost` supplies `read`, `exists`, `list` and `decode`. An unreadable mounted file raises. A `ProjectMemo` of `{ read = {}, mounted = {} }` shares reads across projects in one frozen checkout.
+- `capture` also follows each project file inside a mount: a `default.project.json`, or a mount that is itself a project file. Their paths are relative to that file.
+- `diagnostics` lists what was not read: an absent or malformed project, a missing mount, a mount outside the checkout, and an entry that is neither a file nor a directory, such as a symbolic link. An absent file of `extra` is not listed.
 - `digest` hashes the sorted file paths with their content hashes, the directories and then the bindings in the order given. The optional `hashes` memo maps file bytes to their digest and must stay with one hash function.
 - `loader` returns `load(path)`. The `SnapshotEvaluate` function receives the source bytes, the source path and an import function, and owns the execution environment. Imports resolve relative paths, directory initializers and the `@root/` and `@self/` aliases within the supplied files. A cyclic import or any other alias raises.
 

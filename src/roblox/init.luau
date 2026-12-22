@@ -73,6 +73,7 @@ export type RbxmClass = Rbxm.Class
 export type RbxmDocument = Rbxm.Document
 export type RbxmInstance = Rbxm.Instance
 export type RbxmReference = Rbxm.Reference
+export type RbxmScript = Rbxm.Script
 export type RbxmTree = Rbxm.Tree
 export type PermissionRequest = PermissionRequestModule.Request
 export type PermissionRequestResult = PermissionRequestModule.Result

@@ -21,9 +21,11 @@ Each document uses these terms with one meaning.
 | rights fact | One of `source`, `license`, `owner` and `consent`. A brief can require facts before delivery. |
 | grant | The authority that allows one bounded Roblox action: one publication attempt, or the use of assets by a universe. |
 | readback | A read of the destination after a change. It checks the creator, the type, the version and the moderation state. |
-| census | A readback of a root asset and the dependencies that the caller names. It reports owners, moderation and unresolved IDs. |
+| census | A readback of a root asset and the dependencies that the caller names. It reports owners, moderation, inactive assets and unresolved IDs. |
 | closure | Every asset that a project's sources reference. A closure check reports each reason it is not proven to ship. |
 | observation | A read of what a universe may use, from a source the consumer names. Generate checks it and never grants on it. |
+| semantic ID | The stable name of a piece of content, such as `inventory.icon`. Generate treats it as opaque text, so an ID may contain a colon. |
+| journal | The files that record each remote change before and after it happens, so a later run knows what was done. |
 | disposition | The name of an outcome of a publication or transaction, for example `published` or `refused`. |
 | rollback token | The opaque handle that undoes one mutation. |
 | threshold | A pass line or a measurement parameter that the consumer declares. Generate supplies no default. |

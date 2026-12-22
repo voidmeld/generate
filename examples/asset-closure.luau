@@ -97,7 +97,7 @@ local options: Roblox.AssetClosureCheckOptions = {
 	},
 }
 
-local report = Roblox.assetClosure.check(options, scanned)
+local report = Roblox.assetClosure.run(snapshot, options)
 assert(#report.assetIds == 4, "the resolved address of the semantic ID joins the closure")
 assert(not report.closed, "one asset is still in review and one is not granted")
 assert(report.open[1] == "moderation not approved: 5002: Reviewing", report.open[1])

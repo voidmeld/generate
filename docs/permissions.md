@@ -26,7 +26,9 @@ The [permission flow example](../examples/permission-flow.luau) runs it against 
 
 ## Keep the journal
 
-Give the flow a [store](api.md#journal-store) on durable storage and one retention root per destination and closure. The [journal](api.md#permission-journal) owns the file names. Keep every file: a later run reads them to decide what is already granted and what must not be sent again.
+Give the flow a [file store](api.md#journal-store) with an exclusive `create` on durable storage and one retention root per destination and closure. The [journal](api.md#permission-journal) owns the file names. Keep every file: a later run reads them to decide what is already granted and what must not be sent again.
+
+Two flows that start the same set at once cannot both send a chunk. The second one returns `refused` or `hold` and names the file. Run it again after the first one ends.
 
 When you move old files to another directory, pass that directory in `retained`. The flow then still sees their attempts.
 
