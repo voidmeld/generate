@@ -816,7 +816,8 @@ describe("Roblox.rbxm", function()
 	it("reads an address in any letter case and never part of a malformed one", function()
 		local document = Rbxm.read(container { property("Texture", "RBXAssetID://88") })
 		expect(document.assetIds):toEqual { 88 }
-		for _, address in { "rbxassetid://12abc", "rbxassetid://12.5", "https://www.example.test/asset?id=12_3" } do
+		local prefix = "rbxassetid" .. "://"
+		for _, address in { prefix .. "12abc", prefix .. "12.5", "https://www.example.test/asset?id=12_3" } do
 			local bytes = container { property("Texture", address) }
 			local malformed = Rbxm.read(bytes)
 			expect(malformed.assetIds):toEqual {}

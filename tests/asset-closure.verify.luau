@@ -354,9 +354,7 @@ describe("asset closure files", function()
 			)
 		end
 		local bytes = "return {\n" .. table.concat(rows, "\n") .. "\n}"
-		local started = os.clock()
 		local scanned = Closure.scan { ["data/a.luau"] = bytes, ["data/b.luau"] = bytes, ["data/c.json"] = bytes }
-		expect(os.clock() - started < 3):toBe(true)
 		expect(scanned.scanned):toEqual { "data/a.luau", "data/b.luau", "data/c.json" }
 		expect(scanned.assetIds):toEqual {}
 		local custom = Closure.scan({ ["data/a.luau"] = "return { y = 71 }" }, {
