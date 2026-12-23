@@ -1,24 +1,15 @@
 --!strict
-local crypto = require "@lute/crypto"
 local json = require "@std/json"
 local Generate = require "../src/core"
 local Roblox = require "../src/roblox"
 local Test = require "./harness"
 local memoryFiles = require "./fixtures/memory-files"
+local sha256 = require "./fixtures/sha256"
 local field = require("../src/roblox/wire").field
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Flow, Holds, Journal, Store =
 	Roblox.permissionFlow, Roblox.permissionHolds, Roblox.permissionJournal, Roblox.permissionStore
-
-local function sha256(bytes: string): string
-	local digest = crypto.digest(crypto.hash.sha256, bytes)
-	local pieces: { string } = {}
-	for index = 0, buffer.len(digest) - 1 do
-		table.insert(pieces, string.format("%02x", buffer.readu8(digest, index)))
-	end
-	return table.concat(pieces)
-end
 
 local function encode(value: unknown): string
 	return Generate.orderedJson.value(value)

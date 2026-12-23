@@ -3,6 +3,12 @@
 Generate follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.18.0
+
+- Optimized hot paths across canonical JSON serialization, PNG encode/decode/QA metrics (precomputed luma buffers, `buffer.copy` LZ77/filter paths), WAV/MP3/Ogg audio measurement, GLB geometry decoding, RBXM LZ4 decompression, asset reference scanning, project snapshot mounts, and delivery journal restoration (`simple-path` benchmark p50 28.65 µs → 23.90 µs).
+- Compressed `docs/` by 55.6% lines / 56.9% bytes while preserving all documented public surfaces and links.
+- Updated development dependency to Verify 0.22.0.
+
 ## 0.17.0
 
 - `Roblox.deliveryStore.files { root, json, fs }` keeps delivery records in files, one new file for each change. Pass Lute's `@std/fs` as `fs`; Generate creates each file exclusively. An edited, damaged or missing file stops the delivery before anything is sent.

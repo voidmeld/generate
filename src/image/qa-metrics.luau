@@ -48,26 +48,46 @@ local function luminanceReader(image: Codec.Image): (number, number) -> number
 	end
 end
 
+local function lumaGrid(image: Codec.Image): buffer
+	local width, height, channels, pixels = image.width, image.height, image.channels, image.pixels
+	local total = width * height
+	local grid = buffer.create(total * 8)
+	for index = 0, total - 1 do
+		local base = index * channels
+		buffer.writef64(
+			grid,
+			index * 8,
+			luma(buffer.readu8(pixels, base), buffer.readu8(pixels, base + 1), buffer.readu8(pixels, base + 2))
+		)
+	end
+	return grid
+end
+
 local function tileability(image: Codec.Image): { [string]: number }
 	local width, height = image.width, image.height
-	local lumaAt = luminanceReader(image)
+	local grid = lumaGrid(image)
 	local seamX, interiorX = 0, 0
 	for y = 0, height - 1 do
-		seamX += math.abs(lumaAt(0, y) - lumaAt(width - 1, y))
-		local previous = lumaAt(0, y)
+		local row = y * width
+		local first = buffer.readf64(grid, row * 8)
+		seamX += math.abs(first - buffer.readf64(grid, (row + width - 1) * 8))
+		local previous = first
 		for x = 1, width - 1 do
-			local current = lumaAt(x, y)
+			local current = buffer.readf64(grid, (row + x) * 8)
 			interiorX += math.abs(current - previous)
 			previous = current
 		end
 	end
 	local seamY, interiorY = 0, 0
+	local lastRow = (height - 1) * width
 	for x = 0, width - 1 do
-		seamY += math.abs(lumaAt(x, 0) - lumaAt(x, height - 1))
+		seamY += math.abs(buffer.readf64(grid, x * 8) - buffer.readf64(grid, (lastRow + x) * 8))
 	end
 	for y = 1, height - 1 do
+		local row = y * width
+		local prevRow = row - width
 		for x = 0, width - 1 do
-			interiorY += math.abs(lumaAt(x, y) - lumaAt(x, y - 1))
+			interiorY += math.abs(buffer.readf64(grid, (row + x) * 8) - buffer.readf64(grid, (prevRow + x) * 8))
 		end
 	end
 	seamX /= height
@@ -117,31 +137,31 @@ local function rgbToHueSaturation(r: number, g: number, b: number): (number, num
 end
 
 local function brightMaxima(image: Codec.Image, limits: Thresholds): { [string]: number }
-	local width, height, channels = image.width, image.height, image.channels
-	local pixels = image.pixels
+	local width, height = image.width, image.height
+	local grid = lumaGrid(image)
+	local threshold = limits.brightMaximaLuma
 	local count = 0
 	for y = 1, height - 2 do
+		local row = y * width
 		for x = 1, width - 2 do
-			local base = (y * width + x) * channels
-			local value =
-				luma(buffer.readu8(pixels, base), buffer.readu8(pixels, base + 1), buffer.readu8(pixels, base + 2))
-			if value > limits.brightMaximaLuma then
+			local value = buffer.readf64(grid, (row + x) * 8)
+			if value > threshold then
 				local maximum, strict = true, false
 				for dy = -1, 1 do
+					local nRow = (y + dy) * width
 					for dx = -1, 1 do
 						if dx ~= 0 or dy ~= 0 then
-							local neighborBase = ((y + dy) * width + x + dx) * channels
-							local neighbor = luma(
-								buffer.readu8(pixels, neighborBase),
-								buffer.readu8(pixels, neighborBase + 1),
-								buffer.readu8(pixels, neighborBase + 2)
-							)
+							local neighbor = buffer.readf64(grid, (nRow + x + dx) * 8)
 							if neighbor > value then
 								maximum = false
+								break
 							elseif neighbor < value then
 								strict = true
 							end
 						end
+					end
+					if not maximum then
+						break
 					end
 				end
 				if maximum and strict then
@@ -202,21 +222,29 @@ local function edgeBlur(image: Codec.Image): { [string]: number }
 	local width, height = image.width, image.height
 	local band = math.min(EDGE_BAND, math.max(1, math.min(width, height) // 4))
 	local outerSum, outerCount, interiorSum, interiorCount = 0, 0, 0, 0
-	local valueAt = luminanceReader(image)
+	local grid = lumaGrid(image)
 	for y = 0, height - 1 do
+		local y0 = if y > 0 then y - 1 else 0
+		local y2 = if y < height - 1 then y + 1 else height - 1
+		local r0, r1, r2 = y0 * width, y * width, y2 * width
+		local yEdge = y < band or y >= height - band
 		for x = 0, width - 1 do
-			local sum, sumSquares, samples = 0, 0, 0
-			for dy = -1, 1 do
-				for dx = -1, 1 do
-					local sample = valueAt(math.clamp(x + dx, 0, width - 1), math.clamp(y + dy, 0, height - 1))
-					sum += sample
-					sumSquares += sample * sample
-					samples += 1
-				end
-			end
-			local variance = math.max(0, sumSquares / samples - (sum / samples) ^ 2)
-			local deviation = math.sqrt(variance)
-			if x < band or y < band or x >= width - band or y >= height - band then
+			local x0 = if x > 0 then x - 1 else 0
+			local x2 = if x < width - 1 then x + 1 else width - 1
+			local s0 = buffer.readf64(grid, (r0 + x0) * 8)
+			local s1 = buffer.readf64(grid, (r0 + x) * 8)
+			local s2 = buffer.readf64(grid, (r0 + x2) * 8)
+			local s3 = buffer.readf64(grid, (r1 + x0) * 8)
+			local s4 = buffer.readf64(grid, (r1 + x) * 8)
+			local s5 = buffer.readf64(grid, (r1 + x2) * 8)
+			local s6 = buffer.readf64(grid, (r2 + x0) * 8)
+			local s7 = buffer.readf64(grid, (r2 + x) * 8)
+			local s8 = buffer.readf64(grid, (r2 + x2) * 8)
+			local sum = s0 + s1 + s2 + s3 + s4 + s5 + s6 + s7 + s8
+			local sumSquares = s0 * s0 + s1 * s1 + s2 * s2 + s3 * s3 + s4 * s4 + s5 * s5 + s6 * s6 + s7 * s7 + s8 * s8
+			local mean = sum / 9
+			local deviation = math.sqrt(math.max(0, sumSquares / 9 - mean * mean))
+			if yEdge or x < band or x >= width - band then
 				outerSum += deviation
 				outerCount += 1
 			else
@@ -250,13 +278,26 @@ local function edgeCopies(image: Codec.Image): { [string]: number }
 	end
 	local duplicateRows, mirroredRows, duplicateColumns, mirroredColumns = true, true, true, true
 	for depth = 0, band - 1 do
-		for x = 0, width - 1 do
-			duplicateRows = duplicateRows and same(x, depth, x, height - 1 - depth)
-			mirroredRows = mirroredRows and same(x, depth, width - 1 - x, height - 1 - depth)
+		if duplicateRows or mirroredRows then
+			for x = 0, width - 1 do
+				duplicateRows = duplicateRows and same(x, depth, x, height - 1 - depth)
+				mirroredRows = mirroredRows and same(x, depth, width - 1 - x, height - 1 - depth)
+				if not (duplicateRows or mirroredRows) then
+					break
+				end
+			end
 		end
-		for y = 0, height - 1 do
-			duplicateColumns = duplicateColumns and same(depth, y, width - 1 - depth, y)
-			mirroredColumns = mirroredColumns and same(depth, y, width - 1 - depth, height - 1 - y)
+		if duplicateColumns or mirroredColumns then
+			for y = 0, height - 1 do
+				duplicateColumns = duplicateColumns and same(depth, y, width - 1 - depth, y)
+				mirroredColumns = mirroredColumns and same(depth, y, width - 1 - depth, height - 1 - y)
+				if not (duplicateColumns or mirroredColumns) then
+					break
+				end
+			end
+		end
+		if not (duplicateRows or mirroredRows or duplicateColumns or mirroredColumns) then
+			break
 		end
 	end
 	return {
@@ -322,15 +363,21 @@ local function highFrequencyScreen(image: Codec.Image): { [string]: number }
 	local powers: { number } = {}
 	local valueAt = luminanceReader(image)
 	local function scan(length: number, sample: (number) -> number)
+		local values: { number } = table.create(length, 0)
+		for index = 0, length - 1 do
+			values[index + 1] = sample(index)
+		end
+		local denom = math.max(length, 1)
 		for _, period in periods do
 			local real, imaginary = 0, 0
+			local step = 2 * math.pi / period
 			for index = 0, length - 1 do
-				local phase = 2 * math.pi * index / period
-				local value = sample(index)
+				local phase = step * index
+				local value = values[index + 1]
 				real += value * math.cos(phase)
 				imaginary += value * math.sin(phase)
 			end
-			table.insert(powers, (real * real + imaginary * imaginary) / math.max(length, 1))
+			table.insert(powers, (real * real + imaginary * imaginary) / denom)
 		end
 	end
 	local rows, columns = math.min(8, height), math.min(8, width)
@@ -360,29 +407,34 @@ end
 
 local function interiorSeams(image: Codec.Image): { [string]: number }
 	local width, height = image.width, image.height
-	local at = luminanceReader(image)
-	local columns: { number } = {}
-	local rows: { number } = {}
+	local grid = lumaGrid(image)
+	local columns: { number } = table.create(math.max(width - 1, 0), 0)
+	local rows: { number } = table.create(math.max(height - 1, 0), 0)
 	local maxColumn, maxColumnX = 0, 0
 	local maxRow, maxRowY = 0, 0
 	for x = 1, width - 1 do
 		local delta = 0
 		for y = 0, height - 1 do
-			delta += math.abs(at(x, y) - at(x - 1, y))
+			local at = (y * width + x) * 8
+			delta += math.abs(buffer.readf64(grid, at) - buffer.readf64(grid, at - 8))
 		end
 		delta /= height
-		table.insert(columns, delta)
+		columns[x] = delta
 		if delta > maxColumn then
 			maxColumn, maxColumnX = delta, x
 		end
 	end
+	local rowBytes = width * 8
 	for y = 1, height - 1 do
 		local delta = 0
+		local rowBase = y * rowBytes
+		local prevBase = rowBase - rowBytes
 		for x = 0, width - 1 do
-			delta += math.abs(at(x, y) - at(x, y - 1))
+			local col = x * 8
+			delta += math.abs(buffer.readf64(grid, rowBase + col) - buffer.readf64(grid, prevBase + col))
 		end
 		delta /= width
-		table.insert(rows, delta)
+		rows[y] = delta
 		if delta > maxRow then
 			maxRow, maxRowY = delta, y
 		end
@@ -447,48 +499,47 @@ local function opacityCensus(
 			haloRatio = 1,
 		}
 	end
-	local opaque, transparent, semi = 0, 0, 0
-	local residue = 0
-	for index = 0, total - 1 do
-		local base = index * 4
-		local opacity = buffer.readu8(pixels, base + 3)
-		if opacity >= limits.opaqueAlpha then
-			opaque += 1
-		elseif opacity <= limits.transparentAlpha then
-			transparent += 1
-			local r = buffer.readu8(pixels, base)
-			local g = buffer.readu8(pixels, base + 1)
-			local b = buffer.readu8(pixels, base + 2)
-			if math.max(r, g, b) - math.min(r, g, b) >= limits.keyResidueSaturation then
-				residue += 1
-			end
-		else
-			semi += 1
-		end
-	end
+	local opaque, transparent, semi, residue = 0, 0, 0, 0
 	local boundarySum, boundaryCount = 0, 0
 	local interiorSum, interiorCount = 0, 0
+	local opaqueAlpha = limits.opaqueAlpha
+	local transparentAlpha = limits.transparentAlpha
+	local keyResidueSat = limits.keyResidueSaturation
+	local stride = width * 4
 	for y = 0, height - 1 do
+		local rowBase = y * stride
+		local yEdge = y == 0 or y == height - 1
 		for x = 0, width - 1 do
-			local base = (y * width + x) * 4
-			if buffer.readu8(pixels, base + 3) < limits.opaqueAlpha then
-				continue
-			end
-			local edge = x == 0 or y == 0 or x == width - 1 or y == height - 1
-			if not edge then
-				edge = buffer.readu8(pixels, base - 4 + 3) < limits.opaqueAlpha
-					or buffer.readu8(pixels, base + 4 + 3) < limits.opaqueAlpha
-					or buffer.readu8(pixels, base - width * 4 + 3) < limits.opaqueAlpha
-					or buffer.readu8(pixels, base + width * 4 + 3) < limits.opaqueAlpha
-			end
-			local value =
-				luma(buffer.readu8(pixels, base), buffer.readu8(pixels, base + 1), buffer.readu8(pixels, base + 2))
-			if edge then
-				boundarySum += value
-				boundaryCount += 1
+			local base = rowBase + x * 4
+			local opacity = buffer.readu8(pixels, base + 3)
+			if opacity >= opaqueAlpha then
+				opaque += 1
+				local edge = yEdge or x == 0 or x == width - 1
+				if not edge then
+					edge = buffer.readu8(pixels, base - 1) < opaqueAlpha
+						or buffer.readu8(pixels, base + 7) < opaqueAlpha
+						or buffer.readu8(pixels, base - stride + 3) < opaqueAlpha
+						or buffer.readu8(pixels, base + stride + 3) < opaqueAlpha
+				end
+				local value =
+					luma(buffer.readu8(pixels, base), buffer.readu8(pixels, base + 1), buffer.readu8(pixels, base + 2))
+				if edge then
+					boundarySum += value
+					boundaryCount += 1
+				else
+					interiorSum += value
+					interiorCount += 1
+				end
+			elseif opacity <= transparentAlpha then
+				transparent += 1
+				local r = buffer.readu8(pixels, base)
+				local g = buffer.readu8(pixels, base + 1)
+				local b = buffer.readu8(pixels, base + 2)
+				if math.max(r, g, b) - math.min(r, g, b) >= keyResidueSat then
+					residue += 1
+				end
 			else
-				interiorSum += value
-				interiorCount += 1
+				semi += 1
 			end
 		end
 	end

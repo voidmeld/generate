@@ -1,18 +1,9 @@
 --!strict
-local crypto = require "@lute/crypto"
 local Generate = require "../src/core"
 local Image = require "../src/image"
 local Test = require "./harness"
+local sha256 = require "./fixtures/sha256"
 local describe, it, expect = Test.describe, Test.it, Test.expect
-
-local function sha256(bytes: string): string
-	local digest = crypto.digest(crypto.hash.sha256, bytes)
-	local pieces: { string } = {}
-	for index = 0, buffer.len(digest) - 1 do
-		table.insert(pieces, string.format("%02x", buffer.readu8(digest, index)))
-	end
-	return table.concat(pieces)
-end
 
 local BOUNDS: Image.MeasureBounds = { minShortSide = 4, maxLongSide = 64 }
 

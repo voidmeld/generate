@@ -1,12 +1,12 @@
 --!strict
 
-local crypto = require "@lute/crypto"
 local fs = require "@std/fs"
 local json = require "@std/json"
 local Generate = require "../src/core"
 local Roblox = require "../src/roblox"
 local Test = require "./harness"
 local memoryFiles = require "./fixtures/memory-files"
+local sha256 = require "./fixtures/sha256"
 local field = require("../src/roblox/wire").field
 
 local describe, it, expect = Test.describe, Test.it, Test.expect
@@ -16,15 +16,6 @@ local Store = Roblox.deliveryStore
 local GROUP: Roblox.DeliveryCreator = { kind = "group", id = "1234567" }
 local ROOT = "records"
 local ABSENT = "the creator's inventory lists no asset made from these bytes"
-
-local function sha256(bytes: string): string
-	local digest = crypto.digest(crypto.hash.sha256, bytes)
-	local pieces: { string } = {}
-	for index = 0, buffer.len(digest) - 1 do
-		table.insert(pieces, string.format("%02x", buffer.readu8(digest, index)))
-	end
-	return table.concat(pieces)
-end
 
 local JSON: Roblox.DeliveryJson = {
 	encode = function(value: unknown): string

@@ -58,9 +58,38 @@ local function sameIds(left: unknown, right: { string }): boolean
 	return count == #right
 end
 
+local function object(value: unknown): { [string]: unknown }?
+	if type(value) ~= "table" then
+		return nil
+	end
+	local out: { [string]: unknown } = {}
+	for key, item in value do
+		if type(key) == "string" then
+			out[key] = item
+		end
+	end
+	return out
+end
+
+local function strings(value: unknown): { string }?
+	if type(value) ~= "table" then
+		return nil
+	end
+	local out: { string } = {}
+	for index, item in value do
+		if type(index) ~= "number" or type(item) ~= "string" then
+			return nil
+		end
+		out[index] = item
+	end
+	return out
+end
+
 return {
 	text = text,
 	numericId = numericId,
 	field = field,
 	sameIds = sameIds,
+	object = object,
+	strings = strings,
 }

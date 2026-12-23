@@ -48,9 +48,12 @@ local TEXT_FIELDS: { string } = {
 	"reason",
 }
 
-local function field(value: unknown, name: string): unknown
-	local item = Wire.field(value, name)
+local function unwrap(item: unknown): unknown
 	return if type(item) == "userdata" then nil else item
+end
+
+local function field(value: unknown, name: string): unknown
+	return unwrap(Wire.field(value, name))
 end
 
 local function encodeKey(key: string): string
@@ -84,20 +87,24 @@ local function textMap(value: unknown): { [string]: string }?
 end
 
 local function restore(value: unknown): (Delivery.Record?, string)
-	local attempt = field(value, "attempt")
+	local obj = Wire.object(value)
+	if obj == nil then
+		return nil, "attempt"
+	end
+	local attempt = unwrap(obj.attempt)
 	if type(attempt) ~= "string" or attempt == "" then
 		return nil, "attempt"
 	end
 	local texts: { [string]: string } = {}
 	for _, name in TEXT_FIELDS do
-		local item = field(value, name)
+		local item = unwrap(obj[name])
 		if type(item) == "string" then
 			texts[name] = item
 		elseif item ~= nil then
 			return nil, name
 		end
 	end
-	local startedAt, byteCount, retries = field(value, "startedAt"), field(value, "byteCount"), field(value, "retries")
+	local startedAt, byteCount, retries = unwrap(obj.startedAt), unwrap(obj.byteCount), unwrap(obj.retries)
 	if startedAt ~= nil and type(startedAt) ~= "number" then
 		return nil, "startedAt"
 	end
@@ -125,7 +132,7 @@ local function restore(value: unknown): (Delivery.Record?, string)
 		byteCount = byteCount,
 		retries = retries,
 	}
-	local verdict = field(value, "verdict")
+	local verdict = unwrap(obj.verdict)
 	if verdict == "approved" then
 		record.verdict = "approved"
 	elseif verdict == "hold" then
@@ -135,7 +142,7 @@ local function restore(value: unknown): (Delivery.Record?, string)
 	elseif verdict ~= nil then
 		return nil, "verdict"
 	end
-	local creator = field(value, "creator")
+	local creator = unwrap(obj.creator)
 	if creator ~= nil then
 		local kind, id = field(creator, "kind"), field(creator, "id")
 		if type(id) ~= "string" or (kind ~= "group" and kind ~= "user") then
@@ -143,7 +150,7 @@ local function restore(value: unknown): (Delivery.Record?, string)
 		end
 		record.creator = { kind = if kind == "group" then "group" else "user", id = id }
 	end
-	local review = field(value, "review")
+	local review = unwrap(obj.review)
 	if review ~= nil then
 		local by, decided, shows = field(review, "by"), field(review, "verdict"), field(review, "shows")
 		local digest = field(review, "sha256")
@@ -155,14 +162,14 @@ local function restore(value: unknown): (Delivery.Record?, string)
 		end
 		record.review = { by = by, verdict = decided, shows = shows, sha256 = digest }
 	end
-	local identity = field(value, "identity")
+	local identity = unwrap(obj.identity)
 	if identity ~= nil then
 		record.identity = textMap(identity)
 		if record.identity == nil then
 			return nil, "identity"
 		end
 	end
-	local provenance = field(value, "provenance")
+	local provenance = unwrap(obj.provenance)
 	if provenance ~= nil then
 		local link, artifactId = textMap(provenance), field(provenance, "artifactId")
 		if link == nil or type(artifactId) ~= "string" then
@@ -181,7 +188,7 @@ local function restore(value: unknown): (Delivery.Record?, string)
 			derivationFingerprint = link.derivationFingerprint,
 		}
 	end
-	local duplicates = field(value, "duplicates")
+	local duplicates = unwrap(obj.duplicates)
 	if duplicates ~= nil then
 		if type(duplicates) ~= "table" then
 			return nil, "duplicates"
@@ -205,7 +212,7 @@ local function restore(value: unknown): (Delivery.Record?, string)
 		end
 		record.duplicates = held
 	end
-	local authority = field(value, "authority")
+	local authority = unwrap(obj.authority)
 	if authority ~= nil then
 		if type(authority) ~= "table" then
 			return nil, "authority"

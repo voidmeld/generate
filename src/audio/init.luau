@@ -156,21 +156,46 @@ local function wav(bytes: string): (Stream?, string)
 	local width = bits // 8
 	local scale = 2 ^ (bits - 1)
 	local limit = if formatTag == WAVE_PCM then (scale - 1) / scale else 1
-	local peak, sum, fullScale = 0, 0, 0
-	for index = 0, frames * channels - 1 do
-		local value = math.abs(read(dataOffset + index * width))
-		if value ~= value or value == math.huge then
-			return nil, ("the WAVE float sample %d is not a finite number"):format(index)
-		end
-		if value > peak then
-			peak = value
-		end
-		if value >= limit then
-			fullScale += 1
-		end
-		sum += value * value
-	end
 	local count = frames * channels
+	local peak, sum, fullScale = 0, 0, 0
+	if formatTag == WAVE_PCM and bits == 16 then
+		local inv = 1 / 32768
+		for index = 0, count - 1 do
+			local value = math.abs(buffer.readi16(data, dataOffset + index * 2)) * inv
+			if value > peak then
+				peak = value
+			end
+			if value >= limit then
+				fullScale += 1
+			end
+			sum += value * value
+		end
+	elseif formatTag == WAVE_PCM then
+		for index = 0, count - 1 do
+			local value = math.abs(read(dataOffset + index * width))
+			if value > peak then
+				peak = value
+			end
+			if value >= limit then
+				fullScale += 1
+			end
+			sum += value * value
+		end
+	else
+		for index = 0, count - 1 do
+			local value = math.abs(read(dataOffset + index * width))
+			if value ~= value or value == math.huge then
+				return nil, ("the WAVE float sample %d is not a finite number"):format(index)
+			end
+			if value > peak then
+				peak = value
+			end
+			if value >= limit then
+				fullScale += 1
+			end
+			sum += value * value
+		end
+	end
 	local rms = if count > 0 then math.sqrt(sum / count) else 0
 	return {
 		format = "wav",
@@ -204,11 +229,9 @@ local MPEG_RATES: { [number]: { number } } = {
 	[0] = { 11025, 12000, 8000 },
 }
 
-type MpegFrame = { length: number, samples: number, sampleRate: number, channels: number, sideInfo: number }
-
-local function mpegFrame(data: buffer, offset: number, size: number): MpegFrame?
+local function mpegFrame(data: buffer, offset: number, size: number): (number?, number, number, number, number)
 	if offset + 4 > size then
-		return nil
+		return nil, 0, 0, 0, 0
 	end
 	local b1, b2, b3, b4 =
 		buffer.readu8(data, offset),
@@ -216,7 +239,7 @@ local function mpegFrame(data: buffer, offset: number, size: number): MpegFrame?
 		buffer.readu8(data, offset + 2),
 		buffer.readu8(data, offset + 3)
 	if b1 ~= 0xFF or bit32.band(b2, 0xE0) ~= 0xE0 then
-		return nil
+		return nil, 0, 0, 0, 0
 	end
 	local version = bit32.band(bit32.rshift(b2, 3), 3)
 	local layerBits = bit32.band(bit32.rshift(b2, 1), 3)
@@ -226,7 +249,7 @@ local function mpegFrame(data: buffer, offset: number, size: number): MpegFrame?
 	local mono = bit32.rshift(b4, 6) == 3
 	local rates = MPEG_RATES[version]
 	if rates == nil or layerBits == 0 or bitrateIndex == 0 or bitrateIndex == 15 or rateIndex == 3 then
-		return nil
+		return nil, 0, 0, 0, 0
 	end
 	local layer = 4 - layerBits
 	local first = version == 3
@@ -240,18 +263,12 @@ local function mpegFrame(data: buffer, offset: number, size: number): MpegFrame?
 		then (12 * bitrate // sampleRate + padding) * 4
 		else samples // 8 * bitrate // sampleRate + padding
 	if length < 4 then
-		return nil
+		return nil, 0, 0, 0, 0
 	end
 	local protected = bit32.band(b2, 1) == 0
 	local sideInfo = (if layer ~= 3 then 0 elseif first then (if mono then 17 else 32) else (if mono then 9 else 17))
 		+ (if protected then 2 else 0)
-	return {
-		length = length,
-		samples = samples,
-		sampleRate = sampleRate,
-		channels = if mono then 1 else 2,
-		sideInfo = sideInfo,
-	}
+	return length, samples, sampleRate, if mono then 1 else 2, sideInfo
 end
 
 local function declaredFrames(bytes: string, data: buffer, start: number, sideInfo: number): (boolean, number?)
@@ -294,29 +311,29 @@ local function mp3(bytes: string): (Stream?, string)
 	local frames, samples, skipped = 0, 0, 0
 	local declared: number? = nil
 	while offset + 4 <= size do
-		local frame = mpegFrame(data, offset, size)
+		local frameLen, frameSamples, frameRate, frameChannels, frameSideInfo = mpegFrame(data, offset, size)
 		local accepted = false
-		if frame and (sampleRate == 0 or frame.sampleRate == sampleRate) then
-			local following = offset + frame.length
-			accepted = following <= size and (following + 4 > size or mpegFrame(data, following, size) ~= nil)
+		if frameLen ~= nil and (sampleRate == 0 or frameRate == sampleRate) then
+			local following = offset + frameLen
+			accepted = following <= size and (following + 4 > size or (mpegFrame(data, following, size)) ~= nil)
 		end
-		if frame == nil or not accepted then
+		if frameLen == nil or not accepted then
 			offset += 1
 			skipped += 1
 			continue
 		end
 		local opening = sampleRate == 0
-		sampleRate, channels = frame.sampleRate, frame.channels
-		offset += frame.length
+		sampleRate, channels = frameRate, frameChannels
+		offset += frameLen
 		if opening then
-			local isHeader, count = declaredFrames(bytes, data, offset - frame.length, frame.sideInfo)
+			local isHeader, count = declaredFrames(bytes, data, offset - frameLen, frameSideInfo)
 			if isHeader then
 				declared = count
 				continue
 			end
 		end
 		frames += 1
-		samples += frame.samples
+		samples += frameSamples
 	end
 	if sampleRate == 0 or frames == 0 then
 		return nil, "the file holds no MPEG audio frame"
@@ -347,8 +364,15 @@ end
 
 local function oggChecksum(data: buffer, first: number, last: number): number
 	local remainder = 0
-	for offset = first, last do
-		local byte = if offset >= first + 22 and offset < first + 26 then 0 else buffer.readu8(data, offset)
+	for offset = first, first + 21 do
+		local byte = buffer.readu8(data, offset)
+		remainder = bit32.bxor(bit32.lshift(remainder, 8), OGG_CRC[bit32.bxor(bit32.rshift(remainder, 24), byte) + 1])
+	end
+	for _ = 1, 4 do
+		remainder = bit32.bxor(bit32.lshift(remainder, 8), OGG_CRC[bit32.rshift(remainder, 24) + 1])
+	end
+	for offset = first + 26, last do
+		local byte = buffer.readu8(data, offset)
 		remainder = bit32.bxor(bit32.lshift(remainder, 8), OGG_CRC[bit32.bxor(bit32.rshift(remainder, 24), byte) + 1])
 	end
 	return remainder

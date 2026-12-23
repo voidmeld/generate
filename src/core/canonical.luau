@@ -41,89 +41,133 @@ local function copy<T>(value: T): T
 	return result
 end
 
-local function fields(value: unknown): { [unknown]: unknown }
-	assert(type(value) == "table")
-	local result: { [unknown]: unknown } = {}
-	for key, nested in value do
-		result[key] = nested
-	end
-	return result
-end
-
 local function stableValue(value: unknown): string
 	local visiting: { [unknown]: boolean } = {}
-	local function encode(current: unknown): string
-		local kind = type(current)
+	local out: { string } = {}
+	local n = 0
+	local function emit(current: unknown)
 		if current == nil then
-			return "null"
+			n += 1
+			out[n] = "null"
+			return
 		elseif type(current) == "boolean" then
-			return tostring(current)
+			n += 1
+			out[n] = if current then "true" else "false"
+			return
 		elseif type(current) == "number" then
-			local number = current
-			if number ~= number or number == math.huge or number == -math.huge then
+			if current ~= current or current == math.huge or current == -math.huge then
 				error("Generate canonical numbers must be finite", 3)
 			end
-			return if number == 0 then "0" else tostring(number)
+			n += 1
+			out[n] = if current == 0 then "0" else tostring(current)
+			return
 		elseif type(current) == "string" then
-			return string.format("%q", current)
+			n += 1
+			out[n] = string.format("%q", current)
+			return
 		elseif type(current) ~= "table" then
-			error("Generate canonical values may contain only data, got " .. kind, 3)
+			error("Generate canonical values may contain only data, got " .. type(current), 3)
 		end
 
-		local object = fields(current)
 		if visiting[current] then
 			error("Generate canonical values may not contain cycles", 3)
 		end
 		visiting[current] = true
 		local array = true
 		local count = 0
-		for key in object do
+		local k = 0
+		local keys: { string }? = nil
+		local named: { [string]: unknown }? = nil
+		local indexed: { [number]: unknown }? = nil
+		for key, nested in current do
 			count += 1
-			if type(key) ~= "number" or key % 1 ~= 0 or key < 1 then
+			if type(key) == "string" then
+				array = false
+				if keys == nil then
+					k = 1
+					keys = { key }
+					named = { [key] = nested }
+				else
+					k += 1
+					keys[k] = key
+					if named ~= nil then
+						named[key] = nested
+					end
+				end
+			elseif array and type(key) == "number" and key % 1 == 0 and key >= 1 then
+				if indexed == nil then
+					indexed = { [key] = nested }
+				else
+					indexed[key] = nested
+				end
+			else
 				array = false
 			end
 		end
 		if array then
-			for index = 1, count do
-				if object[index] == nil then
-					array = false
-					break
+			if count == 0 then
+				n += 1
+				out[n] = "[]"
+				visiting[current] = nil
+				return
+			end
+			if indexed ~= nil then
+				for index = 1, count do
+					if indexed[index] == nil then
+						array = false
+						break
+					end
 				end
 			end
 		end
-		if array then
-			local pieces: { string } = {}
+		if array and indexed ~= nil then
+			n += 1
+			out[n] = "["
 			for index = 1, count do
-				table.insert(pieces, encode(object[index]))
+				if index > 1 then
+					n += 1
+					out[n] = ","
+				end
+				emit(indexed[index])
 			end
+			n += 1
+			out[n] = "]"
 			visiting[current] = nil
-			return "[" .. table.concat(pieces, ",") .. "]"
+			return
 		end
 
-		local keys: { string } = {}
-		for key in object do
-			if type(key) ~= "string" then
-				error("Generate canonical objects require string keys", 3)
-			end
-			table.insert(keys, key)
+		if keys == nil then
+			error("Generate canonical objects require string keys", 3)
 		end
-		table.sort(keys)
-		local pieces: { string } = {}
-		for _, key in keys do
-			table.insert(pieces, string.format("%q", key) .. ":" .. encode(object[key]))
+		if named == nil or k ~= count then
+			error("Generate canonical objects require string keys", 3)
 		end
+		if k > 1 then
+			table.sort(keys)
+		end
+		n += 1
+		out[n] = "{"
+		for index = 1, k do
+			local key = keys[index]
+			n += 1
+			out[n] = string.format(if index > 1 then ",%q:" else "%q:", key)
+			emit(named[key])
+		end
+		n += 1
+		out[n] = "}"
 		visiting[current] = nil
-		return "{" .. table.concat(pieces, ",") .. "}"
 	end
-	return encode(value)
+	emit(value)
+	return table.concat(out)
 end
 
 local function fingerprint(value: unknown): string
 	local bytes = stableValue(value)
-
+	local buf = buffer.fromstring(bytes)
+	local len = #bytes
 	local first, second, third, fourth = 2166136261, 2246822519, 3266489917, 668265263
-	for index = 1, #bytes do
-		local byte = assert((string.byte(bytes, index)))
+	for index = 0, len - 1 do
+		local byte = buffer.readu8(buf, index)
 		first = (first * 65599 + byte + 1) % 4294967296
 		second = (second * 131071 + byte + 2) % 4294967296
 		third = (third * 524287 + byte + 3) % 4294967296

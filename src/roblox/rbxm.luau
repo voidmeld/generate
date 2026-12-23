@@ -98,13 +98,13 @@ local function namesAsset(property: string): boolean
 	return CONTENT_PROPERTY_NAMES[property] == true or References.property(property)
 end
 
-local function decompressLz4(source: buffer, outLength: number): buffer
+local function decompressLz4Range(source: buffer, startOffset: number, sourceLength: number, outLength: number): buffer
 	local out = buffer.create(outLength)
-	local sourceLength = buffer.len(source)
-	local read = 0
+	local limit = startOffset + sourceLength
+	local read = startOffset
 	local written = 0
 	while written < outLength do
-		if read >= sourceLength then
+		if read >= limit then
 			error "rbxm: truncated lz4 block"
 		end
 		local token = buffer.readu8(source, read)
@@ -145,12 +145,20 @@ local function decompressLz4(source: buffer, outLength: number): buffer
 			end
 		end
 		local from = written - offset
-		for index = 0, matchLength - 1 do
-			buffer.writeu8(out, written + index, buffer.readu8(out, from + index))
+		if offset >= matchLength then
+			buffer.copy(out, written, out, from, matchLength)
+		else
+			for index = 0, matchLength - 1 do
+				buffer.writeu8(out, written + index, buffer.readu8(out, from + index))
+			end
 		end
 		written += matchLength
 	end
 	return out
+end
+
+local function decompressLz4(source: buffer, outLength: number): buffer
+	return decompressLz4Range(source, 0, buffer.len(source), outLength)
 end
 
 type Cursor = { data: buffer, at: number }
@@ -250,9 +258,7 @@ local function chunks(bytes: string): { Chunk }
 		elseif buffer.readstring(data, at, 4) == ZSTD_MAGIC then
 			error("rbxm: zstd-compressed chunk " .. name .. " is unsupported")
 		else
-			local slice = buffer.create(compressedLength)
-			buffer.copy(slice, 0, data, at, compressedLength)
-			payload = decompressLz4(slice, uncompressedLength)
+			payload = decompressLz4Range(data, at, compressedLength, uncompressedLength)
 		end
 		at += stored
 		table.insert(out, { name = name, payload = payload })
@@ -362,7 +368,7 @@ local function read(bytes: string): Document
 		kind: "content" | "shared" | "string",
 		uri: string
 	)
-		local key = table.concat({ tostring(assetId), className, property, kind }, "\0")
+		local key = `{assetId}\0{className}\0{property}\0{kind}`
 		if seenReference[key] then
 			return
 		end

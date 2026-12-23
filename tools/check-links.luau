@@ -54,10 +54,7 @@ local function decodeFragment(fragment: string): string
 end
 
 local function slug(text: string): string
-	text = string.lower(text)
-	text = string.gsub(text, "<[^>]*>", "")
-	text = string.gsub(text, "[`*_~]", "")
-	text = string.gsub(text, "[^%w%s%-_]", "")
+	text = string.gsub(string.gsub(string.gsub(string.lower(text), "<[^>]*>", ""), "[`*_~]", ""), "[^%w%s%-_]", "")
 	return (string.gsub(text, "%s", "-"))
 end
 

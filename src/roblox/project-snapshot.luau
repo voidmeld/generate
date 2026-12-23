@@ -131,13 +131,15 @@ local function capture(project: string, extra: { string }, root: string?, host: 
 		while folder ~= nil do
 			local own = folder .. "/default.project.json"
 			if result.files[own] ~= nil or result.files[own .. "c"] ~= nil then
-				for mount in reached do
-					if
-						(#mount > #folder or whole[folder])
-						and string.sub(path .. "/", 1, #mount + 1) == mount .. "/"
-					then
+				local anc: string? = path
+				while anc ~= nil and #anc >= #folder do
+					if reached[anc] and (#anc > #folder or whole[folder]) then
 						return false
 					end
+					if #anc == #folder then
+						break
+					end
+					anc = string.match(anc, "^(.*)/[^/]*$")
 				end
 				return true
 			end
