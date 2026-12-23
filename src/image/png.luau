@@ -7,34 +7,40 @@ export type Rgba = Codec.Rgba
 export type Image = Codec.Image
 export type Decoded = Codec.Decoded
 
-local function be32(n: number): string
-	return string.pack(">I4", n)
-end
-
 local function unpackNumber(format: string, bytes: string, position: number): number
 	local value = string.unpack(format, bytes, position)
 	assert(type(value) == "number", "PNG integer format returned a non-number")
 	return value
 end
 
-local function chunk(kind: string, payload: string): string
-	local body = kind .. payload
-	return be32(#payload) .. body .. be32(PngFile.crc32(buffer.fromstring(body), 0, #body))
+local function chunk(kind: string, size: number, fill: (body: buffer) -> ()?): string
+	local body = buffer.create(size + 12)
+	buffer.writeu32(body, 0, bit32.byteswap(size))
+	buffer.writestring(body, 4, kind)
+	if fill then
+		fill(body)
+	end
+	buffer.writeu32(body, size + 8, bit32.byteswap(PngFile.crc32(body, 4, size + 4)))
+	return buffer.tostring(body)
 end
 
 local function zlibStored(raw: buffer): string
 	local n = buffer.len(raw)
-	local out: { string } = { "\x78\x01" }
-	local pos = 0
-	repeat
-		local take = math.min(65535, n - pos)
-		local final = if pos + take >= n then 1 else 0
-		out[#out + 1] = string.pack("<BI2I2", final, take, bit32.band(bit32.bnot(take), 0xFFFF))
-		out[#out + 1] = buffer.readstring(raw, pos, take)
-		pos += take
-	until pos >= n
-	out[#out + 1] = be32(PngFile.adler32(raw))
-	return table.concat(out)
+	local blocks = math.max(1, math.ceil(n / 65535))
+	return chunk("IDAT", n + blocks * 5 + 6, function(body: buffer)
+		buffer.writeu16(body, 8, 0x0178)
+		local at, pos = 10, 0
+		for block = 1, blocks do
+			local take = math.min(65535, n - pos)
+			buffer.writeu8(body, at, if block == blocks then 1 else 0)
+			buffer.writeu16(body, at + 1, take)
+			buffer.writeu16(body, at + 3, bit32.band(bit32.bnot(take), 0xFFFF))
+			buffer.copy(body, at + 5, raw, pos, take)
+			at += take + 5
+			pos += take
+		end
+		buffer.writeu32(body, at, bit32.byteswap(PngFile.adler32(raw)))
+	end)
 end
 
 local function encodeRgba(width: number, height: number, pixel: (x: number, y: number) -> Rgba): string
@@ -51,8 +57,10 @@ local function encodeRgba(width: number, height: number, pixel: (x: number, y: n
 			buffer.writeu8(raw, at + 3, c.a)
 		end
 	end
-	local ihdr = string.pack(">I4I4BBBBB", width, height, 8, 6, 0, 0, 0)
-	return PngFile.SIGNATURE .. chunk("IHDR", ihdr) .. chunk("IDAT", zlibStored(raw)) .. chunk("IEND", "")
+	local ihdr = chunk("IHDR", 13, function(body: buffer)
+		buffer.writestring(body, 8, string.pack(">I4I4BBBBB", width, height, 8, 6, 0, 0, 0))
+	end)
+	return PngFile.SIGNATURE .. ihdr .. zlibStored(raw) .. chunk("IEND", 0)
 end
 
 local MAX_BITS = 15
@@ -430,32 +438,29 @@ local function unfilter(raw: buffer, width: number, height: number, channels: nu
 		offset += 1
 		local rowStart = y * stride
 		local priorStart = rowStart - stride
+		local lead = math.min(channels, stride)
+		if y == 0 and (filter == 2 or filter == 4) then
+			filter = if filter == 2 then 0 else 1
+		end
 		if filter == 0 then
 			buffer.copy(pixels, rowStart, raw, offset, stride)
 		elseif filter == 1 then
-			for index = 0, stride - 1 do
-				local left = if index >= channels then buffer.readu8(pixels, rowStart + index - channels) else 0
+			buffer.copy(pixels, rowStart, raw, offset, lead)
+			for index = lead, stride - 1 do
+				local left = buffer.readu8(pixels, rowStart + index - channels)
 				buffer.writeu8(pixels, rowStart + index, (buffer.readu8(raw, offset + index) + left) % 256)
 			end
-		elseif filter == 2 then
-			for index = 0, stride - 1 do
-				local up = if y > 0 then buffer.readu8(pixels, priorStart + index) else 0
+		elseif filter == 2 or filter == 4 then
+			local upTo = if filter == 2 then stride else lead
+			for index = 0, upTo - 1 do
+				local up = buffer.readu8(pixels, priorStart + index)
 				buffer.writeu8(pixels, rowStart + index, (buffer.readu8(raw, offset + index) + up) % 256)
 			end
-		elseif filter == 3 then
-			for index = 0, stride - 1 do
-				local left = if index >= channels then buffer.readu8(pixels, rowStart + index - channels) else 0
-				local up = if y > 0 then buffer.readu8(pixels, priorStart + index) else 0
-				buffer.writeu8(pixels, rowStart + index, (buffer.readu8(raw, offset + index) + (left + up) // 2) % 256)
-			end
-		elseif filter == 4 then
-			for index = 0, stride - 1 do
+			for index = upTo, stride - 1 do
 				local x = buffer.readu8(raw, offset + index)
-				local left = if index >= channels then buffer.readu8(pixels, rowStart + index - channels) else 0
-				local up = if y > 0 then buffer.readu8(pixels, priorStart + index) else 0
-				local corner = if y > 0 and index >= channels
-					then buffer.readu8(pixels, priorStart + index - channels)
-					else 0
+				local left = buffer.readu8(pixels, rowStart + index - channels)
+				local up = buffer.readu8(pixels, priorStart + index)
+				local corner = buffer.readu8(pixels, priorStart + index - channels)
 				local predicted = left + up - corner
 				local toLeft = math.abs(predicted - left)
 				local toUp = math.abs(predicted - up)
@@ -465,6 +470,12 @@ local function unfilter(raw: buffer, width: number, height: number, channels: nu
 					elseif toUp <= toCorner then x + up
 					else x + corner
 				buffer.writeu8(pixels, rowStart + index, value % 256)
+			end
+		elseif filter == 3 then
+			for index = 0, stride - 1 do
+				local left = if index >= channels then buffer.readu8(pixels, rowStart + index - channels) else 0
+				local up = if y > 0 then buffer.readu8(pixels, priorStart + index) else 0
+				buffer.writeu8(pixels, rowStart + index, (buffer.readu8(raw, offset + index) + (left + up) // 2) % 256)
 			end
 		else
 			return refuse(("row %d carries filter type %d, which PNG does not define"):format(y, filter))

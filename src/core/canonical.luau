@@ -41,7 +41,7 @@ local function copy<T>(value: T): T
 	return result
 end
 
-local function stableValue(value: unknown): string
+local function parts(value: unknown, level: number): ({ string }, number)
 	local visiting: { [unknown]: boolean } = {}
 	local out: { string } = {}
 	local n = 0
@@ -56,7 +56,7 @@ local function stableValue(value: unknown): string
 			return
 		elseif type(current) == "number" then
 			if current ~= current or current == math.huge or current == -math.huge then
-				error("Generate canonical numbers must be finite", 3)
+				error("Generate canonical numbers must be finite", level)
 			end
 			n += 1
 			out[n] = if current == 0 then "0" else tostring(current)
@@ -66,11 +66,11 @@ local function stableValue(value: unknown): string
 			out[n] = string.format("%q", current)
 			return
 		elseif type(current) ~= "table" then
-			error("Generate canonical values may contain only data, got " .. type(current), 3)
+			error("Generate canonical values may contain only data, got " .. type(current), level)
 		end
 
 		if visiting[current] then
-			error("Generate canonical values may not contain cycles", 3)
+			error("Generate canonical values may not contain cycles", level)
 		end
 		visiting[current] = true
 		local array = true
@@ -137,10 +137,10 @@ local function stableValue(value: unknown): string
 		end
 
 		if keys == nil then
-			error("Generate canonical objects require string keys", 3)
+			error("Generate canonical objects require string keys", level)
 		end
 		if named == nil or k ~= count then
-			error("Generate canonical objects require string keys", 3)
+			error("Generate canonical objects require string keys", level)
 		end
 		if k > 1 then
 			table.sort(keys)
@@ -158,20 +158,25 @@ local function stableValue(value: unknown): string
 		visiting[current] = nil
 	end
 	emit(value)
-	return table.concat(out)
+	return out, n
+end
+
+local function stableValue(value: unknown): string
+	return table.concat((parts(value, 4)))
 end
 
 local function fingerprint(value: unknown): string
-	local bytes = stableValue(value)
-	local buf = buffer.fromstring(bytes)
-	local len = #bytes
+	local out, n = parts(value, 3)
 	local first, second, third, fourth = 2166136261, 2246822519, 3266489917, 668265263
-	for index = 0, len - 1 do
-		local byte = buffer.readu8(buf, index)
-		first = (first * 65599 + byte + 1) % 4294967296
-		second = (second * 131071 + byte + 2) % 4294967296
-		third = (third * 524287 + byte + 3) % 4294967296
-		fourth = (fourth * 1048573 + byte + 4) % 4294967296
+	for part = 1, n do
+		local text = out[part]
+		for index = 1, #text do
+			local byte = string.byte(text, index)
+			first = (first * 65599 + byte + 1) % 4294967296
+			second = (second * 131071 + byte + 2) % 4294967296
+			third = (third * 524287 + byte + 3) % 4294967296
+			fourth = (fourth * 1048573 + byte + 4) % 4294967296
+		end
 	end
 	return string.format("gen-fp2-%08x%08x%08x%08x", first, second, third, fourth)
 end

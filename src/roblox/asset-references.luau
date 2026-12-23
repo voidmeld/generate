@@ -1001,7 +1001,8 @@ local function read(path: string, source: string, rules: Rules?): ({ Reference }
 	local extension = extensionOf(path)
 	local isField = if rules ~= nil and rules.field ~= nil then rules.field else contentField
 	local found: { Found } = {}
-	if not holdsAssetText(string.lower(source), rules) then
+	local lowered = string.lower(source)
+	if not holdsAssetText(lowered, rules) then
 		return references, computed, diagnostics
 	end
 
@@ -1050,7 +1051,7 @@ local function read(path: string, source: string, rules: Rules?): ({ Reference }
 				end
 			end
 		end
-		local lowerText = string.lower(text)
+		local lowerText = if text == source then lowered else string.lower(text)
 		addresses(text, syntax, add, lowerText)
 		fields(text, syntax, within, rules, add, lowerText)
 		semantics(text, syntax, add)

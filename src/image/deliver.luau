@@ -113,20 +113,40 @@ local function axisWeights(srcSize: number, dstSize: number): ({ { Contribution 
 	return weights, "lanczos3"
 end
 
+local function flatten(weights: { { Contribution } }): ({ number }, { number }, { number })
+	local starts: { number }, indices: { number }, factors: { number } = {}, {}, {}
+	local count = 0
+	for slot, contributions in weights do
+		starts[slot] = count + 1
+		for _, contribution in contributions do
+			count += 1
+			indices[count] = contribution.index
+			factors[count] = contribution.weight
+		end
+	end
+	starts[#weights + 1] = count + 1
+	return starts, indices, factors
+end
+
 local function resize(image: Codec.Image, dstWidth: number, dstHeight: number): (Codec.Image, string, string)
 	local srcWidth, srcHeight = image.width, image.height
 	local columnWeights, widthFilter = axisWeights(srcWidth, dstWidth)
 	local rowWeights, heightFilter = axisWeights(srcHeight, dstHeight)
+	local columnStarts, columns, columnFactors = flatten(columnWeights)
+	local rowStarts, rows, rowFactors = flatten(rowWeights)
+	local source = image.pixels
 	local horizontal = table.create(dstWidth * srcHeight * 4, 0)
 	for y = 0, srcHeight - 1 do
+		local rowBase = y * srcWidth
 		for outX = 0, dstWidth - 1 do
 			local r, g, b, a = 0, 0, 0, 0
-			for _, contribution in columnWeights[outX + 1] do
-				local base = (y * srcWidth + contribution.index) * 4
-				r += buffer.readu8(image.pixels, base) * contribution.weight
-				g += buffer.readu8(image.pixels, base + 1) * contribution.weight
-				b += buffer.readu8(image.pixels, base + 2) * contribution.weight
-				a += buffer.readu8(image.pixels, base + 3) * contribution.weight
+			for slot = columnStarts[outX + 1], columnStarts[outX + 2] - 1 do
+				local base = (rowBase + columns[slot]) * 4
+				local weight = columnFactors[slot]
+				r += buffer.readu8(source, base) * weight
+				g += buffer.readu8(source, base + 1) * weight
+				b += buffer.readu8(source, base + 2) * weight
+				a += buffer.readu8(source, base + 3) * weight
 			end
 			local out = (y * dstWidth + outX) * 4
 			horizontal[out + 1] = r
@@ -137,14 +157,16 @@ local function resize(image: Codec.Image, dstWidth: number, dstHeight: number): 
 	end
 	local pixels = buffer.create(dstWidth * dstHeight * 4)
 	for outY = 0, dstHeight - 1 do
+		local first, stop = rowStarts[outY + 1], rowStarts[outY + 2] - 1
 		for outX = 0, dstWidth - 1 do
 			local r, g, b, a = 0, 0, 0, 0
-			for _, contribution in rowWeights[outY + 1] do
-				local base = (contribution.index * dstWidth + outX) * 4
-				r += horizontal[base + 1] * contribution.weight
-				g += horizontal[base + 2] * contribution.weight
-				b += horizontal[base + 3] * contribution.weight
-				a += horizontal[base + 4] * contribution.weight
+			for slot = first, stop do
+				local base = (rows[slot] * dstWidth + outX) * 4
+				local weight = rowFactors[slot]
+				r += horizontal[base + 1] * weight
+				g += horizontal[base + 2] * weight
+				b += horizontal[base + 3] * weight
+				a += horizontal[base + 4] * weight
 			end
 			local out = (outY * dstWidth + outX) * 4
 			buffer.writeu8(pixels, out, math.clamp(math.floor(r + 0.5), 0, 255))

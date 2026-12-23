@@ -3,21 +3,37 @@
 export type Chunk = { kind: string, first: number, length: number }
 
 local SIGNATURE = "\137PNG\r\n\26\n"
-local CRC_TABLE: { number } = table.create(256, 0)
+local T0, T1, T2, T3 = table.create(256, 0), table.create(256, 0), table.create(256, 0), table.create(256, 0)
 for value = 0, 255 do
 	local remainder = value
 	for _ = 1, 8 do
 		local shifted = bit32.rshift(remainder, 1)
 		remainder = if remainder % 2 == 1 then bit32.bxor(0xEDB88320, shifted) else shifted
 	end
-	CRC_TABLE[value + 1] = remainder
+	T0[value + 1] = remainder
+end
+for index = 1, 256 do
+	T1[index] = bit32.bxor(bit32.rshift(T0[index], 8), T0[bit32.band(T0[index], 0xFF) + 1])
+	T2[index] = bit32.bxor(bit32.rshift(T1[index], 8), T0[bit32.band(T1[index], 0xFF) + 1])
+	T3[index] = bit32.bxor(bit32.rshift(T2[index], 8), T0[bit32.band(T2[index], 0xFF) + 1])
 end
 
 local function crc32(data: buffer, first: number, count: number): number
 	local remainder = 0xFFFFFFFF
-	for offset = first, first + count - 1 do
-		local index = bit32.band(bit32.bxor(remainder, buffer.readu8(data, offset)), 0xFF)
-		remainder = bit32.bxor(CRC_TABLE[index + 1], bit32.rshift(remainder, 8))
+	local offset, stop = first, first + count
+	while offset + 4 <= stop do
+		remainder = bit32.bxor(remainder, buffer.readu32(data, offset))
+		remainder = bit32.bxor(
+			T3[bit32.band(remainder, 0xFF) + 1],
+			T2[bit32.band(bit32.rshift(remainder, 8), 0xFF) + 1],
+			T1[bit32.band(bit32.rshift(remainder, 16), 0xFF) + 1],
+			T0[bit32.rshift(remainder, 24) + 1]
+		)
+		offset += 4
+	end
+	for tail = offset, stop - 1 do
+		local index = bit32.band(bit32.bxor(remainder, buffer.readu8(data, tail)), 0xFF)
+		remainder = bit32.bxor(T0[index + 1], bit32.rshift(remainder, 8))
 	end
 	return bit32.bxor(remainder, 0xFFFFFFFF)
 end
