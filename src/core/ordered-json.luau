@@ -1,14 +1,21 @@
 --!strict
+local ESCAPES: { [string]: string } = {
+	["\\"] = "\\\\",
+	['"'] = '\\"',
+	["\n"] = "\\n",
+	["\r"] = "\\r",
+	["\t"] = "\\t",
+}
+
 local function escapeJson(value: string): string
-	local out = string.gsub(value, "\\", "\\\\")
-	out = string.gsub(out, '"', '\\"')
-	out = string.gsub(out, "\n", "\\n")
-	out = string.gsub(out, "\r", "\\r")
-	out = string.gsub(out, "\t", "\\t")
-	out = string.gsub(out, "%c", function(character: string): string
-		return string.format("\\u%04x", string.byte(character))
-	end)
-	return out
+	if string.find(value, '[\\"\n\r\t%c]') == nil then
+		return value
+	end
+	return (
+		string.gsub(value, '[\\"\n\r\t%c]', function(character: string): string
+			return ESCAPES[character] or string.format("\\u%04x", string.byte(character))
+		end)
+	)
 end
 
 local function jstring(value: string): string

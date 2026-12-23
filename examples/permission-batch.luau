@@ -20,18 +20,8 @@ local function encode(value: unknown): string
 	return Generate.orderedJson.value(value)
 end
 
-local function object(value: unknown): { [string]: unknown }?
-	if type(value) ~= "table" then
-		return nil
-	end
-	local out: { [string]: unknown } = {}
-	for key, item in value do
-		if type(key) == "string" then
-			out[key] = item
-		end
-	end
-	return out
-end
+local Wire = require "../src/roblox/wire"
+local object = Wire.object
 
 local UNIVERSE = 4242
 local CONTRACT = "example.grants.v1"

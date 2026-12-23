@@ -62,26 +62,29 @@ local function u32(bytes: string, at: number): number
 	return a + b * 0x100 + c * 0x10000 + d * 0x1000000
 end
 
-local function read(bytes: string, decode: Decode): Result
+local function parseHeader(bytes: string, decode: Decode): (Object?, number, string)
 	if #bytes < 20 or u32(bytes, 1) ~= MAGIC then
-		return { ok = false, reason = "not a binary glTF file" }
+		return nil, 0, "not a binary glTF file"
 	end
 	if u32(bytes, 5) ~= 2 then
-		return { ok = false, reason = "only glTF version 2 is supported" }
+		return nil, 0, "only glTF version 2 is supported"
 	end
-	local declared = u32(bytes, 9)
-	if declared ~= #bytes then
-		return { ok = false, reason = "the declared length does not match the bytes" }
+	if u32(bytes, 9) ~= #bytes then
+		return nil, 0, "the declared length does not match the bytes"
 	end
 	local chunkLength = u32(bytes, 13)
 	if u32(bytes, 17) ~= JSON_CHUNK or 20 + chunkLength > #bytes then
-		return { ok = false, reason = "the first chunk is not the JSON chunk" }
+		return nil, 0, "the first chunk is not the JSON chunk"
 	end
 	local ok, decoded = pcall(decode, string.sub(bytes, 21, 20 + chunkLength))
 	local document = if ok then object(decoded) else nil
 	if not document then
-		return { ok = false, reason = "the JSON chunk does not decode to an object" }
+		return nil, 0, "the JSON chunk does not decode to an object"
 	end
+	return document, chunkLength, ""
+end
+
+local function readDocument(document: Object): Result
 	local accessors = list(document.accessors)
 	local materials: { Material } = {}
 	for index, raw in list(document.materials) do
@@ -165,19 +168,29 @@ local function read(bytes: string, decode: Decode): Result
 	}
 end
 
+local function read(bytes: string, decode: Decode): Result
+	local document, _, reason = parseHeader(bytes, decode)
+	if not document then
+		return { ok = false, reason = reason }
+	end
+	return readDocument(document)
+end
+
 export type Geometry = { material: string?, color: { number }?, positions: { number }, indices: { number } }
 export type GeometryResult = { ok: true, primitives: { Geometry } } | { ok: false, reason: string }
 
 local COMPONENTS: { [string]: number } = { SCALAR = 1, VEC2 = 2, VEC3 = 3, VEC4 = 4 }
-local FORMATS: { [number]: { format: string, size: number } } = {
-	[5121] = { format = "<I1", size = 1 },
-	[5123] = { format = "<I2", size = 2 },
-	[5125] = { format = "<I4", size = 4 },
-	[5126] = { format = "<f", size = 4 },
-}
+local COMPONENT_SIZES: { [number]: number } = { [5121] = 1, [5123] = 2, [5125] = 4, [5126] = 4 }
 
-local function numbers(bin: string, document: Object, accessorIndex: number, expected: string): { number }?
-	local accessor = object(list(document.accessors)[accessorIndex + 1])
+local function numbers(
+	bin: buffer,
+	binLen: number,
+	accessors: { unknown },
+	bufferViews: { unknown },
+	accessorIndex: number,
+	expected: string
+): { number }?
+	local accessor = object(accessors[accessorIndex + 1])
 	if not accessor or accessor.type ~= expected then
 		return nil
 	end
@@ -185,10 +198,10 @@ local function numbers(bin: string, document: Object, accessorIndex: number, exp
 	if type(viewIndex) ~= "number" or type(count) ~= "number" or type(componentType) ~= "number" then
 		return nil
 	end
-	local view = object(list(document.bufferViews)[viewIndex + 1])
-	local format = FORMATS[componentType]
+	local view = object(bufferViews[viewIndex + 1])
+	local size = COMPONENT_SIZES[componentType]
 	local width = COMPONENTS[expected]
-	if not view or not format or not width then
+	if not view or not size or not width then
 		return nil
 	end
 	local viewOffset = view.byteOffset
@@ -196,37 +209,49 @@ local function numbers(bin: string, document: Object, accessorIndex: number, exp
 	local stride = view.byteStride
 	local start = (if type(viewOffset) == "number" then viewOffset else 0)
 		+ (if type(accessorOffset) == "number" then accessorOffset else 0)
-	local step = if type(stride) == "number" and stride > 0 then stride else format.size * width
-	local out: { number } = {}
+	local step = if type(stride) == "number" and stride > 0 then stride else size * width
+	if count > 0 and start + (count - 1) * step + width * size > binLen then
+		return nil
+	end
+	local out: { number } = table.create(count * width, 0)
+	local n = 0
 	for item = 0, count - 1 do
+		local base = start + item * step
 		for component = 0, width - 1 do
-			local at = start + item * step + component * format.size + 1
-			if at + format.size - 1 > #bin then
-				return nil
+			local at = base + component * size
+			n += 1
+			if componentType == 5126 then
+				out[n] = buffer.readf32(bin, at)
+			elseif componentType == 5123 then
+				out[n] = buffer.readu16(bin, at)
+			elseif componentType == 5125 then
+				out[n] = buffer.readu32(bin, at)
+			else
+				out[n] = buffer.readu8(bin, at)
 			end
-			local value = string.unpack(format.format, bin, at)
-			if type(value) ~= "number" then
-				return nil
-			end
-			table.insert(out, value)
 		end
 	end
 	return out
 end
 
 local function geometry(bytes: string, decode: Decode): GeometryResult
-	local measured = read(bytes, decode)
+	local document, chunkLength, reason = parseHeader(bytes, decode)
+	if not document then
+		return { ok = false, reason = reason }
+	end
+	local measured = readDocument(document)
 	if not measured.ok then
 		return { ok = false, reason = measured.reason }
 	end
-	local chunkLength = u32(bytes, 13)
 	local binStart = 21 + chunkLength
 	if binStart + 8 > #bytes + 1 then
 		return { ok = false, reason = "the file has no binary chunk" }
 	end
 	local binLength = u32(bytes, binStart)
-	local bin = string.sub(bytes, binStart + 8, binStart + 7 + binLength)
-	local document = assert(object(decode(string.sub(bytes, 21, 20 + chunkLength))))
+	local bin = buffer.fromstring(string.sub(bytes, binStart + 8, binStart + 7 + binLength))
+	local binLen = buffer.len(bin)
+	local accessors = list(document.accessors)
+	local bufferViews = list(document.bufferViews)
 	local materials = measured.reading.materials
 	local out: { Geometry } = {}
 	for _, rawMesh in list(document.meshes) do
@@ -236,7 +261,7 @@ local function geometry(bytes: string, decode: Decode): GeometryResult
 			local attributes = record(primitive.attributes)
 			local positionIndex = attributes.POSITION
 			local positions = if type(positionIndex) == "number"
-				then numbers(bin, document, positionIndex, "VEC3")
+				then numbers(bin, binLen, accessors, bufferViews, positionIndex, "VEC3")
 				else nil
 			if not positions then
 				return { ok = false, reason = "a primitive has positions that cannot be read" }
@@ -244,15 +269,16 @@ local function geometry(bytes: string, decode: Decode): GeometryResult
 			local indices: { number }
 			local indexed = primitive.indices
 			if type(indexed) == "number" then
-				local read = numbers(bin, document, indexed, "SCALAR")
-				if not read then
+				local readIndices = numbers(bin, binLen, accessors, bufferViews, indexed, "SCALAR")
+				if not readIndices then
 					return { ok = false, reason = "a primitive has indices that cannot be read" }
 				end
-				indices = read
+				indices = readIndices
 			else
-				indices = {}
-				for index = 0, #positions // 3 - 1 do
-					table.insert(indices, index)
+				local vCount = #positions // 3
+				indices = table.create(vCount, 0)
+				for index = 0, vCount - 1 do
+					indices[index + 1] = index
 				end
 			end
 			local materialIndex = primitive.material

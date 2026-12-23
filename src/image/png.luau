@@ -22,32 +22,35 @@ local function chunk(kind: string, payload: string): string
 	return be32(#payload) .. body .. be32(PngFile.crc32(buffer.fromstring(body), 0, #body))
 end
 
-local function zlibStored(raw: string): string
-	local out = { "\x78\x01" }
-	local pos, n = 1, #raw
+local function zlibStored(raw: buffer): string
+	local n = buffer.len(raw)
+	local out: { string } = { "\x78\x01" }
+	local pos = 0
 	repeat
-		local take = math.min(65535, n - pos + 1)
-		local final = if pos + take > n then 1 else 0
+		local take = math.min(65535, n - pos)
+		local final = if pos + take >= n then 1 else 0
 		out[#out + 1] = string.pack("<BI2I2", final, take, bit32.band(bit32.bnot(take), 0xFFFF))
-		out[#out + 1] = string.sub(raw, pos, pos + take - 1)
+		out[#out + 1] = buffer.readstring(raw, pos, take)
 		pos += take
-	until pos > n
-	out[#out + 1] = be32(PngFile.adler32(buffer.fromstring(raw)))
+	until pos >= n
+	out[#out + 1] = be32(PngFile.adler32(raw))
 	return table.concat(out)
 end
 
 local function encodeRgba(width: number, height: number, pixel: (x: number, y: number) -> Rgba): string
-	local rows = table.create(height)
+	local rowBytes = width * 4 + 1
+	local raw = buffer.create(height * rowBytes)
 	for y = 0, height - 1 do
-		local row = table.create(width * 4 + 1)
-		row[1] = "\0"
+		local base = y * rowBytes + 1
 		for x = 0, width - 1 do
 			local c = pixel(x, y)
-			row[#row + 1] = string.char(c.r, c.g, c.b, c.a)
+			local at = base + x * 4
+			buffer.writeu8(raw, at, c.r)
+			buffer.writeu8(raw, at + 1, c.g)
+			buffer.writeu8(raw, at + 2, c.b)
+			buffer.writeu8(raw, at + 3, c.a)
 		end
-		rows[y + 1] = table.concat(row)
 	end
-	local raw = table.concat(rows)
 	local ihdr = string.pack(">I4I4BBBBB", width, height, 8, 6, 0, 0, 0)
 	return PngFile.SIGNATURE .. chunk("IHDR", ihdr) .. chunk("IDAT", zlibStored(raw)) .. chunk("IEND", "")
 end
@@ -151,12 +154,38 @@ end
 
 export type Inflated = { ok: true, bytes: buffer } | { ok: false, reason: string }
 
+local FIXED_LITERALS: Huffman
+local FIXED_DISTANCES: Huffman
+do
+	local literals: { [number]: number } = {}
+	for symbol = 0, 143 do
+		literals[symbol] = 8
+	end
+	for symbol = 144, 255 do
+		literals[symbol] = 9
+	end
+	for symbol = 256, 279 do
+		literals[symbol] = 7
+	end
+	for symbol = 280, 287 do
+		literals[symbol] = 8
+	end
+	local distances: { [number]: number } = {}
+	for symbol = 0, 29 do
+		distances[symbol] = 5
+	end
+	FIXED_LITERALS = huffman(literals, 288)
+	FIXED_DISTANCES = huffman(distances, 30)
+end
+
 local function inflate(bytes: string, expected: number): Inflated
-	if #bytes < 2 then
+	local total = #bytes
+	if total < 2 then
 		return { ok = false, reason = "the compressed stream is too short to carry a zlib header" }
 	end
-	local cmf = string.byte(bytes, 1)
-	local flg = string.byte(bytes, 2)
+	local input = buffer.fromstring(bytes)
+	local cmf = buffer.readu8(input, 0)
+	local flg = buffer.readu8(input, 1)
 	if cmf % 16 ~= 8 then
 		return { ok = false, reason = "the compressed stream is not zlib deflate" }
 	end
@@ -169,30 +198,39 @@ local function inflate(bytes: string, expected: number): Inflated
 
 	local out = buffer.create(expected)
 	local written = 0
-	local position = 3
+	local position = 2
 	local bitBuffer, bitCount = 0, 0
 
 	local function readBit(): number
 		if bitCount == 0 then
-			if position > #bytes then
+			if position >= total then
 				error("the deflate stream ended inside a code", 0)
 			end
-			bitBuffer = string.byte(bytes, position)
+			bitBuffer = buffer.readu8(input, position)
 			position += 1
 			bitCount = 8
 		end
-		local bit = bitBuffer % 2
-		bitBuffer = (bitBuffer - bit) // 2
+		local bit = bit32.band(bitBuffer, 1)
+		bitBuffer = bit32.rshift(bitBuffer, 1)
 		bitCount -= 1
 		return bit
 	end
 
 	local function readBits(width: number): number
-		local value, weight = 0, 1
-		for _ = 1, width do
-			value += readBit() * weight
-			weight *= 2
+		if width == 0 then
+			return 0
 		end
+		while bitCount < width do
+			if position >= total then
+				error("the deflate stream ended inside a code", 0)
+			end
+			bitBuffer = bit32.bor(bitBuffer, bit32.lshift(buffer.readu8(input, position), bitCount))
+			position += 1
+			bitCount += 8
+		end
+		local value = bit32.band(bitBuffer, bit32.lshift(1, width) - 1)
+		bitBuffer = bit32.rshift(bitBuffer, width)
+		bitCount -= width
 		return value
 	end
 
@@ -206,44 +244,28 @@ local function inflate(bytes: string, expected: number): Inflated
 
 	local function decodeSymbol(table_: Huffman): number
 		local code, first, index = 0, 0, 0
+		local counts, symbols = table_.counts, table_.symbols
 		for length = 1, MAX_BITS do
-			code += readBit()
-			local count = table_.counts[length]
+			if bitCount == 0 then
+				if position >= total then
+					error("the deflate stream ended inside a code", 0)
+				end
+				bitBuffer = buffer.readu8(input, position)
+				position += 1
+				bitCount = 8
+			end
+			code += bit32.band(bitBuffer, 1)
+			bitBuffer = bit32.rshift(bitBuffer, 1)
+			bitCount -= 1
+			local count = counts[length]
 			if code - first < count then
-				return table_.symbols[index + code - first]
+				return symbols[index + code - first]
 			end
 			index += count
 			first = (first + count) * 2
 			code *= 2
 		end
 		error("the deflate stream carries a Huffman code no table decodes", 0)
-	end
-
-	local fixedLiterals: Huffman? = nil
-	local fixedDistances: Huffman? = nil
-	local function fixedTables(): (Huffman, Huffman)
-		if fixedLiterals == nil then
-			local literals: { [number]: number } = {}
-			for symbol = 0, 143 do
-				literals[symbol] = 8
-			end
-			for symbol = 144, 255 do
-				literals[symbol] = 9
-			end
-			for symbol = 256, 279 do
-				literals[symbol] = 7
-			end
-			for symbol = 280, 287 do
-				literals[symbol] = 8
-			end
-			local distances: { [number]: number } = {}
-			for symbol = 0, 29 do
-				distances[symbol] = 5
-			end
-			fixedLiterals = huffman(literals, 288)
-			fixedDistances = huffman(distances, 30)
-		end
-		return assert(fixedLiterals), assert(fixedDistances)
 	end
 
 	local function dynamicTables(): (Huffman, Huffman)
@@ -308,23 +330,29 @@ local function inflate(bytes: string, expected: number): Inflated
 			local final = readBit()
 			local kind = readBits(2)
 			if kind == 0 then
+				position -= bitCount // 8
+				bitBuffer = 0
 				bitCount = 0
-				if position + 3 > #bytes then
+				if position + 4 > total then
 					error("the deflate stream ended inside a stored block header", 0)
 				end
-				local length = unpackNumber("<I2", bytes, position)
+				local length = buffer.readu16(input, position)
 				position += 4
-				for offset = 0, length - 1 do
-					if position + offset > #bytes then
-						error("the deflate stream ended inside a stored block", 0)
-					end
-					put(string.byte(bytes, position + offset))
+				if position + length > total then
+					error("the deflate stream ended inside a stored block", 0)
 				end
-				position += length
+				if written + length > expected then
+					error("the deflate stream produced more bytes than the image header declares", 0)
+				end
+				if length > 0 then
+					buffer.copy(out, written, input, position, length)
+					written += length
+					position += length
+				end
 			elseif kind == 1 or kind == 2 then
 				local literals, distances
 				if kind == 1 then
-					literals, distances = fixedTables()
+					literals, distances = FIXED_LITERALS, FIXED_DISTANCES
 				else
 					literals, distances = dynamicTables()
 				end
@@ -348,8 +376,17 @@ local function inflate(bytes: string, expected: number): Inflated
 						if distance > written then
 							error("the deflate stream refers behind the start of its own output", 0)
 						end
-						for _ = 1, length do
-							put(buffer.readu8(out, written - distance))
+						if written + length > expected then
+							error("the deflate stream produced more bytes than the image header declares", 0)
+						end
+						if distance >= length then
+							buffer.copy(out, written, out, written - distance, length)
+							written += length
+						else
+							for _ = 1, length do
+								buffer.writeu8(out, written, buffer.readu8(out, written - distance))
+								written += 1
+							end
 						end
 					end
 				end
@@ -361,6 +398,7 @@ local function inflate(bytes: string, expected: number): Inflated
 	if not ok then
 		return { ok = false, reason = tostring(failure) }
 	end
+	position -= bitCount // 8
 	if written ~= expected then
 		return {
 			ok = false,
@@ -370,10 +408,10 @@ local function inflate(bytes: string, expected: number): Inflated
 			),
 		}
 	end
-	if position + 3 > #bytes then
+	if position + 4 > total then
 		return { ok = false, reason = "the zlib stream ends before its checksum" }
 	end
-	if unpackNumber(">I4", bytes, position) ~= PngFile.adler32(out) then
+	if unpackNumber(">I4", bytes, position + 1) ~= PngFile.adler32(out) then
 		return { ok = false, reason = "the image data does not match its zlib checksum" }
 	end
 	return { ok = true, bytes = out }
@@ -392,38 +430,44 @@ local function unfilter(raw: buffer, width: number, height: number, channels: nu
 		offset += 1
 		local rowStart = y * stride
 		local priorStart = rowStart - stride
-		for index = 0, stride - 1 do
-			local x = buffer.readu8(raw, offset + index)
-			local left = if index >= channels then buffer.readu8(pixels, rowStart + index - channels) else 0
-			local up = if y > 0 then buffer.readu8(pixels, priorStart + index) else 0
-			local corner = if y > 0 and index >= channels
-				then buffer.readu8(pixels, priorStart + index - channels)
-				else 0
-			local value: number
-			if filter == 0 then
-				value = x
-			elseif filter == 1 then
-				value = x + left
-			elseif filter == 2 then
-				value = x + up
-			elseif filter == 3 then
-				value = x + (left + up) // 2
-			elseif filter == 4 then
+		if filter == 0 then
+			buffer.copy(pixels, rowStart, raw, offset, stride)
+		elseif filter == 1 then
+			for index = 0, stride - 1 do
+				local left = if index >= channels then buffer.readu8(pixels, rowStart + index - channels) else 0
+				buffer.writeu8(pixels, rowStart + index, (buffer.readu8(raw, offset + index) + left) % 256)
+			end
+		elseif filter == 2 then
+			for index = 0, stride - 1 do
+				local up = if y > 0 then buffer.readu8(pixels, priorStart + index) else 0
+				buffer.writeu8(pixels, rowStart + index, (buffer.readu8(raw, offset + index) + up) % 256)
+			end
+		elseif filter == 3 then
+			for index = 0, stride - 1 do
+				local left = if index >= channels then buffer.readu8(pixels, rowStart + index - channels) else 0
+				local up = if y > 0 then buffer.readu8(pixels, priorStart + index) else 0
+				buffer.writeu8(pixels, rowStart + index, (buffer.readu8(raw, offset + index) + (left + up) // 2) % 256)
+			end
+		elseif filter == 4 then
+			for index = 0, stride - 1 do
+				local x = buffer.readu8(raw, offset + index)
+				local left = if index >= channels then buffer.readu8(pixels, rowStart + index - channels) else 0
+				local up = if y > 0 then buffer.readu8(pixels, priorStart + index) else 0
+				local corner = if y > 0 and index >= channels
+					then buffer.readu8(pixels, priorStart + index - channels)
+					else 0
 				local predicted = left + up - corner
 				local toLeft = math.abs(predicted - left)
 				local toUp = math.abs(predicted - up)
 				local toCorner = math.abs(predicted - corner)
-				if toLeft <= toUp and toLeft <= toCorner then
-					value = x + left
-				elseif toUp <= toCorner then
-					value = x + up
-				else
-					value = x + corner
-				end
-			else
-				return refuse(("row %d carries filter type %d, which PNG does not define"):format(y, filter))
+				local value = if toLeft <= toUp and toLeft <= toCorner
+					then x + left
+					elseif toUp <= toCorner then x + up
+					else x + corner
+				buffer.writeu8(pixels, rowStart + index, value % 256)
 			end
-			buffer.writeu8(pixels, rowStart + index, value % 256)
+		else
+			return refuse(("row %d carries filter type %d, which PNG does not define"):format(y, filter))
 		end
 		offset += stride
 	end

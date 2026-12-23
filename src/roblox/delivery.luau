@@ -326,21 +326,17 @@ local function same(left: unknown, right: unknown): boolean
 	if type(left) ~= "table" or type(right) ~= "table" then
 		return left == right
 	end
+	local rightMap: { [unknown]: unknown } = {}
 	local count = 0
-	for key, value in left do
-		local matched = false
-		for otherKey, other in right do
-			if otherKey == key then
-				matched = same(value, other)
-				break
-			end
-		end
-		if not matched then
-			return false
-		end
+	for otherKey, other in right do
+		rightMap[otherKey] = other
 		count += 1
 	end
-	for _ in right do
+	for key, value in left do
+		local other = rightMap[key]
+		if other == nil or not same(value, other) then
+			return false
+		end
 		count -= 1
 	end
 	return count == 0
@@ -349,16 +345,20 @@ end
 local function redact(text: string, secrets: { [string]: string }?): string
 	if secrets then
 		for _, secret in secrets do
-			if #secret >= 6 then
+			if #secret >= 6 and string.find(text, secret, 1, true) ~= nil then
+				local pieces: { string } = {}
 				local from = 1
 				while true do
 					local first, last = string.find(text, secret, from, true)
 					if first == nil or last == nil then
+						table.insert(pieces, string.sub(text, from))
 						break
 					end
-					text = string.sub(text, 1, first - 1) .. "[redacted]" .. string.sub(text, last + 1)
-					from = first + #"[redacted]"
+					table.insert(pieces, string.sub(text, from, first - 1))
+					table.insert(pieces, "[redacted]")
+					from = last + 1
 				end
+				text = table.concat(pieces)
 			end
 		end
 	end

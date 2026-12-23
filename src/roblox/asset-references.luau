@@ -269,8 +269,8 @@ local function wordBefore(text: string, last: number, class: string): number
 	return first
 end
 
-local function addresses(text: string, syntax: Syntax, add: (Found) -> ())
-	local lower = string.lower(text)
+local function addresses(text: string, syntax: Syntax, add: (Found) -> (), preLower: string?)
+	local lower = preLower or string.lower(text)
 	local literal = syntax == "luau" or syntax == "data"
 	local function record(first: number, pass: number, digits: string, following: number, label: string)
 		local partial = digits == ""
@@ -643,10 +643,17 @@ local function annotation(text: string, from: number): number?
 	end
 end
 
-local function fields(text: string, syntax: Syntax, within: (number) -> boolean, rules: Rules?, add: (Found) -> ())
+local function fields(
+	text: string,
+	syntax: Syntax,
+	within: (number) -> boolean,
+	rules: Rules?,
+	add: (Found) -> (),
+	preLower: string?
+)
 	local custom = if rules then rules.field else nil
 	local isField = custom or contentField
-	local lower = string.lower(text)
+	local lower = preLower or string.lower(text)
 
 	local function read(name: string, start: number, at: number, form: number, strict: boolean, outer: number?)
 		local taken: { string } = {}
@@ -1043,8 +1050,9 @@ local function read(path: string, source: string, rules: Rules?): ({ Reference }
 				end
 			end
 		end
-		addresses(text, syntax, add)
-		fields(text, syntax, within, rules, add)
+		local lowerText = string.lower(text)
+		addresses(text, syntax, add, lowerText)
+		fields(text, syntax, within, rules, add, lowerText)
 		semantics(text, syntax, add)
 	end
 

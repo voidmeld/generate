@@ -27,13 +27,6 @@ export type Deps = { exists: (path: string) -> boolean, read: (path: string) -> 
 
 local MEDIA_TYPE = "image/png"
 
-local function bigEndian(bytes: buffer, offset: number): number
-	return buffer.readu8(bytes, offset) * 16777216
-		+ buffer.readu8(bytes, offset + 1) * 65536
-		+ buffer.readu8(bytes, offset + 2) * 256
-		+ buffer.readu8(bytes, offset + 3)
-end
-
 local function pngDimensions(bytes: string): (number?, number?, string)
 	if #bytes < 24 or string.sub(bytes, 1, 8) ~= PngFile.SIGNATURE then
 		return nil, nil, "the saved file does not carry a PNG signature"
@@ -41,9 +34,8 @@ local function pngDimensions(bytes: string): (number?, number?, string)
 	if string.sub(bytes, 13, 16) ~= "IHDR" then
 		return nil, nil, "the saved PNG does not open with an IHDR chunk"
 	end
-	local header = buffer.fromstring(string.sub(bytes, 17, 24))
-	local width = bigEndian(header, 0)
-	local height = bigEndian(header, 4)
+	local width, height = string.unpack(">I4I4", bytes, 17)
+	assert(type(width) == "number" and type(height) == "number")
 	return width, height, ""
 end
 
@@ -58,7 +50,10 @@ local function measure(config: Config, bytes: string): Outcome
 	end
 	local drawn = false
 	for _, entry in chunks do
-		drawn = drawn or entry.kind == "IDAT"
+		if entry.kind == "IDAT" then
+			drawn = true
+			break
+		end
 	end
 	if not drawn then
 		return { ok = false, diagnostic = "the saved PNG is damaged: it carries no IDAT chunk" }

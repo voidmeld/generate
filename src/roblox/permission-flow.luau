@@ -62,32 +62,8 @@ local COMPLETED = "COMPLETE"
 local UNATTEMPTED = "chunk unattempted"
 local MAX_ATTEMPTS = 20
 
-local function object(value: unknown): { [string]: unknown }?
-	if type(value) ~= "table" then
-		return nil
-	end
-	local out: { [string]: unknown } = {}
-	for key, item in value do
-		if type(key) == "string" then
-			out[key] = item
-		end
-	end
-	return out
-end
-
-local function strings(value: unknown): { string }?
-	if type(value) ~= "table" then
-		return nil
-	end
-	local out: { string } = {}
-	for index, item in value do
-		if type(index) ~= "number" or type(item) ~= "string" then
-			return nil
-		end
-		out[index] = item
-	end
-	return out
-end
+local object = Wire.object
+local strings = Wire.strings
 
 local function grantSet(sha256: (bytes: string) -> string, assetIds: { string }): string
 	return sha256(table.concat(assetIds, "\n"))

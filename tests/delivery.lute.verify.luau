@@ -1,27 +1,18 @@
 --!strict
 
 local fs = require "@std/fs"
-local crypto = require "@lute/crypto"
 local json = require "@std/json"
 local Lute = require "@verify/src/lute"
 
 local Roblox = require "../src/roblox"
 local Test = require "./harness"
+local sha256 = require "./fixtures/sha256"
 local field = require("../src/roblox/wire").field
 
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Delivery = Roblox.delivery
 local resume = require("../src/roblox/delivery").resume
-
-local function sha256(bytes: string): string
-	local digest = crypto.digest(crypto.hash.sha256, bytes)
-	local pieces: { string } = {}
-	for index = 0, buffer.len(digest) - 1 do
-		table.insert(pieces, string.format("%02x", buffer.readu8(digest, index)))
-	end
-	return table.concat(pieces)
-end
 
 local SECRET = "fixture-secret-value"
 local BYTES = "\137PNG\r\n\26\n\0original bytes\255"
