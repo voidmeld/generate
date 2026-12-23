@@ -3,6 +3,13 @@
 Generate follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.19.0
+
+- `Roblox.deliveryStore.files` keeps each record file it has read or written and decodes it again only when its bytes change, so a read no longer decodes every earlier revision (the delivery journal specification runs in 1.2 s instead of 3.0 s). Each read still returns a fresh record and still refuses an edited or damaged file.
+- PNG and Ogg checksums read four bytes per step (PNG CRC-32 2.2 times and Ogg CRC 2 times faster). `Image.png.decode` unfilters rows without per-byte edge checks, and `encodeRgba` writes the IDAT chunk into one buffer, which halves the copies of the pixel data. Lanczos and area resampling read flattened weights (1.3 times faster). Every output is byte-identical.
+- `Generate.fingerprint` hashes the canonical parts without joining them into one string. Ordered JSON escapes strings and renders objects with fewer temporary tables. The closure scan lowers each file once.
+- Updated development dependency to Verify 0.23.0.
+
 ## 0.18.0
 
 - Optimized hot paths across canonical JSON serialization, PNG encode/decode/QA metrics (precomputed luma buffers, `buffer.copy` LZ77/filter paths), WAV/MP3/Ogg audio measurement, GLB geometry decoding, RBXM LZ4 decompression, asset reference scanning, project snapshot mounts, and delivery journal restoration (`simple-path` benchmark p50 28.65 µs → 23.90 µs).

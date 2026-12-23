@@ -90,12 +90,11 @@ explains how to connect tools.
 
 ## Compatibility
 
-The supported unit is an exact commit. The package version follows
-[semantic versioning](https://semver.org) at `0.x`, so a minor release may change a contract;
-[CHANGELOG.md](CHANGELOG.md) records releases. [rokit.toml](rokit.toml) pins the tools that its gate uses.
-Public package exports, record schemas and documented failure behavior are contracts.
-Update affected consumers with a contract change. Internal helpers and fixtures are not
-public APIs. External tools and Roblox services have their own requirements.
+The supported unit is an exact commit. The version follows [semantic versioning](https://semver.org) at `0.x`,
+so a minor release may change a contract; [CHANGELOG.md](CHANGELOG.md) records releases and
+[rokit.toml](rokit.toml) pins the tools of the gate. Public exports, record schemas and documented failure behavior
+are contracts; internal helpers and fixtures are not. Update affected consumers with a contract change.
+External tools and Roblox services have their own requirements.
 
 ## License
 

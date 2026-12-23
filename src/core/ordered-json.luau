@@ -8,11 +8,11 @@ local ESCAPES: { [string]: string } = {
 }
 
 local function escapeJson(value: string): string
-	if string.find(value, '[\\"\n\r\t%c]') == nil then
+	if string.find(value, '^[^%c"\\]*$') ~= nil then
 		return value
 	end
 	return (
-		string.gsub(value, '[\\"\n\r\t%c]', function(character: string): string
+		string.gsub(value, '[%c"\\]', function(character: string): string
 			return ESCAPES[character] or string.format("\\u%04x", string.byte(character))
 		end)
 	)
@@ -96,10 +96,11 @@ local function jvalue(value: unknown, depth: number?): string
 		if #keys == 0 then
 			local items: { string } = {}
 			for index = 1, count do
-				if indexed[index] == nil then
+				local child = indexed[index]
+				if child == nil then
 					error("ordered JSON arrays must be dense", 0)
 				end
-				table.insert(items, render(indexed[index], level + 1))
+				items[index] = render(child, level + 1)
 			end
 			out = jarray(items, level)
 		else
@@ -107,11 +108,11 @@ local function jvalue(value: unknown, depth: number?): string
 				error("ordered JSON values may not mix array items and named fields", 0)
 			end
 			table.sort(keys)
-			local entries: { { string } } = {}
-			for _, name in keys do
-				table.insert(entries, { name, render(named[name], level + 1) })
+			local items: { string } = {}
+			for index, name in keys do
+				items[index] = jstring(name) .. ": " .. render(named[name], level + 1)
 			end
-			out = jobject(entries, level)
+			out = jsonBlock(items, level, "{", "}")
 		end
 		visiting[current] = nil
 		return out

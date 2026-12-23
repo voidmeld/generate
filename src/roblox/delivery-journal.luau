@@ -57,6 +57,9 @@ local function field(value: unknown, name: string): unknown
 end
 
 local function encodeKey(key: string): string
+	if string.find(key, "^[%w_%-]*$") ~= nil then
+		return key
+	end
 	local encoded = string.gsub(key, "[^%w_%-]", function(character: string): string
 		return ("%%%02X"):format(string.byte(character))
 	end)
@@ -64,6 +67,9 @@ local function encodeKey(key: string): string
 end
 
 local function decodeKey(name: string): string?
+	if string.find(name, "%", 1, true) == nil then
+		return if name ~= "" and string.find(name, "^[%w_%-]*$") ~= nil then name else nil
+	end
 	local key = string.gsub(name, "%%(%x%x)", function(digits: string): string
 		return string.char(tonumber(digits, 16) or 0)
 	end)
@@ -267,10 +273,19 @@ local function files(host: Host): Journal
 		record.revision = revision
 		return record
 	end
+	local parsed: { [string]: { bytes: string, record: Delivery.Record } } = {}
 	local function open(key: string, revision: number): Delivery.Record?
 		local path = pathOf(key, revision)
 		local bytes = records.read(path)
-		return if bytes == nil then nil else parse(path, bytes, key, revision)
+		if bytes == nil then
+			return nil
+		end
+		local held = parsed[path]
+		if held == nil or held.bytes ~= bytes then
+			held = { bytes = bytes, record = parse(path, bytes, key, revision) }
+			parsed[path] = held
+		end
+		return held.record
 	end
 	local known: { [string]: number } = {}
 	local scanned = false
@@ -308,7 +323,11 @@ local function files(host: Host): Journal
 					scan()
 				end
 				if (known[key] or 0) <= revision then
-					return revision, record
+					local fresh = if record then restore(record) else nil
+					if fresh then
+						fresh.revision = revision
+					end
+					return revision, fresh
 				end
 				following = open(key, revision + 1)
 				if following == nil then
@@ -335,7 +354,8 @@ local function files(host: Host): Journal
 		if type(bytes) ~= "string" then
 			error("the json encoder returned no text", 0)
 		end
-		if not pcall(parse, path, bytes, key, revision) then
+		local survived, written = pcall(parse, path, bytes, key, revision)
+		if not survived then
 			error("the record of " .. key .. " does not survive its own encoding", 0)
 		end
 		local outcome, reason = records.create(path, bytes)
@@ -346,6 +366,7 @@ local function files(host: Host): Journal
 		if outcome ~= "created" then
 			return false
 		end
+		parsed[path] = { bytes = bytes, record = written }
 		scan()
 		return known[key] == revision
 	end

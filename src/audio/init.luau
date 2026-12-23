@@ -362,20 +362,37 @@ for value = 0, 255 do
 	OGG_CRC[value + 1] = remainder
 end
 
-local function oggChecksum(data: buffer, first: number, last: number): number
-	local remainder = 0
-	for offset = first, first + 21 do
-		local byte = buffer.readu8(data, offset)
-		remainder = bit32.bxor(bit32.lshift(remainder, 8), OGG_CRC[bit32.bxor(bit32.rshift(remainder, 24), byte) + 1])
+local O1, O2, O3 = table.create(256, 0), table.create(256, 0), table.create(256, 0)
+for index = 1, 256 do
+	O1[index] = bit32.bxor(bit32.lshift(OGG_CRC[index], 8), OGG_CRC[bit32.rshift(OGG_CRC[index], 24) + 1])
+	O2[index] = bit32.bxor(bit32.lshift(O1[index], 8), OGG_CRC[bit32.rshift(O1[index], 24) + 1])
+	O3[index] = bit32.bxor(bit32.lshift(O2[index], 8), OGG_CRC[bit32.rshift(O2[index], 24) + 1])
+end
+
+local function oggWord(remainder: number): number
+	return bit32.bxor(
+		O3[bit32.rshift(remainder, 24) + 1],
+		O2[bit32.band(bit32.rshift(remainder, 16), 0xFF) + 1],
+		O1[bit32.band(bit32.rshift(remainder, 8), 0xFF) + 1],
+		OGG_CRC[bit32.band(remainder, 0xFF) + 1]
+	)
+end
+
+local function oggSpan(data: buffer, remainder: number, first: number, stop: number): number
+	local offset = first
+	while offset + 4 <= stop do
+		remainder = oggWord(bit32.bxor(remainder, bit32.byteswap(buffer.readu32(data, offset))))
+		offset += 4
 	end
-	for _ = 1, 4 do
-		remainder = bit32.bxor(bit32.lshift(remainder, 8), OGG_CRC[bit32.rshift(remainder, 24) + 1])
-	end
-	for offset = first + 26, last do
-		local byte = buffer.readu8(data, offset)
+	for tail = offset, stop - 1 do
+		local byte = buffer.readu8(data, tail)
 		remainder = bit32.bxor(bit32.lshift(remainder, 8), OGG_CRC[bit32.bxor(bit32.rshift(remainder, 24), byte) + 1])
 	end
 	return remainder
+end
+
+local function oggChecksum(data: buffer, first: number, last: number): number
+	return oggSpan(data, oggWord(oggSpan(data, 0, first, first + 22)), first + 26, last + 1)
 end
 
 local function ogg(bytes: string): (Stream?, string)

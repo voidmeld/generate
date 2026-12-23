@@ -1596,7 +1596,7 @@ export type AttributeJson = {
 }
 
 local function attributeName(key: string): string
-	if string.find(key, "[^%w%.%-_/]") == nil then
+	if string.find(key, "^[%w%.%-_/]*$") ~= nil then
 		return key .. "Record"
 	end
 	local encoded = string.gsub(key, "[^%w%.%-_]", function(character: string): string

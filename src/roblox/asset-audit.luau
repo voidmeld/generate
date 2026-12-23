@@ -1,5 +1,7 @@
 --!strict
 
+local text = require("./wire").text
+
 export type Files = {
 	read: (path: string) -> string,
 	exists: (path: string) -> boolean,
@@ -149,10 +151,6 @@ local function validInput(input: Input): boolean
 		and type(input.digest) == "function"
 		and type(input.references) == "table"
 		and type(input.models) == "table"
-end
-
-local function text(value: unknown): string?
-	return if type(value) == "string" and value ~= "" then value else nil
 end
 
 local function fieldNames(fields: unknown): { [string]: string }
