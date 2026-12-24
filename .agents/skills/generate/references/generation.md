@@ -5,13 +5,15 @@ Choose the route from the brief `kind` and the declared adapter. Open only its A
 | Brief | Route | Returns |
 | --- | --- | --- |
 | `image`, `texture` from a provider | [`Image.provider.run`](../../../../docs/api.md#image-providers), then [`Image.deliver.run`](../../../../docs/api.md#image-delivery) at the declared size | Bytes, a measured artifact and a derivation |
+| Multi-part PBR structure | [Headless Blender Python](../../../../docs/native-codegen.md#multi-part-glb-from-blender) | Reviewed GLB for Open Cloud |
+| Native Model in a published place | [Cloud Studio GenerationService](../../../../docs/native-codegen.md#cloud-studio-native-generation) | Staged Model for NativeAssets save |
 | Mesh from a recipe | [`Blender.run`](../../../../docs/api.md#blender) with the consumer's host | Binary glTF, a reading, an artifact and a derivation |
 | Mesh, material, texture, animation or avatar made by Studio | [`Studio.call`, `Studio.readback` and `Studio.accept`](../../../../docs/api.md#studio) | An instance artifact and a derivation |
 | `audio`, `voice`, `music` or `sound-effect` supplied as a file | [`Audio.measure`](../../../../docs/api.md#audio), then delivery as `wav`, `mp3` or `ogg` | A measured artifact. Generate makes no audio. |
 | Runtime geometry without an upload | [`Mesh.glb.geometry` and `Mesh.data.emit`](../../../../docs/api.md#mesh) | A Luau data module |
 
-For a Studio route, make the one call that `Studio.call` returns, then run the readback script and pass its facts to `Studio.accept` unchanged.
-For a Blender route, run only the recipe in the brief, under its triangle and size budget.
+For Studio MCP alone, make the one call that `Studio.call` returns, then run the readback script and pass its facts to `Studio.accept` unchanged.
+For `Blender.run`, use only the declared recipe and its triangle and size budget.
 
 A refusal names its `stage` and `reason`. Report it as `REFUSE`:
 

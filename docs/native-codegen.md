@@ -6,6 +6,33 @@ Record the tool version, inputs, output digest, rights and security boundary.
 Measure performance before you make a performance claim.
 Keep brief validation, planning, lineage and recovery records in Luau.
 
+## Unattended 3D production
+
+Declare one route, its inputs, review authority and private destination before starting.
+The consumer runs the generator and supplies the delivery host.
+
+### Multi-part GLB from Blender
+
+1. Pin Blender, the Python generator, source maps and seed. Run `blender --background --factory-startup --python-exit-code 1 --python build.py -- brief.json` with the consumer's input file. Keep the command and input digests for reproduction.
+2. Split large structures into named mesh objects at natural seams. Give each part its own material and 1024×1024 PBR maps so distant surfaces do not share one texture budget. Check texel density at the intended viewing distance.
+3. Apply transforms and modifiers. Reject non-manifold edges, inverted normals, degenerate faces and unintended UV overlaps. Check UV coverage and island padding on every part.
+4. Export binary glTF with embedded maps, Y up and -Z forward. Reimport into an empty scene and compare orientation, world bounds, part names and material assignments.
+5. Use [Mesh.glb.read](api.md#mesh) to count triangles across all primitives. Stop above 20,000 triangles total or 20 MB (20,000,000 GLB bytes). Enforce tighter brief limits first.
+6. Render a turntable and greyscale silhouettes from the reimport. Record a self-critique of proportions, seams and readability against the brief. Submit those views and the GLB digest for [review](api.md#packets-and-decisions).
+7. Store the CEO decision in a consumer-owned `<name>.review.json` sidecar. Record `by` (actual reviewer), `shows` (visual findings), `verdict` and `sha256` of the reviewed bytes. Self-critique cannot satisfy required independent review.
+8. After acceptance, pass the matching `complies` record as `review` to [Roblox.delivery.upload](api.md#files) with `format = "glb"` and `assetType = "Model"`. Keep the Open Cloud operation, asset ID, version and authenticated moderation receipt. [Reconcile](api.md#reconcile-a-journal) pending records before further uploads.
+
+### Cloud Studio native generation
+
+Studio MCP `generate_mesh` has failed with `PLACE_NOT_PUBLISHED` on local files and image-fetch errors on cloud places.
+Choose the native route up front for unattended generation in a published cloud place.
+
+1. In the authorized Studio session, call [GenerationService:GenerateModelAsync(inputs, schema, options)](https://create.roblox.com/docs/reference/engine/classes/GenerationService#GenerateModelAsync) under `pcall`. Stage the returned Model and record the prompt, schema, options and part inventory.
+2. For each MeshPart, pass opaque `MeshContent` directly to `AssetService:CreateEditableMeshAsync` and each populated `TextureContent` to `AssetService:CreateEditableImageAsync`. Inspect faces, bounds, image dimensions and pixels. An empty URI says nothing about opaque Content. Hold on unreadable dependencies.
+3. Capture views and bind review to the staged object and inspected content. In the consumer's NativeAssets host, implement `inspect` to refuse changes before [Roblox.delivery.native.save](api.md#native-objects).
+4. With group authorization and `asset:write`, have the host's `create` call `AssetService:CreateAssetAsync(model, Enum.AssetType.Model, parameters)` once. Set `CreatorType = Enum.AssetCreatorType.Group`, numeric `CreatorId` and `Name` from the granted request.
+5. Check the result and warnings. Read back the group, Model type, asset ID, version and moderation through the host. Reload the saved version and compare every mesh and texture before cleanup under the retention rules below.
+
 ## Roblox instance serialization
 
 Select the retention route for the content and destination:

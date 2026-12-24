@@ -181,13 +181,18 @@ describe("file upload", function()
 			local model = request()
 			model.label = "models/fixture." .. format
 			model.format = format
+			if format == "glb" then
+				model.bytes = fs.readFileToString "tests/fixtures/mesh/house.glb"
+				model.review.shows = "walls and roof"
+				model.review.sha256 = sha256(model.bytes)
+			end
 			r.push(created())
 			r.push { status = 200, body = Lute.encode { done = false } }
 			expect(Delivery.upload(r.config, model).reason):toBe "pending"
 			local body = assert(r.requests[1].body)
 			expect(string.find(body, 'filename="asset.' .. format .. '"', 1, true) ~= nil):toBe(true)
 			expect(string.find(body, "Content-Type: " .. contentType .. "\r\n", 1, true) ~= nil):toBe(true)
-			expect(string.find(body, BYTES, 1, true) ~= nil):toBe(true)
+			expect(string.find(body, model.bytes, 1, true) ~= nil):toBe(true)
 			local envelope = json.deserialize(assert(string.match(body, "application/json\r\n\r\n(.-)\r\n%-%-")))
 			expect(field(envelope, "assetType")):toBe "Model"
 			r.push(operationDone())
@@ -971,6 +976,24 @@ describe("native save", function()
 			identity = { source = "workshop/fixture" },
 		}
 	end
+
+	it("passes the inspected Model unchanged to group creation", function()
+		local r = rig()
+		local host, calls = native { moderation = "Approved" }
+		local model = nativeRequest()
+		local inspected: unknown = nil
+		host.inspect = function(object)
+			inspected = object
+			return object == model.object, nil
+		end
+		local create = host.create
+		host.create = function(object, kind, parameters)
+			assert(object == inspected and kind == "Model")
+			return create(object, kind, parameters)
+		end
+		expect(Delivery.native.save(r.config, host, model).verdict):toBe "approved"
+		expect(calls.create):toBe(1)
+	end)
 
 	it("saves once and returns the asset and version after approved readback", function()
 		local r = rig()

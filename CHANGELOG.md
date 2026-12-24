@@ -3,6 +3,10 @@
 Generate follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.20.0
+
+- The Generate skill now guides [unattended 3D production](docs/native-codegen.md#unattended-3d-production) through multi-part Blender GLB uploads or native Cloud Studio generation and group saves. Existing adapters and callers need no changes.
+
 ## 0.19.0
 
 - `Roblox.deliveryStore.files` keeps each record file it has read or written and decodes it again only when its bytes change, so a read no longer decodes every earlier revision (the delivery journal specification runs in 1.2 s instead of 3.0 s). Each read still returns a fresh record and still refuses an edited or damaged file.
