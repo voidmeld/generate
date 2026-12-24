@@ -3,7 +3,7 @@
 return {
 	package = {
 		name = "voidmeld/generate",
-		version = "0.19.0",
+		version = "0.20.0",
 		files = {
 			"src/**",
 			"docs/**",
