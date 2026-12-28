@@ -1174,4 +1174,65 @@ describe("two permission flows at once", function()
 	end)
 end)
 
+describe("channel planning", function()
+	local function selection(): Roblox.AssetSelection
+		return Roblox.assetClosure.scenario({
+			["a.lua"] = string.format('return "rbxassetid://%d"', 9002),
+			["b.lua"] = string.format('return "rbxassetid://%d"', 9001),
+			["unused.lua"] = string.format('return "rbxassetid://%d"', 9999),
+		}, { entries = { "a.lua" }, dependencies = { ["a.lua"] = { "b.lua" }, ["b.lua"] = { "a.lua" } } })
+	end
+
+	it("unions reachable places once per universe before sending", function()
+		local first, second = world(), world()
+		second.config.universeId = OTHER_UNIVERSE
+		second.config.scope = { root = "other", source = SCOPE.source, closure = SCOPE.closure }
+		first.config.chunkSize = 1
+		local place = selection()
+		local channels: { [string]: Roblox.PermissionChannel } = {
+			z = { config = second.config, places = { place } },
+			a = { config = first.config, places = { place, place } },
+		}
+		local plans = Flow.plan(channels)
+		expect(#plans):toBe(2)
+		expect(plans[1].name):toBe "a"
+		expect(#plans[1].chunks):toBe(2)
+		expect(table.concat(plans[1].assetIds, ",")):toBe "9001,9002"
+		expect(plans[1].grantSetSha256):toBe(sha256 "9001\n9002")
+		expect(#first.patches + #second.patches):toBe(0)
+		second.config.scope = first.config.scope
+		local ok = pcall(Flow.runChannels, channels)
+		expect(ok):toBe(false)
+		expect(#first.patches + #second.patches):toBe(0)
+	end)
+
+	it("refuses incomplete reachability before granting", function()
+		local w = world()
+		local place = Roblox.assetClosure.scenario({}, { entries = { "absent.lua" }, dependencies = {} })
+		expect(table.concat(place.open)):toContain "absent.lua"
+		local ok = pcall(Flow.runChannels, { a = { config = w.config, places = { place } } })
+		expect(ok):toBe(false)
+		expect(#w.patches):toBe(0)
+	end)
+
+	it("stops after an unproven grant", function()
+		local w, other = world(), world()
+		other.config.universeId = OTHER_UNIVERSE
+		other.config.scope = { root = "other", source = SCOPE.source, closure = SCOPE.closure }
+		w.config.holds = {
+			source = "observer",
+			read = function(_: string, _ids: { string }): unknown
+				return {}
+			end,
+		}
+		local results = Flow.runChannels {
+			a = { config = w.config, places = { selection() } },
+			b = { config = other.config, places = { selection() } },
+		}
+		expect(results.b):toBe(nil)
+		expect(#other.patches):toBe(0)
+		expect(results.a.status):toBe "unproven"
+		expect(results.a.sent):toBe(1)
+	end)
+end)
 return nil

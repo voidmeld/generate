@@ -111,8 +111,18 @@ export type Result = {
 	record: Record?,
 }
 
+export type Quarantine = {
+	path: string,
+	sidecar: string?,
+	markers: { string }?,
+	digests: { [string]: string }?,
+	directories: { string }?,
+	readModel: ((string) -> { ok: boolean, assetIds: { number } })?,
+}
+
 export type UploadRequest = {
 	label: string,
+	quarantine: Quarantine?,
 	bytes: string,
 	name: string,
 	description: string?,
@@ -374,6 +384,44 @@ end
 
 local function creatorMatches(expected: Creator, actual: Creator?): boolean
 	return actual ~= nil and actual.kind == expected.kind and tostring(actual.id) == expected.id
+end
+
+local function quarantineRefusal(policy: Quarantine, bytes: string, digest: string): string?
+	local path = "/" .. string.gsub(policy.path, "\\", "/")
+	for _, directory in policy.directories or { "quarantine", "held-back" } do
+		if string.find(path, "/" .. directory .. "/", 1, true) then
+			return "quarantined source: " .. policy.path
+		end
+	end
+	if policy.digests and policy.digests[digest] then
+		return "quarantined digest: " .. policy.digests[digest]
+	end
+	local markers = policy.markers or {}
+	for _, marker in markers do
+		if
+			string.find(path, marker, 1, true)
+			or string.find(policy.sidecar or "", marker, 1, true)
+			or string.find(bytes, marker, 1, true)
+		then
+			return "quarantined marker: " .. marker
+		end
+	end
+	if string.sub(bytes, 1, 8) == "<roblox!" then
+		local read = policy.readModel
+		if not read then
+			return "binary dependency reader required"
+		end
+		local ok, document = pcall(read, bytes)
+		if not ok or not document.ok then
+			return "cannot verify binary dependencies"
+		end
+		for _, id in document.assetIds do
+			if table.find(markers, tostring(id)) then
+				return "quarantined dependency: " .. tostring(id)
+			end
+		end
+	end
+	return nil
 end
 
 local function reviewRefusal(review: Review, digest: string?): string?
@@ -1196,6 +1244,12 @@ local function deliver(config: Config, request: UploadRequest, beforePost: (() -
 		return stop("invalid", "the file must contain 1 to 20,000,000 bytes")
 	end
 	local digest = config.sha256(request.bytes)
+	if request.quarantine then
+		local reason = quarantineRefusal(request.quarantine, request.bytes, digest)
+		if reason then
+			return stop("quarantined", reason)
+		end
+	end
 	local unreviewed = reviewRefusal(request.review, digest)
 	if unreviewed then
 		return stop("unreviewed", unreviewed)
@@ -1820,6 +1874,8 @@ local function nativeRecords(store: Store, keys: { string }): NativeExport
 end
 
 return table.freeze {
+	quarantineRefusal = quarantineRefusal,
+	reviewRefusal = reviewRefusal,
 	upload = upload,
 	provenance = provenanceOf,
 	key = storeKey,

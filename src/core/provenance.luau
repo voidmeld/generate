@@ -278,7 +278,77 @@ local function requirementFaults(
 	return faults
 end
 
+export type RightsRecord = {
+	schema: string,
+	id: string,
+	basis: string,
+	policy: string,
+	statement: string,
+	ownership: { [string]: unknown },
+	evidenceField: string,
+	covers: { [string]: string },
+	coverPaths: { [string]: string },
+}
+
+local function object(value: unknown): { [string]: unknown }
+	assert(type(value) == "table", "expected a rights object")
+	local result: { [string]: unknown } = {}
+	for key, item in value do
+		assert(type(key) == "string", "expected named rights fields")
+		result[key] = item
+	end
+	return result
+end
+
+local function required(row: { [string]: unknown }, key: string): string
+	local value = row[key]
+	assert(type(value) == "string" and string.find(value, "%S"), "missing rights field " .. key)
+	return value
+end
+
+local function parseRightsRecord(
+	value: unknown,
+	schema: string,
+	acceptOwner: ({ [string]: unknown }) -> boolean
+): RightsRecord
+	Secret.validate(value, "Generate rights record")
+	local row = object(value)
+	assert(required(row, "schema") == schema, "unexpected rights schema")
+	local ownership = object(row.ownership)
+	assert(next(ownership) ~= nil and acceptOwner(ownership) == true, "rights ownership refused")
+	local covers: { [string]: string } = {}
+	local paths: { [string]: string } = {}
+	local entries = row.covers
+	assert(type(entries) == "table", "missing rights coverage")
+	local count = 0
+	for index, item in entries do
+		assert(
+			type(index) == "number" and index % 1 == 0 and index >= 1 and index <= #entries,
+			"invalid rights coverage index"
+		)
+		local entry = object(item)
+		local id = required(entry, "semanticId")
+		assert(not covers[id], "duplicate rights coverage for " .. id)
+		covers[id] = required(entry, "evidence")
+		paths[id] = required(entry, "evidencePath")
+		count += 1
+	end
+	assert(count > 0 and count == #entries, "expected dense rights coverage")
+	return {
+		schema = schema,
+		id = required(row, "id"),
+		basis = required(row, "basis"),
+		policy = required(row, "policy"),
+		statement = required(row, "statement"),
+		ownership = ownership,
+		evidenceField = required(row, "evidenceField"),
+		covers = covers,
+		coverPaths = paths,
+	}
+end
+
 return {
+	parseRightsRecord = parseRightsRecord,
 	FACT_NAMES = FACT_NAMES,
 	derivation = derivation,
 	fingerprintOf = fingerprintOf,

@@ -3,6 +3,10 @@
 Generate follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## Unreleased
+
+- Added scenario closure, multi-channel permission planning and execution, optional upload quarantine, reusable review checks, rights record parsing and deterministic Luau manifest baking. Existing callers need no changes.
+
 ## 0.20.0
 
 - The Generate skill now guides [unattended 3D production](docs/native-codegen.md#unattended-3d-production) through multi-part Blender GLB uploads or native Cloud Studio generation and group saves. Existing adapters and callers need no changes.

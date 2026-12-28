@@ -56,6 +56,8 @@ export type Destination = Types.Destination
 export type DeliveryContract = Types.DeliveryContract
 export type PublicationAttemptEconomics = Types.PublicationAttemptEconomics
 export type DeliveryEntry = Types.DeliveryEntry
+export type ManifestSections = Manifest.ManifestSections
+export type RightsRecord = Provenance.RightsRecord
 export type DeliveryManifest = Types.DeliveryManifest
 export type Plan = Types.Plan
 export type Receipt = Types.Receipt
@@ -85,6 +87,8 @@ return {
 	receipt = ReceiptModel.create,
 	receiptFingerprint = ReceiptModel.fingerprint,
 	manifest = Manifest.create,
+	bakeManifest = Manifest.bake,
+	parseRightsRecord = Provenance.parseRightsRecord,
 	plan = Plan.compile,
 	reviewPacket = Review.packet,
 	reviewDecision = Review.decision,

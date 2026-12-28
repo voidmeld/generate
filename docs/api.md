@@ -283,3 +283,25 @@ See [adapters.md](adapters.md#capture-asset-inputs-from-a-project). `Roblox.proj
 ## Optional consumer lint
 
 See [lint.md](lint.md#consumer-lint-rule) for enforcing Generate boundary rules in consumer repositories.
+
+## Scenario grants and publication records
+
+`Roblox.assetClosure.scenario(files, options)` follows the paths in the `entries` field of `Roblox.AssetScenario` through the caller's `dependencies` map (path to paths). Supply the complete graph, including dynamic edges. Cycles are safe. Optional `scan` rules and `resolved` semantic addresses work as in asset closure. The returned `Roblox.AssetSelection` contains the reachable `scan`, deduplicated `assetIds`, semantic `coverage`, `unverifiable` addresses and blocking `open` diagnostics including missing and skipped files. Use `assetClosure.check` for live ownership, moderation and permission checks.
+
+```luau
+local place = Roblox.assetClosure.scenario(files, {
+    entries = roots, dependencies = imports, resolved = addresses,
+})
+local channels = { preview = { config = config, places = { place } } }
+local plans = Roblox.permissionFlow.plan(channels)
+```
+
+Each named `Roblox.PermissionChannel` supplies a flow `config` and scenario selections in `places`. Use distinct universes and independent journal roots. `Roblox.permissionFlow.plan(channels)` validates all selections and unions IDs per channel without sending requests. It raises on open inputs, empty grant sets or overlapping namespaces. Each `Roblox.PermissionChannelPlan` has `name`, normalized `universeId`, ordered `assetIds`, initial `chunks`, `grantSetSha256` and `journal` namespace. `Roblox.permissionBatch.plan(ids, size?)` returns chunks and flattened IDs. `Roblox.permissionJournal.namespace(scope)` joins root and source.
+
+After authorization, `Roblox.permissionFlow.runChannels(channels)` replans, runs in name order and returns results keyed by attempted name. It stops at the first status other than complete. Earlier grants persist. Supply hold readers for proof and retain the same scopes for recovery.
+
+`Roblox.delivery.upload` accepts optional `quarantine` of type `Roblox.DeliveryQuarantine`. Supply source `path`, optional serialized `sidecar`, literal `markers` (including blocked binary asset IDs), held SHA-256 `digests` mapped to reasons and optional `directories` replacing quarantine and held-back. For binary models supply `readModel = Roblox.rbxm.read`. Missing readers fail closed. Upload stops before journal access on a match or unreadable binary. `Roblox.delivery.quarantineRefusal(policy, bytes, digest)` and `Roblox.delivery.reviewRefusal(review, digest)` return a reason or nil. Pass nil digest only for native reviews.
+
+`Generate.parseRightsRecord(value, schema, acceptOwner)` validates a decoded record against an exact schema and a caller predicate over the ownership object. `Generate.RightsRecord` retains schema, id, basis, policy, statement, ownership and evidenceField. The nonempty covers array must have unique semanticId, evidence and evidencePath fields per row. Output covers and coverPaths map semantic IDs to quoted evidence and paths respectively. Verify those sources before asserting rights.
+
+`Generate.bakeManifest(sections)` renders `Generate.ManifestSections` as strict Luau source returning frozen section tables. Supply section names mapped to semantic keys and string or finite numeric values of magnitude below 2^53. Keys and strings exclude control characters. Both levels sort lexically. Callers select approved rows and write the returned bytes.

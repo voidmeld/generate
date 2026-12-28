@@ -136,4 +136,15 @@ local function run<T>(chunks: { { string } }, outcomes: { Grant.ChunkOutcome }, 
 	return true, nil, ""
 end
 
-return table.freeze { run = run, complete = complete }
+local function plan(ids: { string }, size: number?): ({ { string } }, { string })
+	local chunks = Request.chunks(ids, size or Request.MAX_ASSETS_PER_REQUEST)
+	local ordered: { string } = {}
+	for _, chunk in chunks do
+		for _, id in chunk do
+			table.insert(ordered, id)
+		end
+	end
+	return chunks, ordered
+end
+
+return table.freeze { plan = plan, run = run, complete = complete }

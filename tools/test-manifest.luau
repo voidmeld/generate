@@ -4,6 +4,7 @@ return table.freeze {
 	"tests/asset-closure-history.verify.luau",
 	"tests/asset-closure.verify.luau",
 	"tests/asset-lane.lute.verify.luau",
+	"tests/asset-records.lute.verify.luau",
 	"tests/audio.verify.luau",
 	"tests/blender.lute.verify.luau",
 	"tests/cloud-contracts.lute.verify.luau",

@@ -45,10 +45,6 @@ export type Report = {
 local CONTRACT = "generate.roblox.asset-closure.v1"
 local BINARY_KINDS: { [string]: boolean } = { rbxm = true, rbxl = true }
 
-local function canonicalId(raw: string): string?
-	return (References.classify(raw))
-end
-
 local function numericOrder(left: string, right: string): boolean
 	if #left ~= #right then
 		return #left < #right
@@ -166,12 +162,95 @@ local function scan(files: { [string]: string }, options: ScanOptions?): Scan
 	return result
 end
 
-local function addressId(address: string): string?
-	local found, malformed = References.uris(address)
-	if #found == 1 and not malformed then
-		return canonicalId(found[1])
+export type Scenario = {
+	entries: { string },
+	dependencies: { [string]: { string } },
+	resolved: { [string]: string }?,
+	scan: ScanOptions?,
+}
+export type Selection = {
+	scan: Scan,
+	assetIds: { string },
+	open: { string },
+	coverage: Needs.Coverage,
+	unverifiable: { string },
+}
+
+local function resolve(scanned: Scan, resolved: { [string]: string }): Selection
+	local needs: { Needs.Need } = {}
+	for _, semanticId in scanned.semanticIds do
+		table.insert(needs, { id = semanticId, kind = "asset" })
 	end
-	return if string.match(address, "^%d+$") ~= nil then canonicalId(address) else nil
+	local coverage = Needs.coverage(needs, resolved)
+
+	local ids = table.clone(scanned.assetIds)
+	local seen: { [string]: boolean } = {}
+	for _, assetId in ids do
+		seen[assetId] = true
+	end
+	local unverifiable: { string } = {}
+	for _, semanticId in scanned.semanticIds do
+		local address = resolved[semanticId]
+		if address ~= nil then
+			local assetId = References.addressId(address)
+			if assetId == nil then
+				table.insert(unverifiable, semanticId .. ": " .. address)
+			elseif not seen[assetId] then
+				seen[assetId] = true
+				table.insert(ids, assetId)
+			end
+		end
+	end
+	table.sort(ids, numericOrder)
+
+	local open: { string } = {}
+	for _, diagnostic in scanned.diagnostics do
+		table.insert(open, "scan diagnostic: " .. diagnostic)
+	end
+	if #scanned.scanned == 0 then
+		table.insert(open, "no file was scanned")
+	end
+	for _, place in scanned.computed do
+		table.insert(open, "computed asset address at " .. place)
+	end
+	for _, semanticId in coverage.missing do
+		table.insert(open, "unresolved semantic id: " .. semanticId)
+	end
+	for _, entry in unverifiable do
+		table.insert(open, "address without an asset id: " .. entry)
+	end
+
+	table.sort(open)
+	return { scan = scanned, assetIds = ids, open = open, coverage = coverage, unverifiable = unverifiable }
+end
+
+local function scenario(files: { [string]: string }, options: Scenario): Selection
+	local pending = table.clone(options.entries)
+	local selected: { [string]: string } = {}
+	local missing: { [string]: boolean } = {}
+	while #pending > 0 do
+		local path = assert(table.remove(pending))
+		if selected[path] ~= nil then
+			continue
+		end
+		if files[path] == nil then
+			missing[path] = true
+			continue
+		end
+		selected[path] = files[path]
+		for _, dependency in options.dependencies[path] or {} do
+			table.insert(pending, dependency)
+		end
+	end
+	local scanned = scan(selected, options.scan)
+	for path in missing do
+		table.insert(scanned.diagnostics, "missing scenario input: " .. path)
+	end
+	for _, path in scanned.skipped do
+		table.insert(scanned.diagnostics, "unscanned scenario input: " .. path)
+	end
+	table.sort(scanned.diagnostics)
+	return resolve(scanned, options.resolved or {})
 end
 
 local function check(options: CheckOptions, scanned: Scan): Report
@@ -193,33 +272,9 @@ local function check(options: CheckOptions, scanned: Scan): Report
 		end
 		universeId = normalized
 	end
-	local resolved = options.resolved or {}
-	local needs: { Needs.Need } = {}
-	for _, semanticId in scanned.semanticIds do
-		table.insert(needs, { id = semanticId, kind = "asset" })
-	end
-	local coverage = Needs.coverage(needs, resolved)
-
-	local ids = table.clone(scanned.assetIds)
-	local seen: { [string]: boolean } = {}
-	for _, assetId in ids do
-		seen[assetId] = true
-	end
-	local unverifiable: { string } = {}
-	for _, semanticId in scanned.semanticIds do
-		local address = resolved[semanticId]
-		if address ~= nil then
-			local assetId = addressId(address)
-			if assetId == nil then
-				table.insert(unverifiable, semanticId .. ": " .. address)
-			elseif not seen[assetId] then
-				seen[assetId] = true
-				table.insert(ids, assetId)
-			end
-		end
-	end
-	table.sort(ids, numericOrder)
-
+	local selection = resolve(scanned, options.resolved or {})
+	local ids, coverage, unverifiable, open =
+		selection.assetIds, selection.coverage, selection.unverifiable, selection.open
 	local census: AssetReadback.Census? = nil
 	local permissions: Holds.Report? = nil
 	if #ids > 0 then
@@ -232,24 +287,8 @@ local function check(options: CheckOptions, scanned: Scan): Report
 		end
 	end
 
-	local open: { string } = {}
-	for _, diagnostic in scanned.diagnostics do
-		table.insert(open, "scan diagnostic: " .. diagnostic)
-	end
-	if #scanned.scanned == 0 then
-		table.insert(open, "no file was scanned")
-	end
 	if #ids > 0 and permissions == nil then
 		table.insert(open, "universe permission not checked: no permission reader was supplied")
-	end
-	for _, place in scanned.computed do
-		table.insert(open, "computed asset address at " .. place)
-	end
-	for _, semanticId in coverage.missing do
-		table.insert(open, "unresolved semantic id: " .. semanticId)
-	end
-	for _, entry in unverifiable do
-		table.insert(open, "address without an asset id: " .. entry)
 	end
 	if census ~= nil then
 		for _, entry in census.foreignOwned do
@@ -309,6 +348,7 @@ return table.freeze {
 	CONTRACT = CONTRACT,
 	references = References.read,
 	scan = scan,
+	scenario = scenario,
 	check = check,
 	run = run,
 }

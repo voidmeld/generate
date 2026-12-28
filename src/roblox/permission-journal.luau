@@ -14,8 +14,12 @@ export type Host = {
 export type Policy = { contract: string, completed: string, chunkSize: number }
 local Journal = {}
 
+function Journal.namespace(scope: Scope): string
+	return scope.root .. "/" .. scope.source
+end
+
 function Journal.stem(scope: Scope, grantSet: string?): string
-	local base = scope.root .. "/" .. scope.source .. "." .. scope.closure:sub(1, 16)
+	local base = Journal.namespace(scope) .. "." .. scope.closure:sub(1, 16)
 	return if grantSet then base .. "." .. grantSet:sub(1, 16) else base
 end
 

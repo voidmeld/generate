@@ -1184,7 +1184,16 @@ local function read(path: string, source: string, rules: Rules?): ({ Reference }
 	return references, computed, diagnostics
 end
 
+local function addressId(address: string): string?
+	local found, malformed = uris(address)
+	if #found == 1 and not malformed then
+		return (classify(found[1]))
+	end
+	return if string.match(address, "^%d+$") ~= nil then (classify(address)) else nil
+end
+
 return table.freeze {
+	addressId = addressId,
 	classify = classify,
 	property = property,
 	weigh = weigh,

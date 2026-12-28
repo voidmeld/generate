@@ -106,6 +106,42 @@ local function create(receipt: Receipt, artifactIds: { string }): DeliveryManife
 	return result
 end
 
+export type ManifestSections = { [string]: { [string]: number | string } }
+
+local function keys<T>(map: { [string]: T }): { string }
+	local names: { string } = {}
+	for name in map do
+		assert(string.find(name, "%S") and not string.find(name, "%c"), "invalid manifest key")
+		table.insert(names, name)
+	end
+	table.sort(names)
+	return names
+end
+
+local function bake(sections: ManifestSections): string
+	local lines = { "--!strict", "", "return table.freeze {" }
+	for _, section in keys(sections) do
+		table.insert(lines, ("\t[%q] = table.freeze {"):format(section))
+		local entries = sections[section]
+		for _, id in keys(entries) do
+			local value = entries[id]
+			local literal: string
+			if type(value) == "number" then
+				assert(math.abs(value) < 9007199254740992, "manifest number outside finite safe range")
+				literal = string.format("%.17g", value)
+			else
+				assert(type(value) == "string" and not string.find(value, "%c"), "invalid manifest string")
+				literal = string.format("%q", value)
+			end
+			table.insert(lines, ("\t\t[%q] = %s,"):format(id, literal))
+		end
+		table.insert(lines, "\t},")
+	end
+	table.insert(lines, "}")
+	return table.concat(lines, "\n") .. "\n"
+end
+
 return {
+	bake = bake,
 	create = create,
 }

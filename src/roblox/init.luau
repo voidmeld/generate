@@ -27,6 +27,10 @@ export type AssetAuditFields = AssetAudit.Fields
 export type AssetAuditInput = AssetAudit.Input
 export type AssetAuditReference = AssetAudit.Reference
 export type AssetAuditModel = AssetAudit.Model
+export type AssetScenario = AssetClosure.Scenario
+export type AssetSelection = AssetClosure.Selection
+export type PermissionChannel = PermissionFlow.Channel
+export type PermissionChannelPlan = PermissionFlow.ChannelPlan
 export type AssetClosureCheckOptions = AssetClosure.CheckOptions
 export type AssetClosureReference = AssetClosure.Reference
 export type AssetClosureReport = AssetClosure.Report
@@ -53,6 +57,7 @@ export type DeliveryReconcileOptions = DeliveryJournal.ReconcileOptions
 export type DeliveryReconcileRow = DeliveryJournal.ReconcileRow
 export type DeliveryReconcileState = DeliveryJournal.State
 export type DeliveryReconcileResult = DeliveryJournal.ReconcileResult
+export type DeliveryQuarantine = Delivery.Quarantine
 export type DeliveryReview = Delivery.Review
 export type DeliveryCreator = Delivery.Creator
 export type DeliveryRequest = Delivery.Request
@@ -118,6 +123,8 @@ return {
 	},
 	delivery = table.freeze {
 		upload = Delivery.upload,
+		quarantineRefusal = Delivery.quarantineRefusal,
+		reviewRefusal = Delivery.reviewRefusal,
 		queue = Delivery.queue,
 		status = Delivery.status,
 		attach = Delivery.attach,

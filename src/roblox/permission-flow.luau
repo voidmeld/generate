@@ -1,5 +1,6 @@
 --!strict
 
+local Closure = require "./asset-closure"
 local Batch = require "./permission-batch"
 local Grant = require "./permission-grant"
 local Holds = require "./permission-holds"
@@ -142,15 +143,9 @@ local function run(config: Config, assetIds: { string }): Result
 	local universe = assert(Holds.universe(config.universeId))
 	local universeNumber = assert(tonumber(universe))
 	result.universeId = universe
-	local chunked, chunks = pcall(Request.chunks, assetIds, config.chunkSize or Request.MAX_ASSETS_PER_REQUEST)
+	local chunked, chunks, ordered = pcall(Batch.plan, assetIds, config.chunkSize)
 	if not chunked then
 		return refuse((string.gsub(tostring(chunks), "^[^\n]-:%d+: ", "")))
-	end
-	local ordered: { string } = {}
-	for _, chunk in chunks do
-		for _, assetId in chunk do
-			table.insert(ordered, assetId)
-		end
 	end
 	local scope, store, sha256 = config.scope, config.store, config.sha256
 	local hashed, digest = pcall(grantSet, sha256, ordered)
@@ -727,7 +722,78 @@ local function run(config: Config, assetIds: { string }): Result
 	return prove()
 end
 
+export type Channel = { config: Config, places: { Closure.Selection } }
+export type ChannelPlan = {
+	name: string,
+	universeId: string,
+	assetIds: { string },
+	chunks: { { string } },
+	grantSetSha256: string,
+	journal: string,
+}
+
+local function plan(channels: { [string]: Channel }): { ChannelPlan }
+	local plans: { ChannelPlan } = {}
+	local journals: { [string]: boolean } = {}
+	local universes: { [string]: boolean } = {}
+	for name, channel in channels do
+		local config = channel.config
+		local problem = invalid(config)
+		if problem then
+			error(name .. ": " .. problem, 2)
+		end
+		local universe = assert(Holds.universe(config.universeId))
+		local journal = Journal.namespace(config.scope)
+		assert(
+			Wire.text(name) and not journals[journal] and not universes[universe],
+			"channels require distinct names, universes and journal namespaces"
+		)
+		journals[journal], universes[universe] = true, true
+		local seen: { [string]: boolean } = {}
+		local ids: { string } = {}
+		for _, place in channel.places do
+			assert(#place.open == 0, name .. ": " .. table.concat(place.open, ", "))
+			for _, id in place.assetIds do
+				if not seen[id] then
+					seen[id] = true
+					table.insert(ids, id)
+				end
+			end
+		end
+		local chunks, ordered = Batch.plan(ids, config.chunkSize)
+		local digest = grantSet(config.sha256, ordered)
+		assert(#digest == 64 and digest:match "^[a-f0-9]+$", "invalid grant digest")
+		table.insert(plans, {
+			name = name,
+			universeId = universe,
+			assetIds = ordered,
+			chunks = chunks,
+			grantSetSha256 = digest,
+			journal = journal,
+		})
+	end
+	assert(#plans > 0, "expected at least one channel")
+	table.sort(plans, function(a: ChannelPlan, b: ChannelPlan)
+		return a.name < b.name
+	end)
+	return plans
+end
+
+local function runChannels(channels: { [string]: Channel }): { [string]: Result }
+	local results: { [string]: Result } = {}
+	for _, item in plan(channels) do
+		local result = run(channels[item.name].config, item.assetIds)
+		results[item.name] = result
+		if result.status ~= "complete" then
+			break
+		end
+	end
+	return results
+end
+
 return table.freeze {
+	plan = plan,
+	runChannels = runChannels,
 	CONTRACT = CONTRACT,
 	COMPLETED = COMPLETED,
 	grantSet = grantSet,
