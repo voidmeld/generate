@@ -5,6 +5,11 @@ release may change a public contract.
 
 ## Unreleased
 
+## 0.21.2
+
+- The repository gate now runs a `bloat` check, which limits file and directory sizes and refuses dated entries in timeless documents. Existing callers need no changes.
+- Updated development dependency to Verify 0.27.0.
+
 ## 0.21.1
 
 - Shared record validation, delivery and permission handling, and test fixtures. Existing callers need no changes.

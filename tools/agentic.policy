@@ -40,6 +40,7 @@ target tools/gate.luau
 target src/core/init.luau
 target tests/core.verify.luau
 target tools/agentic.policy
+target tools/bloat.policy
 target src/image/init.luau
 target tests/image-lane.lute.verify.luau
 target src/roblox/init.luau
