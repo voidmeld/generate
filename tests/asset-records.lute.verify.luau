@@ -20,9 +20,7 @@ describe("delivery evidence", function()
 		expect(check({
 			path = "m",
 			markers = { "42" },
-			readModel = function(_: string)
-				return { ok = true, assetIds = { 42 } }
-			end,
+			readModel = function(_: string) return { ok = true, assetIds = { 42 } } end,
 		}, "<roblox!", "d")):toContain "dependency"
 	end)
 	it("binds review to exact bytes", function()
@@ -46,9 +44,7 @@ describe("delivery evidence", function()
 			covers = { entry },
 		}
 		local function parse(): Generate.RightsRecord
-			return Generate.parseRightsRecord(row, "v1", function(owner)
-				return owner.owner == "studio"
-			end)
+			return Generate.parseRightsRecord(row, "v1", function(owner) return owner.owner == "studio" end)
 		end
 		expect(parse().coverPaths.icon):toBe "source.json"
 		expect(parse().covers.icon):toBe "recorded"

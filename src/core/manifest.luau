@@ -13,15 +13,11 @@ type Receipt = Types.Receipt
 local SCHEMA_VERSION = 1
 
 local function create(receipt: Receipt, artifactIds: { string }): DeliveryManifest
-	if receipt.status ~= "accepted" then
-		error("Generate manifest requires an accepted receipt", 2)
-	end
+	if receipt.status ~= "accepted" then error("Generate manifest requires an accepted receipt", 2) end
 	if receipt.fingerprint ~= ReceiptModel.fingerprint(receipt) then
 		error("Generate manifest refuses a receipt changed after execution", 2)
 	end
-	if #artifactIds == 0 then
-		error("Generate manifest requires at least one explicit deliverable artifact", 2)
-	end
+	if #artifactIds == 0 then error("Generate manifest requires at least one explicit deliverable artifact", 2) end
 	local artifactsById: { [string]: Types.Artifact } = {}
 	for _, artifact in receipt.artifacts do
 		artifactsById[artifact.id] = artifact
@@ -38,9 +34,7 @@ local function create(receipt: Receipt, artifactIds: { string }): DeliveryManife
 		if artifact == nil then
 			error(("Generate manifest artifact %q is absent from receipt %q"):format(artifactId, receipt.id), 2)
 		end
-		if seenArtifacts[artifactId] then
-			error(("Generate manifest repeats artifact %q"):format(artifactId), 2)
-		end
+		if seenArtifacts[artifactId] then error(("Generate manifest repeats artifact %q"):format(artifactId), 2) end
 		if artifact.semanticId == nil or artifact.semanticId == "" then
 			error(("Generate manifest artifact %q has no semantic delivery identity"):format(artifactId), 2)
 		end
@@ -70,9 +64,7 @@ local function create(receipt: Receipt, artifactIds: { string }): DeliveryManife
 			derivationsById,
 			artifact.id
 		)
-		if #faults > 0 then
-			error(("Generate manifest refuses unknown required history: %s"):format(faults[1]), 2)
-		end
+		if #faults > 0 then error(("Generate manifest refuses unknown required history: %s"):format(faults[1]), 2) end
 		local derivation = derivationsById[artifact.id]
 		seenArtifacts[artifactId] = true
 		seenSemantic[artifact.semanticId] = true
@@ -91,9 +83,7 @@ local function create(receipt: Receipt, artifactIds: { string }): DeliveryManife
 			metadata = table.clone(artifact.metadata),
 		})
 	end
-	table.sort(entries, function(a: DeliveryEntry, b: DeliveryEntry)
-		return a.semanticId < b.semanticId
-	end)
+	table.sort(entries, function(a: DeliveryEntry, b: DeliveryEntry) return a.semanticId < b.semanticId end)
 	local partial = {
 		schemaVersion = SCHEMA_VERSION,
 		id = receipt.briefId .. "/delivery",
@@ -141,7 +131,4 @@ local function bake(sections: ManifestSections): string
 	return table.concat(lines, "\n") .. "\n"
 end
 
-return {
-	bake = bake,
-	create = create,
-}
+return { bake = bake, create = create }

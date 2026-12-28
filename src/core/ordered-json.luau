@@ -1,47 +1,35 @@
 --!strict
-local ESCAPES: { [string]: string } = {
-	["\\"] = "\\\\",
-	['"'] = '\\"',
-	["\n"] = "\\n",
-	["\r"] = "\\r",
-	["\t"] = "\\t",
-}
+local ESCAPES: { [string]: string } = { ["\\"] = "\\\\", ['"'] = '\\"', ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t" }
 
 local function escapeJson(value: string): string
-	if string.find(value, '^[^%c"\\]*$') ~= nil then
-		return value
-	end
+	if string.find(value, '^[^%c"\\]*$') ~= nil then return value end
 	return (
-		string.gsub(value, '[%c"\\]', function(character: string): string
-			return ESCAPES[character] or string.format("\\u%04x", string.byte(character))
-		end)
+		string.gsub(
+			value,
+			'[%c"\\]',
+			function(character: string): string
+				return ESCAPES[character] or string.format("\\u%04x", string.byte(character))
+			end
+		)
 	)
 end
 
-local function jstring(value: string): string
-	return '"' .. escapeJson(value) .. '"'
-end
+local function jstring(value: string): string return '"' .. escapeJson(value) .. '"' end
 
 local function jnumber(value: number): string
 	assert(value == value and math.abs(value) ~= math.huge, "JSON numbers must be finite")
-	if value == math.floor(value) and math.abs(value) < 2 ^ 53 then
-		return string.format("%d", value)
-	end
+	if value == math.floor(value) and math.abs(value) < 2 ^ 53 then return string.format("%d", value) end
 	return string.format("%.14g", value)
 end
 
 local function jsonBlock(items: { string }, depth: number, open: string, close: string): string
-	if #items == 0 then
-		return open .. close
-	end
+	if #items == 0 then return open .. close end
 	local indent = string.rep("  ", depth)
 	local separator = "\n" .. indent .. "  "
 	return open .. separator .. table.concat(items, "," .. separator) .. "\n" .. indent .. close
 end
 
-local function jarray(items: { string }, depth: number): string
-	return jsonBlock(items, depth, "[", "]")
-end
+local function jarray(items: { string }, depth: number): string return jsonBlock(items, depth, "[", "]") end
 
 local function jobject(entries: { { string } }, depth: number): string
 	local items = {}
@@ -73,9 +61,7 @@ local function jvalue(value: unknown, depth: number?): string
 		elseif type(current) ~= "table" then
 			error("ordered JSON values may contain only data, got " .. type(current), 0)
 		end
-		if visiting[current] then
-			error("ordered JSON values may not contain cycles", 0)
-		end
+		if visiting[current] then error("ordered JSON values may not contain cycles", 0) end
 		visiting[current] = true
 		local count = 0
 		local keys: { string } = {}
@@ -97,16 +83,12 @@ local function jvalue(value: unknown, depth: number?): string
 			local items: { string } = {}
 			for index = 1, count do
 				local child = indexed[index]
-				if child == nil then
-					error("ordered JSON arrays must be dense", 0)
-				end
+				if child == nil then error("ordered JSON arrays must be dense", 0) end
 				items[index] = render(child, level + 1)
 			end
 			out = jarray(items, level)
 		else
-			if #keys ~= count then
-				error("ordered JSON values may not mix array items and named fields", 0)
-			end
+			if #keys ~= count then error("ordered JSON values may not mix array items and named fields", 0) end
 			table.sort(keys)
 			local items: { string } = {}
 			for index, name in keys do

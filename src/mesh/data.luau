@@ -4,9 +4,7 @@ local Glb = require "./glb"
 
 local function number(value: number): string
 	local rounded = math.round(value * 10000) / 10000
-	if rounded == 0 then
-		return "0"
-	end
+	if rounded == 0 then return "0" end
 	local text = string.format("%.4f", rounded)
 	text = string.gsub(text, "0+$", "")
 	text = string.gsub(text, "%.$", "")
@@ -30,9 +28,7 @@ local function emit(primitives: { Glb.Geometry }): string
 	}
 	for _, primitive in primitives do
 		table.insert(lines, "\t{")
-		if primitive.color then
-			table.insert(lines, ("\t\tcolor = { %s },"):format(row(primitive.color)))
-		end
+		if primitive.color then table.insert(lines, ("\t\tcolor = { %s },"):format(row(primitive.color))) end
 		table.insert(lines, ("\t\tpositions = { %s },"):format(row(primitive.positions)))
 		table.insert(lines, ("\t\tindices = { %s },"):format(row(primitive.indices)))
 		table.insert(lines, "\t},")

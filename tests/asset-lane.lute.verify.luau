@@ -17,13 +17,9 @@ local Rbxm = RbxmInternal
 
 local OWNER: Roblox.AssetReadbackOwner = { creatorType = "Group", creatorId = "4242" }
 
-local function decode(body: string): unknown
-	return json.deserialize(body)
-end
+local function decode(body: string): unknown return json.deserialize(body) end
 
-local function encode(value: unknown): string
-	return Lute.encode(value)
-end
+local function encode(value: unknown): string return Lute.encode(value) end
 
 local function digest(bytes: string): string
 	local sum = 0
@@ -101,12 +97,8 @@ describe("Roblox.assetReadback", function()
 				index += 1
 				return ticks[index] or 0
 			end,
-			sleep = function(seconds: number)
-				table.insert(slept, seconds)
-			end,
-			send = function(): Roblox.CloudResponse
-				return { ok = false, status = 404, body = "" }
-			end,
+			sleep = function(seconds: number) table.insert(slept, seconds) end,
+			send = function(): Roblox.CloudResponse return { ok = false, status = 404, body = "" } end,
 		}
 		Readback.readback(options, "77")
 		Readback.readback(options, "78")
@@ -118,9 +110,7 @@ describe("Roblox.assetReadback", function()
 		local options: Roblox.AssetReadbackOptions = {
 			decode = decode,
 			owner = OWNER,
-			send = function(): Roblox.CloudResponse
-				return { ok = true, status = 200, body = "not-a-table" }
-			end,
+			send = function(): Roblox.CloudResponse return { ok = true, status = 200, body = "not-a-table" } end,
 		}
 		local answer = Readback.readback(options, "77")
 		expect(answer.moderationState):toBe "unknown"
@@ -159,9 +149,7 @@ describe("Roblox.assetReadback", function()
 				owner = OWNER,
 				send = function(request: Roblox.CloudRequest): Roblox.CloudResponse
 					local id = assert(string.match(request.url, "(%d+)$"))
-					if change.refused == id then
-						return { ok = false, status = 403, body = "" }
-					end
+					if change.refused == id then return { ok = false, status = 403, body = "" } end
 					local answer: { [string]: unknown } = {
 						assetId = id,
 						assetType = "Model",
@@ -173,9 +161,7 @@ describe("Roblox.assetReadback", function()
 						for key, value in change do
 							answer[key] = value
 						end
-						if change.unnamed then
-							answer.assetId = nil
-						end
+						if change.unnamed then answer.assetId = nil end
 					end
 					return record(answer, 200)
 				end,
@@ -244,12 +230,35 @@ describe("Roblox.permissionGrant subject authority", function()
 			decode = decode,
 			send = function(request: Roblox.CloudRequest): Roblox.CloudResponse
 				for fragment, value in answers do
-					if string.find(request.url, fragment, 1, true) ~= nil then
-						return record(value, 200)
-					end
+					if string.find(request.url, fragment, 1, true) ~= nil then return record(value, 200) end
 				end
 				return { ok = false, status = 404, body = "" }
 			end,
+		}
+	end
+	local function unreadable()
+		local reads = 0
+		local options: Roblox.PermissionAuthorityOptions = {
+			decode = decode,
+			send = function(): Roblox.CloudResponse
+				reads += 1
+				return { ok = false, status = 500, body = "" }
+			end,
+		}
+		return options, function() return reads end
+	end
+
+	local function memberRoutes(visibility: string): { [string]: unknown }
+		return {
+			["/universes/10"] = { path = "universes/10", group = "groups/4242", visibility = visibility },
+			["/memberships"] = {
+				groupMemberships = {
+					{ path = "groups/4242/memberships/m1", user = "users/5", roles = { "groups/4242/roles/r1" } },
+				},
+			},
+			["/roles"] = {
+				groupRoles = { { path = "groups/4242/roles/r1", id = "r1", displayName = "Builder", rank = 10 } },
+			},
 		}
 	end
 
@@ -263,54 +272,24 @@ describe("Roblox.permissionGrant subject authority", function()
 				value[key] = field
 			end
 			value[name] = false
-			local reads = 0
-			local options: Roblox.PermissionAuthorityOptions = {
-				decode = decode,
-				send = function(): Roblox.CloudResponse
-					reads += 1
-					return { ok = false, status = 500, body = "" }
-				end,
-			}
+			local options, reads = unreadable()
 			local receipt, reason = Permission.subjectAuthority(options, value, "10", "4242")
 			expect(receipt):toBe(nil)
 			expect(reason):toBe "subject authority input is malformed"
-			expect(reads):toBe(0)
+			expect(reads()):toBe(0)
 		end
 	end)
 
 	it("refuses before any read when the credential scopes do not cover the write", function()
-		local reads = 0
-		local options: Roblox.PermissionAuthorityOptions = {
-			decode = decode,
-			send = function(): Roblox.CloudResponse
-				reads += 1
-				return { ok = false, status = 500, body = "" }
-			end,
-		}
+		local options, reads = unreadable()
 		local receipt, reason = Permission.subjectAuthority(options, credential { "read" }, "10", "4242")
-		expect(reads):toBe(0)
+		expect(reads()):toBe(0)
 		expect(reason):toBe(Permission.REASONS.scopesUncovered)
 		expect(assert(receipt).decision):toBe(Permission.DECISIONS.refused)
 	end)
 
 	it("binds a current membership to the authoritative role collection", function()
-		local options = authority {
-			["/universes/10"] = { path = "universes/10", group = "groups/4242", visibility = "PRIVATE" },
-			["/memberships"] = {
-				groupMemberships = {
-					{
-						path = "groups/4242/memberships/m1",
-						user = "users/5",
-						roles = { "groups/4242/roles/r1" },
-					},
-				},
-			},
-			["/roles"] = {
-				groupRoles = {
-					{ path = "groups/4242/roles/r1", id = "r1", displayName = "Builder", rank = 10 },
-				},
-			},
-		}
+		local options = authority(memberRoutes "PRIVATE")
 		local receipt, reason = Permission.subjectAuthority(options, credential { "read", "write" }, "10", "4242")
 		expect(reason):toBe "bound"
 		expect(assert(receipt).decision):toBe(Permission.DECISIONS.bound)
@@ -328,23 +307,7 @@ describe("Roblox.permissionGrant subject authority", function()
 	end)
 
 	it("refuses a public universe unless the caller allows public visibility", function()
-		local routes = {
-			["/universes/10"] = { path = "universes/10", group = "groups/4242", visibility = "PUBLIC" },
-			["/memberships"] = {
-				groupMemberships = {
-					{
-						path = "groups/4242/memberships/m1",
-						user = "users/5",
-						roles = { "groups/4242/roles/r1" },
-					},
-				},
-			},
-			["/roles"] = {
-				groupRoles = {
-					{ path = "groups/4242/roles/r1", id = "r1", displayName = "Builder", rank = 10 },
-				},
-			},
-		}
+		local routes = memberRoutes "PUBLIC"
 		local refused, refusedReason =
 			Permission.subjectAuthority(authority(routes), credential { "read", "write" }, "10", "4242")
 		expect(refused):toBe(nil)
@@ -378,13 +341,9 @@ describe("Roblox.assetAudit", function()
 
 	local function files(tree: { [string]: string }): Roblox.AssetAuditFiles
 		return {
-			read = function(path: string): string
-				return tree[path] or error("absent: " .. path)
-			end,
+			read = function(path: string): string return tree[path] or error("absent: " .. path) end,
 			write = function() end,
-			exists = function(path: string): boolean
-				return tree[path] ~= nil
-			end,
+			exists = function(path: string): boolean return tree[path] ~= nil end,
 		}
 	end
 
@@ -451,9 +410,10 @@ describe("Roblox.assetAudit", function()
 		}
 	end
 
-	it("closes a reference and its conditioned model without a violation", function()
-		expect(#violations({ first_row = reference {} }, { second_row = model {} })):toBe(0)
-	end)
+	it(
+		"closes a reference and its conditioned model without a violation",
+		function() expect(#violations({ first_row = reference {} }, { second_row = model {} })):toBe(0) end
+	)
 
 	it("closes a reference whose prompt of record is inline with a matching sha256", function()
 		local found = violations({
@@ -471,9 +431,7 @@ describe("Roblox.assetAudit", function()
 	end)
 
 	it("refuses a reference that carries neither prompt_path nor an inline prompt", function()
-		local found = violations({
-			first_row = reference { prompt_path = "" },
-		}, { second_row = model {} })
+		local found = violations({ first_row = reference { prompt_path = "" } }, { second_row = model {} })
 		expect(#found):toBe(1)
 		expect(found[1]):toBe 'references["first_row"] missing prompt_path or prompt'
 	end)
@@ -625,17 +583,11 @@ describe("Roblox.assetAudit", function()
 end)
 
 describe("Roblox.rbxm", function()
-	local function u32(value: number): string
-		return string.pack("<I4", value)
-	end
+	local function u32(value: number): string return string.pack("<I4", value) end
 
-	local function i32(value: number): string
-		return string.pack("<i4", value)
-	end
+	local function i32(value: number): string return string.pack("<i4", value) end
 
-	local function lengthPrefixed(value: string): string
-		return u32(#value) .. value
-	end
+	local function lengthPrefixed(value: string): string return u32(#value) .. value end
 
 	local function interleaved(values: { number }): string
 		local bytes: { string } = {}

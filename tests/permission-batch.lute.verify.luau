@@ -8,9 +8,7 @@ local Lute = require "@verify/src/lute"
 local FIXTURE_UNIVERSE = 123
 
 local function host(trace: { string }): Batch.Host<string>
-	local function prepare(ids: { string }): Request.Request
-		return Request.prepare(Lute.encode, FIXTURE_UNIVERSE, ids)
-	end
+	local function prepare(ids: { string }): Request.Request return Request.prepare(Lute.encode, FIXTURE_UNIVERSE, ids) end
 	return {
 		read = function(index)
 			table.insert(trace, "read" .. tostring(index))
@@ -19,12 +17,8 @@ local function host(trace: { string }): Batch.Host<string>
 		prepare = prepare,
 		universeId = FIXTURE_UNIVERSE,
 		encode = Lute.encode,
-		check = function()
-			return nil
-		end,
-		paths = function(i)
-			return "ahead" .. tostring(i), "terminal" .. tostring(i)
-		end,
+		check = function() return nil end,
+		paths = function(i) return "ahead" .. tostring(i), "terminal" .. tostring(i) end,
 		intent = function(_, _, path)
 			table.insert(trace, path)
 			return true, "bound"
@@ -68,17 +62,13 @@ describe("permission batch journal", function()
 	it("stops before mutation on an uncertain prior chunk or failed intent", function()
 		local trace: { string } = {}
 		local deps = host(trace)
-		deps.read = function(index)
-			return nil, if index == 2 then "receipt pending" else "chunk unattempted"
-		end
+		deps.read = function(index) return nil, if index == 2 then "receipt pending" else "chunk unattempted" end
 		local ok, _, reason = Batch.run({ { "1" }, { "2" } }, {}, deps)
 		expect(ok):toEqual(false)
 		expect(reason):toEqual "receipt pending"
 		expect(trace):toEqual {}
 		deps = host(trace)
-		deps.intent = function()
-			return false, "immutable receipt exists"
-		end
+		deps.intent = function() return false, "immutable receipt exists" end
 		expect((Batch.run({ { "1" } }, {}, deps))):toEqual(false)
 		expect(trace):toEqual { "read1" }
 	end)

@@ -3,9 +3,7 @@
 local function field(value: unknown, name: string): unknown
 	if type(value) == "table" then
 		for key, item in value do
-			if key == name then
-				return item
-			end
+			if key == name then return item end
 		end
 	end
 	return nil
@@ -68,12 +66,7 @@ export type Store = {
 	read list: (() -> { string })?,
 }
 
-export type Request = {
-	method: "GET" | "POST",
-	url: string,
-	headers: { [string]: string },
-	body: string?,
-}
+export type Request = { method: "GET" | "POST", url: string, headers: { [string]: string }, body: string? }
 
 export type Reply =
 	{ status: number, body: string, failure: nil, detail: nil }
@@ -132,33 +125,15 @@ export type UploadRequest = {
 	provenance: Provenance?,
 }
 
-export type Item = {
-	name: string,
-	prepare: () -> (UploadRequest?, string?, string?),
-}
+export type Item = { name: string, prepare: () -> (UploadRequest?, string?, string?) }
 
 export type Row = { name: string, operation: string, assetId: string, verdict: Verdict, state: string }
 
-export type QueueOptions = {
-	spacing: number?,
-	log: ((row: Row) -> ())?,
-}
+export type QueueOptions = { spacing: number?, log: ((row: Row) -> ())? }
 
-export type QueueResult = {
-	verdict: Verdict,
-	reason: string,
-	name: string?,
-	detail: string?,
-	rows: { Row },
-}
+export type QueueResult = { verdict: Verdict, reason: string, name: string?, detail: string?, rows: { Row } }
 
-export type Info = {
-	assetId: string?,
-	creator: Creator?,
-	assetType: string?,
-	version: string?,
-	moderation: string?,
-}
+export type Info = { assetId: string?, creator: Creator?, assetType: string?, version: string?, moderation: string? }
 
 export type NativeHost = {
 	inspect: ((object: unknown) -> (boolean, string?))?,
@@ -166,11 +141,7 @@ export type NativeHost = {
 		object: unknown,
 		kind: string,
 		parameters: { creator: Creator, name: string }
-	) -> {
-		result: string,
-		assetId: unknown,
-		warnings: { string }?,
-	},
+	) -> { result: string, assetId: unknown, warnings: { string }? },
 	readback: (assetId: string) -> Info,
 }
 
@@ -188,13 +159,7 @@ export type NativeEntry = { key: string, record: Record }
 
 export type NativeExport = { records: { NativeEntry }, missing: { string } }
 
-type Extra = {
-	assetId: string?,
-	version: string?,
-	moderation: string?,
-	operation: string?,
-	record: Record?,
-}
+type Extra = { assetId: string?, version: string?, moderation: string?, operation: string?, record: Record? }
 
 local DEFAULT_BASE_URL = "https://apis.roblox.com/assets/v1/"
 local MAX_BYTES = 20000000
@@ -226,31 +191,21 @@ local FORMATS: { [string]: Format } = {
 }
 
 local function resolveType(format: Format, requested: unknown): string?
-	if requested == nil then
-		return format.assetType
-	end
-	if type(requested) == "string" and format.allowed[requested] then
-		return requested
-	end
+	if requested == nil then return format.assetType end
+	if type(requested) == "string" and format.allowed[requested] then return requested end
 	return nil
 end
 
 local function recordKey(format: Format, digest: string, assetType: string): string
-	if assetType == format.assetType then
-		return digest
-	end
+	if assetType == format.assetType then return digest end
 	return digest .. "_" .. assetType
 end
 
 local function storeKey(format: string, digest: string, assetType: string?): string?
 	local entry = FORMATS[format]
-	if entry == nil then
-		return nil
-	end
+	if entry == nil then return nil end
 	local resolved = resolveType(entry, assetType)
-	if resolved == nil then
-		return nil
-	end
+	if resolved == nil then return nil end
 	return recordKey(entry, digest, resolved)
 end
 
@@ -264,9 +219,7 @@ end
 
 local function result(verdict: Verdict, reason: string, retry: "safe" | "poll" | "never", extra: Extra?): Result
 	local value: Result = { verdict = verdict, reason = reason, retry = retry }
-	if extra then
-		applyExtra(value, extra)
-	end
+	if extra then applyExtra(value, extra) end
 	return value
 end
 
@@ -283,9 +236,7 @@ local function hold(reason: string, retry: "safe" | "poll", detail: string?, ext
 end
 
 local function copy(value: unknown): unknown
-	if type(value) ~= "table" then
-		return value
-	end
+	if type(value) ~= "table" then return value end
 	local clone: { [unknown]: unknown } = {}
 	for key, item in value do
 		clone[key] = copy(item)
@@ -294,17 +245,11 @@ local function copy(value: unknown): unknown
 end
 
 local function plain(value: unknown): unknown
-	if type(value) == "userdata" then
-		return nil
-	end
-	if type(value) ~= "table" then
-		return value
-	end
+	if type(value) == "userdata" then return nil end
+	if type(value) ~= "table" then return value end
 	local out: { [unknown]: unknown } = {}
 	for key, item in value do
-		if type(key) == "string" or type(key) == "number" then
-			out[key] = plain(item)
-		end
+		if type(key) == "string" or type(key) == "number" then out[key] = plain(item) end
 	end
 	return out
 end
@@ -333,9 +278,7 @@ local function copyRecord(value: Record): Record
 end
 
 local function same(left: unknown, right: unknown): boolean
-	if type(left) ~= "table" or type(right) ~= "table" then
-		return left == right
-	end
+	if type(left) ~= "table" or type(right) ~= "table" then return left == right end
 	local rightMap: { [unknown]: unknown } = {}
 	local count = 0
 	for otherKey, other in right do
@@ -344,9 +287,7 @@ local function same(left: unknown, right: unknown): boolean
 	end
 	for key, value in left do
 		local other = rightMap[key]
-		if other == nil or not same(value, other) then
-			return false
-		end
+		if other == nil or not same(value, other) then return false end
 		count -= 1
 	end
 	return count == 0
@@ -389,13 +330,9 @@ end
 local function quarantineRefusal(policy: Quarantine, bytes: string, digest: string): string?
 	local path = "/" .. string.gsub(policy.path, "\\", "/")
 	for _, directory in policy.directories or { "quarantine", "held-back" } do
-		if string.find(path, "/" .. directory .. "/", 1, true) then
-			return "quarantined source: " .. policy.path
-		end
+		if string.find(path, "/" .. directory .. "/", 1, true) then return "quarantined source: " .. policy.path end
 	end
-	if policy.digests and policy.digests[digest] then
-		return "quarantined digest: " .. policy.digests[digest]
-	end
+	if policy.digests and policy.digests[digest] then return "quarantined digest: " .. policy.digests[digest] end
 	local markers = policy.markers or {}
 	for _, marker in markers do
 		if
@@ -408,38 +345,24 @@ local function quarantineRefusal(policy: Quarantine, bytes: string, digest: stri
 	end
 	if string.sub(bytes, 1, 8) == "<roblox!" then
 		local read = policy.readModel
-		if not read then
-			return "binary dependency reader required"
-		end
+		if not read then return "binary dependency reader required" end
 		local ok, document = pcall(read, bytes)
-		if not ok or not document.ok then
-			return "cannot verify binary dependencies"
-		end
+		if not ok or not document.ok then return "cannot verify binary dependencies" end
 		for _, id in document.assetIds do
-			if table.find(markers, tostring(id)) then
-				return "quarantined dependency: " .. tostring(id)
-			end
+			if table.find(markers, tostring(id)) then return "quarantined dependency: " .. tostring(id) end
 		end
 	end
 	return nil
 end
 
 local function reviewRefusal(review: Review, digest: string?): string?
-	if type(review) ~= "table" then
-		return "a review record is required"
-	end
-	if type(review.by) ~= "string" or review.by == "" then
-		return "the review names no reviewer"
-	end
-	if review.verdict ~= "complies" then
-		return "the review verdict is not complies"
-	end
+	if type(review) ~= "table" then return "a review record is required" end
+	if type(review.by) ~= "string" or review.by == "" then return "the review names no reviewer" end
+	if review.verdict ~= "complies" then return "the review verdict is not complies" end
 	if type(review.shows) ~= "string" or #review.shows < 8 then
 		return "the review does not describe what the reviewer saw"
 	end
-	if digest ~= nil and review.sha256 ~= digest then
-		return "the review does not match these bytes"
-	end
+	if digest ~= nil and review.sha256 ~= digest then return "the review does not match these bytes" end
 	return nil
 end
 
@@ -457,12 +380,8 @@ local PROVENANCE_FIELDS: { string } = {
 }
 
 local function provenanceRefusal(link: unknown, digest: string?): string?
-	if link == nil then
-		return nil
-	end
-	if type(link) ~= "table" then
-		return "the provenance link must be a record"
-	end
+	if link == nil then return nil end
+	if type(link) ~= "table" then return "the provenance link must be a record" end
 	for key, value in link do
 		if type(key) ~= "string" or table.find(PROVENANCE_FIELDS, key) == nil then
 			return "the provenance link carries the unknown field " .. tostring(key)
@@ -471,16 +390,12 @@ local function provenanceRefusal(link: unknown, digest: string?): string?
 			return "the provenance link field " .. key .. " must be a non-empty string"
 		end
 	end
-	if field(link, "artifactId") == nil then
-		return "the provenance link names no artifact"
-	end
+	if field(link, "artifactId") == nil then return "the provenance link names no artifact" end
 	if field(link, "receiptFingerprint") == nil and field(link, "derivationFingerprint") == nil then
 		return "the provenance link names neither a receipt nor a derivation"
 	end
 	local linked = field(link, "sha256")
-	if digest ~= nil and linked ~= nil and linked ~= digest then
-		return "the provenance link names other bytes"
-	end
+	if digest ~= nil and linked ~= nil and linked ~= digest then return "the provenance link names other bytes" end
 	return nil
 end
 
@@ -536,9 +451,7 @@ local function refusalText(text: string): boolean
 		or string.find(lower, "refus", 1, true) ~= nil
 end
 
-local function now(config: Config): number
-	return if config.now then config.now() else 0
-end
+local function now(config: Config): number return if config.now then config.now() else 0 end
 
 local function exchange(
 	config: Config,
@@ -550,9 +463,7 @@ local function exchange(
 	prepared: { [string]: string }?
 ): Reply
 	local send, authenticate = config.send, config.headers
-	if send == nil or authenticate == nil then
-		return { failure = "unsent", detail = "no transport is configured" }
-	end
+	if send == nil or authenticate == nil then return { failure = "unsent", detail = "no transport is configured" } end
 	local headers: { [string]: string } = {}
 	if prepared then
 		headers = table.clone(prepared)
@@ -571,9 +482,7 @@ local function exchange(
 		body = body,
 	}
 	local ok, reply = pcall(send, request)
-	if not ok then
-		return { failure = "unknown", detail = redact(tostring(reply), headers) }
-	end
+	if not ok then return { failure = "unknown", detail = redact(tostring(reply), headers) } end
 	local failure = field(reply, "failure")
 	if failure ~= nil then
 		return {
@@ -589,16 +498,12 @@ end
 
 local function decodeBody(config: Config, body: string): { [string]: unknown }?
 	local json = config.json
-	if json == nil then
-		return nil
-	end
+	if json == nil then return nil end
 	local ok, value = pcall(json.decode, body)
 	if ok and type(value) == "table" then
 		local fields: { [string]: unknown } = {}
 		for key, item in value do
-			if type(key) == "string" and type(item) ~= "userdata" then
-				fields[key] = item
-			end
+			if type(key) == "string" and type(item) ~= "userdata" then fields[key] = item end
 		end
 		return fields
 	end
@@ -606,30 +511,20 @@ local function decodeBody(config: Config, body: string): { [string]: unknown }?
 end
 
 local function statusFailure(reply: Reply): Result?
-	if reply.failure then
-		return hold("remote_unreachable", "poll", reply.detail)
-	end
+	if reply.failure then return hold("remote_unreachable", "poll", reply.detail) end
 	local status = reply.status
 	local body = reply.body
-	if status >= 200 and status < 300 then
-		return nil
-	end
+	if status >= 200 and status < 300 then return nil end
 	local text = "HTTP " .. tostring(status) .. " " .. string.sub(body, 1, 200)
-	if status == 401 or status == 403 or refusalText(body) then
-		return stop("refused", text)
-	end
-	if status == 429 then
-		return hold("rate_limited", "safe", text)
-	end
+	if status == 401 or status == 403 or refusalText(body) then return stop("refused", text) end
+	if status == 429 then return hold("rate_limited", "safe", text) end
 	return stop("failed", text)
 end
 
 local function readFailure(reply: Reply): Result?
 	local status = reply.status
 	if reply.failure == nil and status ~= nil then
-		if status == 429 then
-			return hold("rate_limited", "poll", "HTTP 429")
-		end
+		if status == 429 then return hold("rate_limited", "poll", "HTTP 429") end
 		if status == 408 or status >= 500 then
 			return hold("remote_unreachable", "poll", "HTTP " .. tostring(status))
 		end
@@ -653,9 +548,7 @@ local function moderationVerdict(
 	extra.assetId = info.assetId
 	extra.version = info.version
 	extra.moderation = info.moderation
-	if info.moderation == "Rejected" then
-		return stop("rejected", "moderation rejected the asset", extra)
-	end
+	if info.moderation == "Rejected" then return stop("rejected", "moderation rejected the asset", extra) end
 	if info.moderation == "Approved" then
 		if needVersion and (info.version == nil or info.version == "") then
 			return stop("identity", "the approved asset has no version", extra)
@@ -725,9 +618,7 @@ end
 
 local function errorText(json: Json?, value: unknown): string
 	local encoded, text = pcall(assert(json).encode, plain(value))
-	if encoded and type(text) == "string" then
-		return text
-	end
+	if encoded and type(text) == "string" then return text end
 	local message = field(value, "message")
 	return if type(message) == "string" then message else "the operation ended with an error"
 end
@@ -747,9 +638,7 @@ local function readOperation(config: Config, operation: string, extra: Extra): (
 		local text = errorText(config.json, body.error)
 		return nil, stop(if refusalText(text) then "rejected" else "failed", text, extra), true
 	end
-	if body.done ~= true then
-		return nil, hold("pending", "poll", "operation is not done", extra), true
-	end
+	if body.done ~= true then return nil, hold("pending", "poll", "operation is not done", extra), true end
 	local found = field(body.response, "assetId")
 	local assetId = if type(found) == "string" or type(found) == "number" then tostring(found) else ""
 	if string.match(assetId, ASSET_ID) == nil then
@@ -771,17 +660,11 @@ local function readState(config: Config, record: Record): (Result, boolean)
 	local extra: Extra = { operation = record.operation, assetId = record.assetId }
 	local function read(assetId: string): (Result, boolean)
 		local state, answered = readAsset(config, assetId, record.assetType or record.kind, extra)
-		if answered then
-			note(record, state)
-		end
+		if answered then note(record, state) end
 		return state, answered
 	end
-	if record.assetId ~= nil then
-		return read(record.assetId)
-	end
-	if record.operation == nil then
-		return stop("ambiguous", "no operation or asset id is recorded", extra), false
-	end
+	if record.assetId ~= nil then return read(record.assetId) end
+	if record.operation == nil then return stop("ambiguous", "no operation or asset id is recorded", extra), false end
 	local found, unfinished, answered = readOperation(config, record.operation, extra)
 	if found ~= nil then
 		record.assetId = found
@@ -791,9 +674,7 @@ local function readState(config: Config, record: Record): (Result, boolean)
 	local state = unfinished or stop("failed", "the operation returned no asset id", extra)
 	if answered then
 		note(record, state)
-		if state.verdict == "stop" then
-			record.attempt = "failed"
-		end
+		if state.verdict == "stop" then record.attempt = "failed" end
 	end
 	return state, answered
 end
@@ -801,12 +682,8 @@ end
 local function poll(config: Config, record: Record): (Result, boolean)
 	local state, observed = readState(config, record)
 	for _ = 2, config.polls or 1 do
-		if state.verdict ~= "hold" then
-			break
-		end
-		if config.wait then
-			config.wait(config.interval or 0)
-		end
+		if state.verdict ~= "hold" then break end
+		if config.wait then config.wait(config.interval or 0) end
 		local answered = false
 		state, answered = readState(config, record)
 		observed = observed or answered
@@ -816,9 +693,7 @@ end
 
 local function load(config: Config, key: string): (Record?, Result?)
 	local ok, stored = pcall(config.store.read, key)
-	if not ok then
-		return nil, stop("unreadable", "the stored record could not be read: " .. tostring(stored))
-	end
+	if not ok then return nil, stop("unreadable", "the stored record could not be read: " .. tostring(stored)) end
 	return stored, nil
 end
 
@@ -836,18 +711,12 @@ local function amend(config: Config, key: string, change: (newest: Record) -> Re
 			return nil, if unread and unread.detail then unread.detail else "the record is missing from the store"
 		end
 		local changed = change(copyRecord(newest))
-		if changed == nil then
-			return copyRecord(newest), nil
-		end
+		if changed == nil then return copyRecord(newest), nil end
 		changed.revision = newest.revision
-		if same(changed, newest) then
-			return changed, nil
-		end
+		if same(changed, newest) then return changed, nil end
 		changed.revision = (newest.revision or 1) + 1
 		local ok, problem = pcall(config.store.write, key, copyRecord(changed))
-		if ok then
-			return changed, nil
-		end
+		if ok then return changed, nil end
 		local current = load(config, key)
 		if current == nil or stands(current, newest) then
 			return nil, "the record could not be written: " .. tostring(problem)
@@ -885,21 +754,15 @@ end
 
 local function doubled(record: Record): boolean
 	for _, duplicate in record.duplicates or {} do
-		if not duplicate.settled then
-			return true
-		end
+		if not duplicate.settled then return true end
 	end
 	return false
 end
 
 local function knows(record: Record, operation: string?, assetId: string?): boolean
-	if matches(record, operation, assetId) then
-		return true
-	end
+	if matches(record, operation, assetId) then return true end
 	for _, duplicate in record.duplicates or {} do
-		if matches(duplicate, operation, assetId) then
-			return true
-		end
+		if matches(duplicate, operation, assetId) then return true end
 	end
 	return false
 end
@@ -911,9 +774,7 @@ end
 local function promote(record: Record): boolean
 	local duplicates = record.duplicates
 	local first = if duplicates then table.remove(duplicates, 1) else nil
-	if duplicates == nil or first == nil then
-		return false
-	end
+	if duplicates == nil or first == nil then return false end
 	record.operation, record.assetId = first.operation, first.assetId
 	record.attempt = "accepted"
 	record.duplicates = if #duplicates > 0 then duplicates else nil
@@ -934,22 +795,16 @@ local function identify(config: Config, record: Record)
 		for _, other in kept do
 			repeated = repeated or matches(other, duplicate.operation, duplicate.assetId)
 		end
-		if not failed and not repeated then
-			table.insert(kept, duplicate)
-		end
+		if not failed and not repeated then table.insert(kept, duplicate) end
 	end
 	record.duplicates = if #kept > 0 then kept else nil
 end
 
-local function nameless(value: Record | Duplicate): boolean
-	return value.operation == nil and value.assetId == nil
-end
+local function nameless(value: Record | Duplicate): boolean return value.operation == nil and value.assetId == nil end
 
 local function report(record: Record, outcome: Result): Result
 	outcome.record = copyRecord(record)
-	if not doubled(record) then
-		return outcome
-	end
+	if not doubled(record) then return outcome end
 	local others: { string } = {}
 	for _, duplicate in record.duplicates or {} do
 		table.insert(others, named(duplicate))
@@ -984,9 +839,7 @@ local function overtaken(newest: Record, detail: string): Result
 	return report(newest, stop("concurrent", detail, { operation = newest.operation, assetId = newest.assetId }))
 end
 
-local function unconfirmed(record: Record): boolean
-	return record.attempt == "resolved" and record.moderation == nil
-end
+local function unconfirmed(record: Record): boolean return record.attempt == "resolved" and record.moderation == nil end
 
 local function waiting(record: Record): boolean
 	return (record.attempt == "sending" or record.attempt == "started") and nameless(record)
@@ -994,14 +847,10 @@ end
 
 local function accept(config: Config, key: string, mine: Record): (Record?, string?)
 	return amend(config, key, function(newest)
-		if knows(newest, mine.operation, mine.assetId) then
-			return nil
-		end
+		if knows(newest, mine.operation, mine.assetId) then return nil end
 		local free = newest.assetId == nil
 			and (newest.operation == nil or newest.attempt == "failed" or newest.attempt == "refused")
-		if waiting(newest) then
-			free = (newest.retries or 0) == (mine.retries or 0)
-		end
+		if waiting(newest) then free = (newest.retries or 0) == (mine.retries or 0) end
 		if free then
 			local record = copyRecord(mine)
 			record.retries, record.duplicates = newest.retries, newest.duplicates
@@ -1023,12 +872,8 @@ local function settle(config: Config, key: string, record: Record, read: (Record
 			outcome = read(current)
 		end
 		local stood, newest, problem = update(config, key, base, current)
-		if newest == nil then
-			return unrecorded(outcome, current, problem, true)
-		end
-		if stood then
-			return report(newest, outcome)
-		end
+		if newest == nil then return unrecorded(outcome, current, problem, true) end
+		if stood then return report(newest, outcome) end
 		if not matches(newest, base.operation, base.assetId) then
 			if
 				nameless(base)
@@ -1039,9 +884,7 @@ local function settle(config: Config, key: string, record: Record, read: (Record
 				return overtaken(newest, "another invocation changed the record while the service was read")
 			end
 			local held, lost = accept(config, key, current)
-			if held == nil then
-				return unrecorded(outcome, current, lost, false)
-			end
+			if held == nil then return unrecorded(outcome, current, lost, false) end
 			return report(held, outcome)
 		end
 		current = newest
@@ -1067,25 +910,15 @@ local function release(
 	local owned, promoted = false, false
 	local newest, problem = amend(config, key, function(current)
 		owned, promoted = (current.retries or 0) == (mine.retries or 0), false
-		if owned and current.attempt == mine.attempt then
-			return nil
-		end
+		if owned and current.attempt == mine.attempt then return nil end
 		owned = owned and waiting(current)
-		if not owned then
-			return nil
-		end
+		if not owned then return nil end
 		promoted = promote(current)
-		if promoted then
-			return current
-		end
+		if promoted then return current end
 		return copyRecord(mine)
 	end)
-	if newest == nil then
-		return unrecorded(outcome, mine, problem, false)
-	end
-	if promoted then
-		return resettle(config, key, newest)
-	end
+	if newest == nil then return unrecorded(outcome, mine, problem, false) end
+	if promoted then return resettle(config, key, newest) end
 	if not owned then
 		local seen = if outcome.detail then outcome.reason .. " (" .. outcome.detail .. ")" else outcome.reason
 		return overtaken(
@@ -1096,9 +929,7 @@ local function release(
 	return report(newest, outcome)
 end
 
-local function retryKey(key: string, retry: number): string
-	return ("%s_retry_%d"):format(key, retry)
-end
+local function retryKey(key: string, retry: number): string return ("%s_retry_%d"):format(key, retry) end
 
 local function claimed(retry: number): Result
 	return stop(
@@ -1120,9 +951,7 @@ local function begin(config: Config, key: string, existing: Record?, record: Rec
 	if existing == nil then
 		record.revision = 1
 		local failed, made = create(key, copyRecord(record))
-		if failed == nil and not made then
-			return stop("concurrent", "another invocation owns this record")
-		end
+		if failed == nil and not made then return stop("concurrent", "another invocation owns this record") end
 		return failed
 	end
 	local retry = (existing.retries or 0) + 1
@@ -1132,19 +961,11 @@ local function begin(config: Config, key: string, existing: Record?, record: Rec
 	claim.attempt = "claim"
 	claim.revision = 1
 	local failed, made = create(retryKey(key, retry), claim)
-	if failed then
-		return failed
-	end
-	if not made then
-		return claimed(retry)
-	end
+	if failed then return failed end
+	if not made then return claimed(retry) end
 	local stood, newest = update(config, key, existing, record)
-	if newest == nil then
-		return stop("ambiguous", "the write-ahead record could not be updated")
-	end
-	if not stood then
-		return overtaken(newest, "nothing was sent, because another invocation changed the record")
-	end
+	if newest == nil then return stop("ambiguous", "the write-ahead record could not be updated") end
+	if not stood then return overtaken(newest, "nothing was sent, because another invocation changed the record") end
 	record.revision = newest.revision
 	return nil
 end
@@ -1212,20 +1033,14 @@ local function multipart(
 end
 
 local function validateConfig(config: Config): string?
-	if not validCreator(config.creator) then
-		return "a group or user creator with a numeric id is required"
-	end
-	if config.store == nil then
-		return "a record store is required"
-	end
+	if not validCreator(config.creator) then return "a group or user creator with a numeric id is required" end
+	if config.store == nil then return "a record store is required" end
 	return nil
 end
 
 local function deliver(config: Config, request: UploadRequest, beforePost: (() -> ())?): Result
 	local invalid = validateConfig(config)
-	if invalid then
-		return stop("invalid", invalid)
-	end
+	if invalid then return stop("invalid", invalid) end
 	if config.sha256 == nil or config.json == nil or config.send == nil or config.headers == nil then
 		return stop("invalid", "sha256, json, send and headers are required for a file upload")
 	end
@@ -1234,9 +1049,7 @@ local function deliver(config: Config, request: UploadRequest, beforePost: (() -
 		return stop("invalid", "supported formats are png, wav, mp3, ogg, rbxm, rbxmx, fbx, gltf and glb")
 	end
 	local assetType = resolveType(format, request.assetType)
-	if assetType == nil then
-		return stop("invalid", "the asset type is not supported for this format")
-	end
+	if assetType == nil then return stop("invalid", "the asset type is not supported for this format") end
 	if type(request.name) ~= "string" or request.name == "" or #request.name > 50 then
 		return stop("invalid", "the display name must contain 1 to 50 bytes")
 	end
@@ -1246,23 +1059,15 @@ local function deliver(config: Config, request: UploadRequest, beforePost: (() -
 	local digest = config.sha256(request.bytes)
 	if request.quarantine then
 		local reason = quarantineRefusal(request.quarantine, request.bytes, digest)
-		if reason then
-			return stop("quarantined", reason)
-		end
+		if reason then return stop("quarantined", reason) end
 	end
 	local unreviewed = reviewRefusal(request.review, digest)
-	if unreviewed then
-		return stop("unreviewed", unreviewed)
-	end
+	if unreviewed then return stop("unreviewed", unreviewed) end
 	local unlinked = provenanceRefusal(request.provenance, digest)
-	if unlinked then
-		return stop("invalid", unlinked)
-	end
+	if unlinked then return stop("invalid", unlinked) end
 	local key = recordKey(format, digest, assetType)
 	local existing, unreadable = load(config, key)
-	if unreadable then
-		return unreadable
-	end
+	if unreadable then return unreadable end
 	if existing then
 		if
 			existing.sha256 ~= digest
@@ -1272,19 +1077,13 @@ local function deliver(config: Config, request: UploadRequest, beforePost: (() -
 			return stop("identity", "the stored record names different bytes, creator or type")
 		end
 		local settled = prior(config, key, existing)
-		if settled then
-			return settled
-		end
+		if settled then return settled end
 	end
-	if beforePost then
-		beforePost()
-	end
+	if beforePost then beforePost() end
 	local evidence: Authority? = nil
 	if config.authorize then
 		local granted, reason = config.authorize(key)
-		if granted == nil then
-			return stop("not_authorized", reason or "authorization refused")
-		end
+		if granted == nil then return stop("not_authorized", reason or "authorization refused") end
 		if type(granted) ~= "table" then
 			return stop("not_authorized", "authorize must return a table of evidence, or nil and a reason")
 		end
@@ -1308,18 +1107,14 @@ local function deliver(config: Config, request: UploadRequest, beforePost: (() -
 	local body, contentType = multipart(config, request, digest, format, assetType)
 	local headers = config.headers "create"
 	local refusal = begin(config, key, existing, record)
-	if refusal then
-		return refusal
-	end
+	if refusal then return refusal end
 	local reply = exchange(config, "create", "POST", "assets", body, contentType, headers)
 	local failure = reply.failure
 	if failure == "unsent" then
 		record.attempt = "unsent"
 		return release(config, key, record, hold("remote_unreachable", "safe", reply.detail), pollSettled)
 	end
-	if failure == "unknown" then
-		return stop("ambiguous", reply.detail, { record = copyRecord(record) })
-	end
+	if failure == "unknown" then return stop("ambiguous", reply.detail, { record = copyRecord(record) }) end
 	local status = reply.status
 	if type(status) ~= "number" or type(reply.body) ~= "string" then
 		return stop("ambiguous", "the create call returned no readable response", { record = copyRecord(record) })
@@ -1361,34 +1156,30 @@ local function deliver(config: Config, request: UploadRequest, beforePost: (() -
 	return release(config, key, record, refused, pollSettled)
 end
 
-local function upload(config: Config, request: UploadRequest): Result
-	return deliver(config, request, nil)
+local function upload(config: Config, request: UploadRequest): Result return deliver(config, request, nil) end
+
+local function existingRecord(config: Config, key: string, allowClaim: boolean): (Record?, Result?)
+	local invalid = validateConfig(config)
+	if invalid then return nil, stop("invalid", invalid) end
+	local stored, unreadable = load(config, key)
+	if unreadable then return nil, unreadable end
+	if stored == nil or (not allowClaim and stored.attempt == "claim") then
+		return nil, stop("invalid", "no record exists for this key")
+	end
+	if stored.creator ~= nil and not creatorMatches(config.creator, stored.creator) then
+		return nil, stop("identity", "the stored record names a different creator", { record = stored })
+	end
+	return stored, nil
 end
 
 local function resume(config: Config, key: string): Result
-	local invalid = validateConfig(config)
-	if invalid then
-		return stop("invalid", invalid)
-	end
-	local stored, unreadable = load(config, key)
-	if unreadable then
-		return unreadable
-	end
-	if stored == nil then
-		return stop("invalid", "no record exists for this key")
-	end
-	if stored.creator ~= nil and not creatorMatches(config.creator, stored.creator) then
-		return stop("identity", "the stored record names a different creator", { record = stored })
-	end
+	local stored, failure = existingRecord(config, key, true)
+	if stored == nil then return assert(failure) end
 	local settled = prior(config, key, stored)
-	if settled then
-		return settled
-	end
+	if settled then return settled end
 	local retry = (stored.retries or 0) + 1
 	local claim, unread = load(config, retryKey(key, retry))
-	if unread then
-		return unread
-	end
+	if unread then return unread end
 	if claim then
 		local owned = claimed(retry)
 		owned.record = stored
@@ -1407,12 +1198,8 @@ local function reopen(config: Config, key: string, stored: Record, statement: st
 		record.reason = statement
 		local retry = (record.retries or 0) + 1
 		local claim, unread = load(config, retryKey(key, retry))
-		if unread then
-			return unread
-		end
-		if claim then
-			record.retries = retry
-		end
+		if unread then return unread end
+		if claim then record.retries = retry end
 	end
 	local outcome = if promoted
 		then hold("pending", "poll", "the service holds " .. named(record) .. " for this record", {
@@ -1421,15 +1208,11 @@ local function reopen(config: Config, key: string, stored: Record, statement: st
 		})
 		else hold("unsent", "safe", statement)
 	local stood, newest, problem = update(config, key, stored, record)
-	if newest == nil then
-		return unrecorded(outcome, record, problem, true)
-	end
+	if newest == nil then return unrecorded(outcome, record, problem, true) end
 	if not stood then
 		return overtaken(newest, "the record changed after it was read, so nothing was reopened; read it again")
 	end
-	if promoted and config.send ~= nil then
-		return pollSettled(config, key, newest)
-	end
+	if promoted and config.send ~= nil then return pollSettled(config, key, newest) end
 	return report(newest, outcome)
 end
 
@@ -1450,9 +1233,7 @@ end
 
 local function nativeReadback(host: NativeHost, assetId: string, kind: string, creator: Creator): (Result, boolean)
 	local ok, info = pcall(host.readback, assetId)
-	if not ok then
-		return hold("remote_unreachable", "poll", tostring(info), { assetId = assetId }), false
-	end
+	if not ok then return hold("remote_unreachable", "poll", tostring(info), { assetId = assetId }), false end
 	if type(info) ~= "table" then
 		return hold("malformed", "poll", "the readback is not a record", { assetId = assetId }), false
 	end
@@ -1463,13 +1244,9 @@ local function nativeReadback(host: NativeHost, assetId: string, kind: string, c
 end
 
 local function nativeRead(config: Config, host: NativeHost, record: Record, kind: string): (Result, boolean)
-	if record.assetId == nil then
-		return stop("ambiguous", "no asset id is recorded"), false
-	end
+	if record.assetId == nil then return stop("ambiguous", "no asset id is recorded"), false end
 	local state, observed = nativeReadback(host, record.assetId, kind, config.creator)
-	if observed then
-		note(record, state)
-	end
+	if observed then note(record, state) end
 	return state, observed
 end
 
@@ -1481,20 +1258,8 @@ local function nativeSettle(config: Config, host: NativeHost, key: string, recor
 end
 
 local function attach(config: Config, key: string, reference: Reference, host: NativeHost?): Result
-	local invalid = validateConfig(config)
-	if invalid then
-		return stop("invalid", invalid)
-	end
-	local stored, unreadable = load(config, key)
-	if unreadable then
-		return unreadable
-	end
-	if stored == nil or stored.attempt == "claim" then
-		return stop("invalid", "no record exists for this key")
-	end
-	if stored.creator ~= nil and not creatorMatches(config.creator, stored.creator) then
-		return stop("identity", "the stored record names a different creator", { record = stored })
-	end
+	local stored, failure = existingRecord(config, key, false)
+	if stored == nil then return assert(failure) end
 	local open = unconfirmed(stored) and reference.absent == nil
 	local ended = stored.attempt == "refused" or stored.attempt == "failed"
 	local settled = stored.assetId ~= nil and not open
@@ -1518,9 +1283,7 @@ local function attach(config: Config, key: string, reference: Reference, host: N
 	if operation ~= nil and string.match(operation, OPERATION) then
 		record.operation, record.assetId = operation, nil
 	elseif assetId ~= nil and string.match(assetId, ASSET_ID) then
-		if choosing then
-			choose(record, assetId)
-		end
+		if choosing then choose(record, assetId) end
 		record.assetId = assetId
 	else
 		return stop("invalid", "an operation path or numeric asset id is required")
@@ -1553,12 +1316,8 @@ local function attach(config: Config, key: string, reference: Reference, host: N
 	end
 	identify(config, record)
 	local stood, newest, problem = update(config, key, stored, record)
-	if newest == nil then
-		return unrecorded(state, record, problem, true)
-	end
-	if stood then
-		return report(newest, state)
-	end
+	if newest == nil then return unrecorded(state, record, problem, true) end
+	if stood then return report(newest, state) end
 	if matches(newest, record.operation, record.assetId) then
 		return if reader ~= nil and kind ~= nil
 			then nativeSettle(config, reader, key, newest, kind)
@@ -1569,25 +1328,17 @@ end
 
 local function status(config: Config, reference: string, expectedType: string?): Result
 	local invalid = validateConfig(config)
-	if invalid then
-		return stop("invalid", invalid)
-	end
+	if invalid then return stop("invalid", invalid) end
 	local extra: Extra = {}
 	local assetId = reference
 	if string.match(reference, OPERATION) then
 		extra.operation = reference
 		local found, pending = readOperation(config, reference, extra)
-		if pending then
-			return pending
-		end
-		if found == nil then
-			return stop("ambiguous", "the operation returned no asset id", extra)
-		end
+		if pending then return pending end
+		if found == nil then return stop("ambiguous", "the operation returned no asset id", extra) end
 		assetId = found
 	end
-	if string.match(assetId, ASSET_ID) == nil then
-		return stop("invalid", "expected an asset id or operations/<id>")
-	end
+	if string.match(assetId, ASSET_ID) == nil then return stop("invalid", "expected an asset id or operations/<id>") end
 	local state = readAsset(config, assetId, expectedType, extra)
 	return state
 end
@@ -1605,16 +1356,12 @@ local function queue(config: Config, items: { Item }, options: QueueOptions?): Q
 			state = if outcome and outcome.moderation then outcome.moderation else reason,
 		}
 		table.insert(rows, row)
-		if opts.log then
-			opts.log(row)
-		end
+		if opts.log then opts.log(row) end
 	end
 	local function beforePost()
 		if lastPost ~= nil and opts.spacing and config.wait then
 			local remaining = opts.spacing - (now(config) - lastPost)
-			if remaining > 0 then
-				config.wait(remaining)
-			end
+			if remaining > 0 then config.wait(remaining) end
 		end
 		lastPost = now(config)
 	end
@@ -1650,12 +1397,12 @@ export type AttributeJson = {
 }
 
 local function attributeName(key: string): string
-	if string.find(key, "^[%w%.%-_/]*$") ~= nil then
-		return key .. "Record"
-	end
-	local encoded = string.gsub(key, "[^%w%.%-_]", function(character: string): string
-		return ("/%02X"):format(string.byte(character))
-	end)
+	if string.find(key, "^[%w%.%-_/]*$") ~= nil then return key .. "Record" end
+	local encoded = string.gsub(
+		key,
+		"[^%w%.%-_]",
+		function(character: string): string return ("/%02X"):format(string.byte(character)) end
+	)
 	return encoded .. "RecordKey"
 end
 
@@ -1666,36 +1413,24 @@ local function attributeStore(instance: AttributeInstance, http: AttributeJson):
 			return if type(text) == "string" then http:JSONDecode(text) else nil
 		end,
 		create = function(key, record)
-			if instance:GetAttribute(attributeName(key)) ~= nil then
-				return false
-			end
+			if instance:GetAttribute(attributeName(key)) ~= nil then return false end
 			instance:SetAttribute(attributeName(key), http:JSONEncode(record))
 			return true
 		end,
-		write = function(key, record)
-			instance:SetAttribute(attributeName(key), http:JSONEncode(record))
-		end,
+		write = function(key, record) instance:SetAttribute(attributeName(key), http:JSONEncode(record)) end,
 	}
 end
 
 local function nativeSave(config: Config, host: NativeHost, request: NativeRequest): Result
 	local invalid = validateConfig(config)
-	if invalid then
-		return stop("invalid", invalid)
-	end
+	if invalid then return stop("invalid", invalid) end
 	local unreviewed = reviewRefusal(request.review, nil)
-	if unreviewed then
-		return stop("unreviewed", unreviewed)
-	end
+	if unreviewed then return stop("unreviewed", unreviewed) end
 	local unlinked = provenanceRefusal(request.provenance, nil)
-	if unlinked then
-		return stop("invalid", unlinked)
-	end
+	if unlinked then return stop("invalid", unlinked) end
 	local key = request.key
 	local existing, unreadable = load(config, key)
-	if unreadable then
-		return unreadable
-	end
+	if unreadable then return unreadable end
 	if existing then
 		if existing.kind ~= request.kind or not creatorMatches(config.creator, existing.creator) then
 			return stop("identity", "the stored record names a different kind or creator")
@@ -1703,9 +1438,7 @@ local function nativeSave(config: Config, host: NativeHost, request: NativeReque
 		if existing.attempt == "claim" then
 			return stop("invalid", "this key holds a retry claim; use the key of the record that it belongs to")
 		end
-		if existing.assetId ~= nil then
-			return nativeSettle(config, host, key, copyRecord(existing), request.kind)
-		end
+		if existing.assetId ~= nil then return nativeSettle(config, host, key, copyRecord(existing), request.kind) end
 		if existing.attempt ~= "unsent" then
 			return stop(
 				"ambiguous",
@@ -1716,9 +1449,7 @@ local function nativeSave(config: Config, host: NativeHost, request: NativeReque
 	end
 	if host.inspect then
 		local ok, detail = host.inspect(request.object)
-		if not ok then
-			return stop("inspection", detail or "inspection refused the object")
-		end
+		if not ok then return stop("inspection", detail or "inspection refused the object") end
 	end
 	local record: Record = {
 		kind = request.kind,
@@ -1731,41 +1462,31 @@ local function nativeSave(config: Config, host: NativeHost, request: NativeReque
 		attempt = "started",
 	}
 	local refusal = begin(config, key, existing, record)
-	if refusal then
-		return refusal
-	end
+	if refusal then return refusal end
 	local ok, created =
 		pcall(host.create, request.object, request.kind, { creator = table.clone(config.creator), name = request.name })
-	if not ok then
-		return stop("ambiguous", tostring(created), { record = copyRecord(record) })
-	end
+	if not ok then return stop("ambiguous", tostring(created), { record = copyRecord(record) }) end
 	local answer, given = field(created, "result"), tostring(field(created, "assetId"))
-	if answer == nil then
-		return stop("ambiguous", "the save returned no result", { record = copyRecord(record) })
-	end
+	if answer == nil then return stop("ambiguous", "the save returned no result", { record = copyRecord(record) }) end
 	local assetId = if string.match(given, ASSET_ID) then given else nil
-	if assetId ~= nil then
-		record.assetId = assetId
-	end
+	if assetId ~= nil then record.assetId = assetId end
 	local function keep(outcome: Result): Result
 		local held, problem = accept(config, key, record)
-		if held == nil then
-			return unrecorded(outcome, record, problem, false)
-		end
-		if held.assetId ~= assetId then
-			return nativeSettle(config, host, key, held, request.kind)
-		end
+		if held == nil then return unrecorded(outcome, record, problem, false) end
+		if held.assetId ~= assetId then return nativeSettle(config, host, key, held, request.kind) end
 		return report(held, outcome)
 	end
 	if answer ~= "Success" then
 		record.attempt = tostring(answer)
 		local failed = stop("failed", tostring(answer), { assetId = assetId })
-		if assetId ~= nil then
-			return keep(failed)
-		end
-		return release(config, key, record, failed, function(_, _, held)
-			return nativeSettle(config, host, key, held, request.kind)
-		end)
+		if assetId ~= nil then return keep(failed) end
+		return release(
+			config,
+			key,
+			record,
+			failed,
+			function(_, _, held) return nativeSettle(config, host, key, held, request.kind) end
+		)
 	end
 	if assetId == nil then
 		return stop("ambiguous", "the save reported success without a usable asset id", { record = copyRecord(record) })
@@ -1796,30 +1517,18 @@ local function nativeAdopt(
 	provenance: Provenance?
 ): Result
 	local invalid = validateConfig(config)
-	if invalid then
-		return stop("invalid", invalid)
-	end
+	if invalid then return stop("invalid", invalid) end
 	local unreviewed = reviewRefusal(review, nil)
-	if unreviewed then
-		return stop("unreviewed", unreviewed)
-	end
+	if unreviewed then return stop("unreviewed", unreviewed) end
 	local unlinked = provenanceRefusal(provenance, nil)
-	if unlinked then
-		return stop("invalid", unlinked)
-	end
-	if type(key) ~= "string" or key == "" then
-		return stop("invalid", "a record key is required")
-	end
-	if type(kind) ~= "string" or kind == "" then
-		return stop("invalid", "the expected asset kind is required")
-	end
+	if unlinked then return stop("invalid", unlinked) end
+	if type(key) ~= "string" or key == "" then return stop("invalid", "a record key is required") end
+	if type(kind) ~= "string" or kind == "" then return stop("invalid", "the expected asset kind is required") end
 	if type(assetId) ~= "string" or string.match(assetId, ASSET_ID) == nil then
 		return stop("invalid", "a numeric asset id is required")
 	end
 	local existing, unreadable = load(config, key)
-	if unreadable then
-		return unreadable
-	end
+	if unreadable then return unreadable end
 	if existing then
 		if
 			existing.assetId ~= assetId
@@ -1831,9 +1540,7 @@ local function nativeAdopt(
 		return nativeSettle(config, host, key, copyRecord(existing), kind)
 	end
 	local state, observed = nativeReadback(host, assetId, kind, config.creator)
-	if not observed or state.reason == "identity" then
-		return state
-	end
+	if not observed or state.reason == "identity" then return state end
 	local record: Record = {
 		kind = kind,
 		creator = table.clone(config.creator),
@@ -1848,9 +1555,7 @@ local function nativeAdopt(
 		reason = state.reason,
 	}
 	local refusal = begin(config, key, nil, record)
-	if refusal then
-		return refusal
-	end
+	if refusal then return refusal end
 	state.record = copyRecord(record)
 	return state
 end

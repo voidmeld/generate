@@ -2,15 +2,15 @@
 
 Generate owns asset generation end to end for Luau: briefs, generation, measurement, review records, provenance, delivery and readback. It runs Blender itself and records every step. Consumers own art direction, rights policy, credentials and final acceptance.
 
-| Family | Tools | Entry |
+| Family | Tools | Package root and API |
 | --- | --- | --- |
-| Records | Briefs, plans, reviews, provenance, receipts, manifests and revisions | [Core](docs/api.md#generate) |
-| Images | Codecs, measurements, deterministic delivery, metrics, provider calls and review staging | [Image](docs/api.md#image) |
-| Audio | Sample rate, channels, duration and PCM loudness of WAV, MP3 and Ogg files | [Audio](docs/api.md#audio) |
-| Meshes | Binary glTF measurement, geometry decoding and runtime mesh data | [Mesh](docs/api.md#mesh) |
-| Blender | Headless mesh generation from a recipe with recorded provenance | [Blender](docs/api.md#blender) |
-| Studio | Roblox Studio generation calls, readback and acceptance with recorded provenance | [Studio](docs/api.md#studio) |
-| Roblox | Reviewed file/native delivery with a crash-safe journal, destinations, readback, journaled permission grants, project inputs, asset closure checks, auditing and binary model reading | [Roblox](docs/api.md#roblox) |
+| Records | Briefs, plans, reviews, provenance, receipts, manifests and revisions | [`@generate/src/core`](docs/api.md#generate) |
+| Images | Codecs, measurements, deterministic delivery, metrics, provider calls and review staging | [`@generate/src/image`](docs/api.md#image) |
+| Audio | Sample rate, channels, duration and PCM loudness of WAV, MP3 and Ogg files | [`@generate/src/audio`](docs/api.md#audio) |
+| Meshes | Binary glTF measurement, geometry decoding and runtime mesh data | [`@generate/src/mesh`](docs/api.md#mesh) |
+| Blender | Headless mesh generation from a recipe with recorded provenance | [`@generate/src/blender`](docs/api.md#blender) |
+| Studio | Roblox Studio generation calls, readback and acceptance with recorded provenance | [`@generate/src/studio`](docs/api.md#studio) |
+| Roblox | Reviewed file/native delivery with a crash-safe journal, destinations, readback, journaled permission grants, project inputs, asset closure checks, auditing and binary model reading | [`@generate/src/roblox`](docs/api.md#roblox) |
 
 ## Example
 

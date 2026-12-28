@@ -9,9 +9,7 @@ local root, name, rounds = process.args[2], process.args[3], tonumber(process.ar
 local store = Roblox.permissionStore.files { fs = fs }
 fs.writeStringToFile(("%s/%s.ready"):format(root, name), "")
 for _ = 1, 30000 do
-	if fs.exists(root .. "/start") then
-		break
-	end
+	if fs.exists(root .. "/start") then break end
 	task.wait(0.001)
 end
 local won: { string } = {}

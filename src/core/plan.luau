@@ -27,12 +27,8 @@ local function copyUnique(values: { string }?, label: string): { string }
 	local seen: { [string]: boolean } = {}
 	local source: { string } = if values == nil then {} else values
 	for _, value in source do
-		if type(value) ~= "string" or value == "" then
-			error(label .. " requires non-empty strings", 3)
-		end
-		if seen[value] then
-			error(("%s contains duplicate %q"):format(label, value), 3)
-		end
+		if type(value) ~= "string" or value == "" then error(label .. " requires non-empty strings", 3) end
+		if seen[value] then error(("%s contains duplicate %q"):format(label, value), 3) end
 		seen[value] = true
 		table.insert(result, value)
 	end
@@ -40,18 +36,14 @@ local function copyUnique(values: { string }?, label: string): { string }
 end
 
 local function compile(brief: AssetBrief, drafts: { StageDraft }): Plan
-	if #drafts == 0 then
-		error("Generate plan requires at least one stage", 2)
-	end
+	if #drafts == 0 then error("Generate plan requires at least one stage", 2) end
 	local seen: { [string]: boolean } = {}
 	local stages: { Stage } = {}
 	for _, draft in drafts do
 		if type(draft.id) ~= "string" or draft.id == "" then
 			error("Generate plan stage id must be a non-empty string", 2)
 		end
-		if seen[draft.id] then
-			error(("Generate plan stage id %q is duplicated"):format(draft.id), 2)
-		end
+		if seen[draft.id] then error(("Generate plan stage id %q is duplicated"):format(draft.id), 2) end
 		local dependencies = copyUnique(draft.dependsOn, ("Generate plan stage %s dependencies"):format(draft.id))
 		for _, dependency in dependencies do
 			if not seen[dependency] then
@@ -101,7 +93,4 @@ local function compile(brief: AssetBrief, drafts: { StageDraft }): Plan
 	return result
 end
 
-return {
-	compile = compile,
-	fingerprint = fingerprint,
-}
+return { compile = compile, fingerprint = fingerprint }

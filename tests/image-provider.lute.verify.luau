@@ -17,18 +17,18 @@ local function fixture(change: ((reply: Image.ProviderReply) -> ())?): Fixture
 			table.insert(calls, request)
 			request.prompt = "changed by the provider"
 			local reply: Image.ProviderReply = {
-				bytes = Image.png.encodeRgba(request.width, request.height, function(x: number, y: number): Image.Rgba
-					return { r = x * 16, g = y * 16, b = 90, a = 255 }
-				end),
+				bytes = Image.png.encodeRgba(
+					request.width,
+					request.height,
+					function(x: number, y: number): Image.Rgba return { r = x * 16, g = y * 16, b = 90, a = 255 } end
+				),
 				mediaType = "image/png",
 				provider = request.provider,
 				model = request.model .. "-2026-11",
 				seed = "41",
 				costMicros = 1200,
 			}
-			if change then
-				change(reply)
-			end
+			if change then change(reply) end
 			return reply
 		end,
 	}
@@ -139,37 +139,13 @@ describe("Image.provider", function()
 	end)
 
 	it("refuses a request before calling the provider", function()
+		local duplicate = { { role = "style", bytes = "a" }, { role = "style", bytes = "b" } }
 		local cases: { { edit: (value: Image.ProviderJob) -> (), says: string } } = {
-			{
-				edit = function(value)
-					value.request.prompt = ""
-				end,
-				says = "no prompt",
-			},
-			{
-				edit = function(value)
-					value.request.width = 7.5
-				end,
-				says = "size",
-			},
-			{
-				edit = function(value)
-					value.request.inputs = { { role = "style", bytes = "a" }, { role = "style", bytes = "b" } }
-				end,
-				says = "unique role",
-			},
-			{
-				edit = function(value)
-					value.request.parameters = { apiKey = "fixture" }
-				end,
-				says = "secret-shaped",
-			},
-			{
-				edit = function(value)
-					value.locator = ""
-				end,
-				says = "locator",
-			},
+			{ edit = function(value) value.request.prompt = "" end, says = "no prompt" },
+			{ edit = function(value) value.request.width = 7.5 end, says = "size" },
+			{ edit = function(value) value.request.inputs = duplicate end, says = "unique role" },
+			{ edit = function(value) value.request.parameters = { apiKey = "fixture" } end, says = "secret-shaped" },
+			{ edit = function(value) value.locator = "" end, says = "locator" },
 		}
 		for _, case in cases do
 			local provider = fixture()
@@ -184,16 +160,11 @@ describe("Image.provider", function()
 
 	it("reports a provider failure once and never calls again", function()
 		local calls = 0
-		local throwing: Image.ProviderConfig = {
-			generate = function(): Image.ProviderReply
-				calls += 1
-				error "provider quota exhausted"
-			end,
-			digest = sha256,
-			bounds = BOUNDS,
-			tool = "fixture-image-adapter",
-			toolVersion = "1.0.0",
-		}
+		local throwing = config(fixture())
+		throwing.generate = function(): Image.ProviderReply
+			calls += 1
+			error "provider quota exhausted"
+		end
 		local result = failed(Image.provider.run(throwing, job()))
 		expect(result.stage):toBe "provider"
 		expect(result.reason):toContain "quota exhausted"
@@ -202,27 +173,12 @@ describe("Image.provider", function()
 	end)
 
 	it("keeps the returned bytes when the reply or its measurement is refused", function()
+		local function tiny(): Image.Rgba return { r = 0, g = 0, b = 0, a = 255 } end
 		local cases: { { change: (reply: Image.ProviderReply) -> (), stage: string, says: string } } = {
+			{ change = function(r) r.mediaType = "image/jpeg" end, stage = "reply", says = "image/jpeg" },
+			{ change = function(r) r.provider = "another-provider" end, stage = "reply", says = "different provider" },
 			{
-				change = function(reply)
-					reply.mediaType = "image/jpeg"
-				end,
-				stage = "reply",
-				says = "image/jpeg",
-			},
-			{
-				change = function(reply)
-					reply.provider = "another-provider"
-				end,
-				stage = "reply",
-				says = "different provider",
-			},
-			{
-				change = function(reply)
-					reply.bytes = Image.png.encodeRgba(2, 2, function(): Image.Rgba
-						return { r = 0, g = 0, b = 0, a = 255 }
-					end)
-				end,
+				change = function(r) r.bytes = Image.png.encodeRgba(2, 2, tiny) end,
 				stage = "measure",
 				says = "short side",
 			},
@@ -233,21 +189,14 @@ describe("Image.provider", function()
 			expect(result.reason):toContain(case.says)
 			expect(result.bytes ~= nil):toBe(true)
 		end
-		local empty = failed(Image.provider.run(
-			config(fixture(function(reply)
-				reply.bytes = ""
-			end)),
-			job()
-		))
+		local empty = failed(Image.provider.run(config(fixture(function(reply) reply.bytes = "" end)), job()))
 		expect(empty.stage):toBe "reply"
 		expect(empty.bytes):toBeNil()
 	end)
 
 	it("refuses to record a digest that is not SHA-256", function()
 		local short = config(fixture())
-		short.digest = function(bytes: string): string
-			return string.format("%08x", #bytes)
-		end
+		short.digest = function(bytes: string): string return string.format("%08x", #bytes) end
 		local result = failed(Image.provider.run(short, job()))
 		expect(result.stage):toBe "record"
 		expect(result.bytes ~= nil):toBe(true)

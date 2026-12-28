@@ -25,17 +25,9 @@ export type AssetKind =
 export type StringMap = { [string]: string }
 export type NumberMap = { [string]: number }
 
-export type Intent = {
-	role: string,
-	style: string?,
-	description: string?,
-}
+export type Intent = { role: string, style: string?, description: string? }
 
-export type RubricIdentity = {
-	id: string,
-	fingerprint: string,
-	version: string?,
-}
+export type RubricIdentity = { id: string, fingerprint: string, version: string? }
 
 export type ReviewRequirement = "required" | "optional"
 
@@ -48,15 +40,9 @@ export type ReviewContract = {
 
 export type RightsFactName = "source" | "license" | "owner" | "consent"
 
-export type ProvenanceContract = {
-	requireParentLineage: boolean,
-	requiredRightsFacts: { RightsFactName },
-}
+export type ProvenanceContract = { requireParentLineage: boolean, requiredRightsFacts: { RightsFactName } }
 
-export type Destination = {
-	adapter: string,
-	descriptor: { [string]: unknown },
-}
+export type Destination = { adapter: string, descriptor: { [string]: unknown } }
 
 export type DeliveryContract = {
 	semanticId: string,
@@ -79,10 +65,7 @@ export type BriefDraft = {
 		blindness: ReviewRequirement?,
 		independence: ReviewRequirement?,
 	},
-	provenance: {
-		requireParentLineage: boolean?,
-		requiredRightsFacts: { RightsFactName }?,
-	}?,
+	provenance: { requireParentLineage: boolean?, requiredRightsFacts: { RightsFactName }? }?,
 	delivery: DeliveryContract,
 	metadata: Metadata?,
 }
@@ -165,17 +148,9 @@ export type ProviderCallEconomics = {
 	creditUnits: number?,
 }
 
-export type ReviewerEconomics = {
-	actor: string,
-	model: string?,
-	inputTokens: number?,
-	outputTokens: number?,
-}
+export type ReviewerEconomics = { actor: string, model: string?, inputTokens: number?, outputTokens: number? }
 
-export type PublicationAttemptEconomics = {
-	ordinal: number,
-	disposition: string,
-}
+export type PublicationAttemptEconomics = { ordinal: number, disposition: string }
 
 export type StageEconomics = {
 	wallSeconds: number?,
@@ -185,19 +160,9 @@ export type StageEconomics = {
 	publicationAttempts: { PublicationAttemptEconomics }?,
 }
 
-export type ArtifactRef = {
-	id: string,
-	digest: string,
-	digestAlgorithm: "sha256",
-}
+export type ArtifactRef = { id: string, digest: string, digestAlgorithm: "sha256" }
 
-export type EvidenceRef = {
-	id: string,
-	digest: string,
-	digestAlgorithm: "sha256",
-	view: string,
-	role: string,
-}
+export type EvidenceRef = { id: string, digest: string, digestAlgorithm: "sha256", view: string, role: string }
 
 export type CandidateRevisionDraft = {
 	candidateId: string,
@@ -214,12 +179,7 @@ export type CandidateRevision = {
 	fingerprint: string,
 }
 
-export type PacketBinding = {
-	briefId: string,
-	briefFingerprint: string,
-	planFingerprint: string,
-	stageId: string,
-}
+export type PacketBinding = { briefId: string, briefFingerprint: string, planFingerprint: string, stageId: string }
 
 export type ReviewPacketDraft = {
 	id: string,
@@ -301,19 +261,11 @@ export type ExclusionReason =
 	| "blindness-required"
 	| "independence-required"
 
-export type ExcludedDecision = {
-	packetId: string,
-	actor: string,
-	reason: ExclusionReason,
-	detail: string,
-}
+export type ExcludedDecision = { packetId: string, actor: string, reason: ExclusionReason, detail: string }
 
 export type ReviewDisposition = "approved" | "rejected" | "unresolved" | "incomplete" | "stale"
 
-export type ReviewStaleness = {
-	stale: boolean,
-	reason: string?,
-}
+export type ReviewStaleness = { stale: boolean, reason: string? }
 
 export type ResolvedReview = {
 	schemaVersion: number,
@@ -335,10 +287,7 @@ export type ResolvedReview = {
 	fingerprint: string,
 }
 
-export type RightsFact = {
-	state: "known" | "unknown",
-	value: string?,
-}
+export type RightsFact = { state: "known" | "unknown", value: string? }
 
 export type RightsFacts = {
 	state: "known" | "partial" | "unknown",
@@ -427,9 +376,7 @@ export type Authority = {
 	costBudgetMicros: number?,
 }
 
-export type RunContext = {
-	idempotencyKey: string,
-}
+export type RunContext = { idempotencyKey: string }
 
 export type Host = {
 	name: string,
@@ -466,11 +413,7 @@ export type StageRecord = {
 	economics: StageEconomics?,
 }
 
-export type CompensationRecord = {
-	stageId: string,
-	status: "returned" | "faulted",
-	detail: string?,
-}
+export type CompensationRecord = { stageId: string, status: "returned" | "faulted", detail: string? }
 
 export type ReceiptStatus = "accepted" | "produced" | "rejected" | "failed" | "unsupported" | "cancelled"
 

@@ -2,10 +2,7 @@
 
 local Generate = require "../core"
 
-export type Creator = {
-	type: "group" | "user",
-	id: string,
-}
+export type Creator = { type: "group" | "user", id: string }
 
 export type Visibility = "private" | "restricted"
 
@@ -47,17 +44,12 @@ local DESTINATION_KEYS: { [string]: boolean } = {
 	verifyDependencies = true,
 }
 
-local CREATOR_KEYS: { [string]: boolean } = {
-	type = true,
-	id = true,
-}
+local CREATOR_KEYS: { [string]: boolean } = { type = true, id = true }
 
 local function field(value: unknown, name: string): unknown
 	assert(type(value) == "table")
 	for key, item in value do
-		if key == name then
-			return item
-		end
+		if key == name then return item end
 	end
 	return nil
 end
@@ -72,9 +64,7 @@ local function exactKeys(value: unknown, allowed: { [string]: boolean }, label: 
 end
 
 local function grantUniverses(draft: unknown): { number }?
-	if draft == nil then
-		return nil
-	end
+	if draft == nil then return nil end
 	if type(draft) ~= "table" then
 		error("Generate Roblox destination grantUniverses must be an array of universe ids", 3)
 	end
@@ -90,27 +80,19 @@ local function grantUniverses(draft: unknown): { number }?
 			)
 		end
 		local id = value
-		if seen[id] then
-			error("Generate Roblox destination grantUniverses must not repeat a universe id", 3)
-		end
+		if seen[id] then error("Generate Roblox destination grantUniverses must not repeat a universe id", 3) end
 		seen[id] = true
 		table.insert(ids, id)
 	end
-	if #ids == 0 then
-		error("Generate Roblox destination grantUniverses must be non-empty when declared", 3)
-	end
+	if #ids == 0 then error("Generate Roblox destination grantUniverses must be non-empty when declared", 3) end
 	return ids
 end
 
 local function normalize(input: unknown): DestinationFields
-	if type(input) ~= "table" then
-		error("Generate Roblox destination must be a table", 3)
-	end
+	if type(input) ~= "table" then error("Generate Roblox destination must be a table", 3) end
 	exactKeys(input, DESTINATION_KEYS, "destination")
 	local creator = field(input, "creator")
-	if type(creator) ~= "table" then
-		error("Generate Roblox destination creator must name the asset owner", 3)
-	end
+	if type(creator) ~= "table" then error("Generate Roblox destination creator must name the asset owner", 3) end
 	exactKeys(creator, CREATOR_KEYS, "destination.creator")
 	local creatorType, creatorId = field(creator, "type"), field(creator, "id")
 	if (creatorType ~= "group" and creatorType ~= "user") or type(creatorId) ~= "string" or creatorId == "" then

@@ -111,23 +111,17 @@ local function decodeAnswer(
 		return nil, label .. " read failed with HTTP " .. tostring(response.status)
 	end
 	local ok, value = pcall(options.decode, response.body)
-	if not ok or type(value) ~= "table" then
-		return nil, label .. " read returned malformed JSON"
-	end
-	local out: { [string]: unknown } = {}
-	for key, item in value do
-		if type(key) == "string" then
-			out[key] = item
-		end
-	end
-	return out, ""
+	if not ok or type(value) ~= "table" then return nil, label .. " read returned malformed JSON" end
+	return Wire.object(value), ""
 end
 
 local function encodeComponent(value: string): string
 	return (
-		string.gsub(value, "[^%w%-%._~]", function(character: string): string
-			return ("%%%02X"):format(string.byte(character))
-		end)
+		string.gsub(
+			value,
+			"[^%w%-%._~]",
+			function(character: string): string return ("%%%02X"):format(string.byte(character)) end
+		)
 	)
 end
 
@@ -156,68 +150,65 @@ end
 
 local function nextToken(value: { [string]: unknown }): (string?, string?)
 	local token = value.nextPageToken
-	if token == nil or token == "" then
-		return nil, nil
-	end
-	if type(token) ~= "string" or #token > 1024 then
-		return nil, "pagination token is malformed"
-	end
+	if token == nil or token == "" then return nil, nil end
+	if type(token) ~= "string" or #token > 1024 then return nil, "pagination token is malformed" end
 	return token, nil
+end
+
+local function readPages(
+	options: AuthorityOptions,
+	limit: number,
+	collection: string,
+	label: string,
+	url: (string?) -> string,
+	visit: (unknown) -> string?
+): string?
+	local token: string? = nil
+	local spent: { [string]: boolean } = {}
+	for page = 1, limit do
+		local value, reason = decodeAnswer(options, authorizedGet(options, url(token)), label)
+		if value == nil then return reason end
+		local rows = value[collection]
+		if type(rows) ~= "table" then return label .. " read returned malformed JSON" end
+		for _, row in rows do
+			local fault = visit(row)
+			if fault then return fault end
+		end
+		local nextPage, tokenReason = nextToken(value)
+		if nextPage == nil then return tokenReason end
+		if spent[nextPage] or page == limit then break end
+		spent[nextPage] = true
+		token = nextPage
+	end
+	return if collection == "groupRoles"
+		then "group role pagination is ambiguous"
+		else "group membership pagination is ambiguous"
 end
 
 local function listMemberships(options: AuthorityOptions, userId: number, groupId: string): (Membership?, string)
 	local maxPages = options.maxMembershipPages or DEFAULT_MEMBERSHIP_PAGES
 	local found: Membership? = nil
-	local token: string? = nil
-	local spent: { [string]: boolean } = {}
-	for page = 1, maxPages do
-		local value, reason = decodeAnswer(
-			options,
-			authorizedGet(options, membershipUrl(groupId, userId, token, options.baseUrl)),
-			"group membership"
-		)
-		if value == nil then
-			return nil, reason
+	local function url(token: string?): string return membershipUrl(groupId, userId, token, options.baseUrl) end
+	local function visit(row: unknown): string?
+		if type(row) ~= "table" then return "group membership row is malformed" end
+		local user, path = field(row, "user"), field(row, "path")
+		if type(user) ~= "string" then return "group membership user is malformed" end
+		if user ~= "users/" .. string.format("%.0f", userId) then
+			return "group membership filter returned another user"
 		end
-		local rows = value.groupMemberships
-		if type(rows) ~= "table" then
-			return nil, "group membership read returned malformed JSON"
+		if
+			type(path) ~= "string"
+			or not string.match(path, "^groups/" .. groupId .. "/memberships/[%w._%-]+$")
+			or found ~= nil
+		then
+			return "group membership identity is ambiguous"
 		end
-		for _, candidate in rows do
-			local row = candidate
-			if type(row) ~= "table" then
-				return nil, "group membership row is malformed"
-			end
-			local user, membershipPath = field(row, "user"), field(row, "path")
-			if type(user) == "string" and user == "users/" .. string.format("%.0f", userId) then
-				if
-					type(membershipPath) ~= "string"
-					or string.match(membershipPath, "^groups/" .. groupId .. "/memberships/[%w._%-]+$") == nil
-					or found ~= nil
-				then
-					return nil, "group membership identity is ambiguous"
-				end
-				found = { path = membershipPath, user = user, roles = field(row, "roles") }
-			elseif type(user) ~= "string" then
-				return nil, "group membership user is malformed"
-			else
-				return nil, "group membership filter returned another user"
-			end
-		end
-		local nextPage, tokenReason = nextToken(value)
-		if tokenReason ~= nil then
-			return nil, tokenReason
-		end
-		if nextPage == nil then
-			return found, if found == nil then MEMBERSHIP_ABSENT else ""
-		end
-		if spent[nextPage] or page == maxPages then
-			return nil, "group membership pagination is ambiguous"
-		end
-		spent[nextPage] = true
-		token = nextPage
+		found = { path = path, user = user, roles = field(row, "roles") }
+		return nil
 	end
-	return nil, "group membership pagination is ambiguous"
+	local fault = readPages(options, maxPages, "groupMemberships", "group membership", url, visit)
+	if fault then return nil, fault end
+	return found, if found == nil then MEMBERSHIP_ABSENT else ""
 end
 
 local function assignedRolePaths(membership: Membership, groupId: string): ({ string }?, string)
@@ -247,58 +238,35 @@ end
 local function listRoles(options: AuthorityOptions, groupId: string): ({ [string]: Role }?, string)
 	local maxPages = options.maxRolePages or DEFAULT_ROLE_PAGES
 	local roles: { [string]: Role } = {}
-	local token: string? = nil
-	local spent: { [string]: boolean } = {}
-	for page = 1, maxPages do
-		local value, reason =
-			decodeAnswer(options, authorizedGet(options, rolesUrl(groupId, token, options.baseUrl)), "group roles")
-		if value == nil then
-			return nil, reason
+	local function url(token: string?): string return rolesUrl(groupId, token, options.baseUrl) end
+	local function visit(candidate: unknown): string?
+		local pathValue, id = field(candidate, "path"), field(candidate, "id")
+		local displayName, rank = field(candidate, "displayName"), field(candidate, "rank")
+		if
+			type(pathValue) ~= "string"
+			or string.match(pathValue, "^groups/" .. groupId .. "/roles/[%w._%-]+$") == nil
+			or type(id) ~= "string"
+			or id == ""
+			or pathValue ~= "groups/" .. groupId .. "/roles/" .. id
+			or type(displayName) ~= "string"
+			or displayName == ""
+			or type(rank) ~= "number"
+			or not nonnegativeRank(rank)
+			or roles[pathValue] ~= nil
+		then
+			return "group role evidence is malformed or duplicated"
 		end
-		local rows = value.groupRoles
-		if type(rows) ~= "table" then
-			return nil, "group roles read returned malformed JSON"
-		end
-		for _, candidate in rows do
-			local pathValue, id = field(candidate, "path"), field(candidate, "id")
-			local displayName, rank = field(candidate, "displayName"), field(candidate, "rank")
-			if
-				type(pathValue) ~= "string"
-				or string.match(pathValue, "^groups/" .. groupId .. "/roles/[%w._%-]+$") == nil
-				or type(id) ~= "string"
-				or id == ""
-				or pathValue ~= "groups/" .. groupId .. "/roles/" .. id
-				or type(displayName) ~= "string"
-				or displayName == ""
-				or type(rank) ~= "number"
-				or not nonnegativeRank(rank)
-				or roles[pathValue] ~= nil
-			then
-				return nil, "group role evidence is malformed or duplicated"
-			end
-			roles[pathValue] = { path = pathValue, id = id, displayName = displayName, rank = rank }
-		end
-		local nextPage, tokenReason = nextToken(value)
-		if tokenReason ~= nil then
-			return nil, tokenReason
-		end
-		if nextPage == nil then
-			return roles, ""
-		end
-		if spent[nextPage] or page == maxPages then
-			return nil, "group role pagination is ambiguous"
-		end
-		spent[nextPage] = true
-		token = nextPage
+		roles[pathValue] = { path = pathValue, id = id, displayName = displayName, rank = rank }
+		return nil
 	end
-	return nil, "group role pagination is ambiguous"
+	local fault = readPages(options, maxPages, "groupRoles", "group roles", url, visit)
+	if fault then return nil, fault end
+	return roles, ""
 end
 
 local function operationCovered(value: unknown): { string }?
 	local declared = field(value, "permissionOperations")
-	if field(value, "decision") ~= CREDENTIAL_DECISION or type(declared) ~= "table" then
-		return nil
-	end
+	if field(value, "decision") ~= CREDENTIAL_DECISION or type(declared) ~= "table" then return nil end
 	local operations: { string } = {}
 	local seen: { [string]: boolean } = {}
 	for index, operation in declared do
@@ -308,9 +276,7 @@ local function operationCovered(value: unknown): { string }?
 		seen[operation] = true
 		table.insert(operations, operation)
 	end
-	if not seen[REQUIRED_PERMISSION_OPERATION] then
-		return nil
-	end
+	if not seen[REQUIRED_PERMISSION_OPERATION] then return nil end
 	return operations
 end
 
@@ -370,15 +336,11 @@ local function subjectAuthority(
 	end
 
 	local operations = operationCovered(credentialValue)
-	if operations == nil then
-		return receiptFor(nil, {}, nil, REFUSED), SCOPES_UNCOVERED
-	end
+	if operations == nil then return receiptFor(nil, {}, nil, REFUSED), SCOPES_UNCOVERED end
 
 	local universeValue, universeReason =
 		decodeAnswer(options, authorizedGet(options, universeUrl(universeId, options.baseUrl)), "universe ownership")
-	if universeValue == nil then
-		return nil, universeReason
-	end
+	if universeValue == nil then return nil, universeReason end
 	local universe = universeValue
 	if
 		universe.path ~= "universes/" .. universeId
@@ -398,19 +360,13 @@ local function subjectAuthority(
 		return nil, membershipReason
 	end
 	local assigned, assignedReason = assignedRolePaths(membership, groupId)
-	if assigned == nil then
-		return nil, assignedReason
-	end
+	if assigned == nil then return nil, assignedReason end
 	local roles, rolesReason = listRoles(options, groupId)
-	if roles == nil then
-		return nil, rolesReason
-	end
+	if roles == nil then return nil, rolesReason end
 	local observed: { AssignedRole } = {}
 	for _, path in assigned do
 		local role = roles[path]
-		if role == nil then
-			return nil, "assigned group role is absent from the authoritative role collection"
-		end
+		if role == nil then return nil, "assigned group role is absent from the authoritative role collection" end
 		table.insert(observed, { path = path, id = role.id, name = role.displayName, rank = role.rank })
 	end
 	return receiptFor(membership.path, observed, operations, BOUND), "bound"

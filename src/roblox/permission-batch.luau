@@ -58,9 +58,7 @@ local function run<T>(chunks: { { string } }, outcomes: { Grant.ChunkOutcome }, 
 	for index, ids in chunks do
 		local prior, reason = host.read(index, ids)
 		if prior == nil then
-			if reason ~= "chunk unattempted" then
-				return false, nil, reason
-			end
+			if reason ~= "chunk unattempted" then return false, nil, reason end
 		else
 			granted[index] = prior
 		end
@@ -71,9 +69,7 @@ local function run<T>(chunks: { { string } }, outcomes: { Grant.ChunkOutcome }, 
 			table.insert(outcomes, prior)
 			continue
 		end
-		if host.progress then
-			host.progress(("grant chunk %d/%d assets=%d"):format(index, #chunks, #ids))
-		end
+		if host.progress then host.progress(("grant chunk %d/%d assets=%d"):format(index, #chunks, #ids)) end
 		local ok, prepared = pcall(host.prepare, ids)
 		if
 			not ok
@@ -89,16 +85,12 @@ local function run<T>(chunks: { { string } }, outcomes: { Grant.ChunkOutcome }, 
 			return false, nil, "outbound request preparation refused for chunk " .. tostring(index)
 		end
 		local refusal = host.check()
-		if refusal then
-			return false, nil, refusal
-		end
+		if refusal then return false, nil, refusal end
 		local aheadPath, terminalPath = host.paths(index)
 		local attempt = host.attempt or 1
 		local chunk = { index = index, count = #chunks, assetIds = ids, attempt = attempt }
 		local written, digest = host.intent(chunk, prepared, aheadPath)
-		if not written then
-			return false, nil, digest
-		end
+		if not written then return false, nil, digest end
 		local patch = send(prepared, host.send, ids)
 		local outcome: Grant.ChunkOutcome = {
 			index = index,
@@ -114,9 +106,7 @@ local function run<T>(chunks: { { string } }, outcomes: { Grant.ChunkOutcome }, 
 		if not patch.complete then
 			local previous: { Grant.ChunkOutcome } = {}
 			for _, recorded in outcomes do
-				if recorded.status == "GRANTED" then
-					table.insert(previous, recorded)
-				end
+				if recorded.status == "GRANTED" then table.insert(previous, recorded) end
 			end
 			successful = previous
 		end

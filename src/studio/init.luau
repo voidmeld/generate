@@ -32,11 +32,7 @@ export type Job = {
 }
 export type Stage = "call" | "facts" | "parts" | "size" | "budget" | "record"
 export type Result =
-	{
-		ok: true,
-		artifact: Generate.Artifact,
-		derivation: Generate.Derivation,
-	}
+	{ ok: true, artifact: Generate.Artifact, derivation: Generate.Derivation }
 	| { ok: false, stage: Stage, reason: string }
 
 local MEDIA_TYPE = "application/x-roblox-instance"
@@ -50,14 +46,10 @@ local TOOLS: { [Types.AssetKind]: string } = {
 }
 
 local function number3(value: unknown): { number }?
-	if type(value) ~= "table" then
-		return nil
-	end
+	if type(value) ~= "table" then return nil end
 	local items: { number } = {}
 	for _, item in value do
-		if type(item) ~= "number" then
-			return nil
-		end
+		if type(item) ~= "number" then return nil end
 		table.insert(items, item)
 	end
 	return if #items == 3 then items else nil
@@ -67,9 +59,7 @@ local function strings(value: unknown): { string }
 	local out: { string } = {}
 	if type(value) == "table" then
 		for _, item in value do
-			if type(item) == "string" then
-				table.insert(out, item)
-			end
+			if type(item) == "string" then table.insert(out, item) end
 		end
 	end
 	return out
@@ -78,20 +68,14 @@ end
 local function prompt(brief: Types.Brief): string
 	local intent = brief.intent
 	local parts = { intent.role }
-	if intent.style then
-		table.insert(parts, intent.style)
-	end
-	if intent.description then
-		table.insert(parts, intent.description)
-	end
+	if intent.style then table.insert(parts, intent.style) end
+	if intent.description then table.insert(parts, intent.description) end
 	return table.concat(parts, ". ")
 end
 
 local function call(brief: Types.Brief): (Call?, string?)
 	local tool = TOOLS[brief.kind]
-	if tool == nil then
-		return nil, `Studio generation has no tool for {brief.kind}`
-	end
+	if tool == nil then return nil, `Studio generation has no tool for {brief.kind}` end
 	local arguments: Arguments = { textPrompt = prompt(brief) }
 	local hint = brief.constraints.hintImage
 	if hint ~= nil then
@@ -102,9 +86,7 @@ local function call(brief: Types.Brief): (Call?, string?)
 	end
 	if tool == "generate_mesh" then
 		local size = number3(brief.constraints.size)
-		if size then
-			arguments.size = { x = size[1], y = size[2], z = size[3] }
-		end
+		if size then arguments.size = { x = size[1], y = size[2], z = size[3] } end
 		local triangles = brief.constraints.triangles
 		if type(triangles) == "number" then
 			if triangles < 12 or triangles > 20000 or triangles % 1 ~= 0 then
@@ -113,9 +95,7 @@ local function call(brief: Types.Brief): (Call?, string?)
 			arguments.maxTriangles = triangles
 		end
 		local names = strings(brief.constraints.parts)
-		if #names > 8 then
-			return nil, "Studio mesh generation names at most 8 parts"
-		end
+		if #names > 8 then return nil, "Studio mesh generation names at most 8 parts" end
 		if #names > 0 then
 			arguments.segmentation = "explicit"
 			arguments.partNames = table.concat(names, ", ")
@@ -131,9 +111,7 @@ local function call(brief: Types.Brief): (Call?, string?)
 		arguments.datamodel_type = "Edit"
 		local seconds = brief.constraints.seconds
 		if type(seconds) == "number" then
-			if seconds < 1 or seconds > 30 then
-				return nil, "a Studio animation lasts 1 to 30 seconds"
-			end
+			if seconds < 1 or seconds > 30 then return nil, "a Studio animation lasts 1 to 30 seconds" end
 			arguments.duration = seconds
 		end
 	end
@@ -166,9 +144,7 @@ local function canonicalFacts(facts: Facts): string
 	return `{facts.path}\n{facts.className}\n{facts.size[1]},{facts.size[2]},{facts.size[3]}\n{table.concat(parts, "\n")}\n{motion}`
 end
 
-local function failure(stage: Stage, reason: string): Result
-	return { ok = false, stage = stage, reason = reason }
-end
+local function failure(stage: Stage, reason: string): Result return { ok = false, stage = stage, reason = reason } end
 
 local function record(brief: Types.Brief, made: Call, facts: Facts, job: Job, metadata: { [string]: string }): Result
 	local canonical = canonicalFacts(facts)
@@ -199,9 +175,7 @@ local function record(brief: Types.Brief, made: Call, facts: Facts, job: Job, me
 		rights = job.rights,
 	}
 	local recorded, derivation = pcall(Generate.derivation, draft)
-	if not recorded then
-		return failure("record", tostring(derivation))
-	end
+	if not recorded then return failure("record", tostring(derivation)) end
 	return { ok = true, artifact = artifact, derivation = derivation }
 end
 
@@ -211,9 +185,7 @@ local function animation(brief: Types.Brief, made: Call, facts: Facts, job: Job)
 	if clip == nil or published == nil or published == "" then
 		return failure("facts", "the readback names no animation clip or no published animation")
 	end
-	if clip.length <= 0 then
-		return failure("facts", "the animation clip has no length")
-	end
+	if clip.length <= 0 then return failure("facts", "the animation clip has no length") end
 	local seconds = brief.constraints.seconds
 	if type(seconds) == "number" then
 		local tolerance = job.sizeTolerance or 0.1
@@ -222,9 +194,7 @@ local function animation(brief: Types.Brief, made: Call, facts: Facts, job: Job)
 		end
 	end
 	for _, joint in strings(brief.constraints.joints) do
-		if not table.find(clip.poses, joint) then
-			return failure("parts", `the clip does not pose {joint}`)
-		end
+		if not table.find(clip.poses, joint) then return failure("parts", `the clip does not pose {joint}`) end
 	end
 	return record(brief, made, facts, job, {
 		className = facts.className,
@@ -236,33 +206,23 @@ end
 
 local function accept(brief: Types.Brief, made: Call, facts: Facts, job: Job): Result
 	local expected, problem = call(brief)
-	if not expected then
-		return failure("call", problem or "the brief has no Studio call")
-	end
+	if not expected then return failure("call", problem or "the brief has no Studio call") end
 	if expected.tool ~= made.tool or Generate.canonical(expected.arguments) ~= Generate.canonical(made.arguments) then
 		return failure("call", "the call that ran is not the call the brief makes")
 	end
 	if type(facts.studioVersion) ~= "string" or facts.studioVersion == "" then
 		return failure("facts", "the readback names no Studio version")
 	end
-	if expected.tool == "generate_animation" then
-		return animation(brief, made, facts, job)
-	end
-	if #facts.parts == 0 then
-		return failure("facts", "the readback names no parts")
-	end
+	if expected.tool == "generate_animation" then return animation(brief, made, facts, job) end
+	if #facts.parts == 0 then return failure("facts", "the readback names no parts") end
 	local available: { [string]: boolean } = {}
 	for _, part in facts.parts do
 		available[part.name] = true
 		local hasContent = false
 		for _, value in part.content do
-			if value ~= "" then
-				hasContent = true
-			end
+			if value ~= "" then hasContent = true end
 		end
-		if not hasContent then
-			return failure("parts", `{part.name} has no generated content`)
-		end
+		if not hasContent then return failure("parts", `{part.name} has no generated content`) end
 	end
 	local named = strings(brief.constraints.parts)
 	if expected.tool == "generate_mesh" and #named == 0 and #facts.parts > 1 then
@@ -271,12 +231,8 @@ local function accept(brief: Types.Brief, made: Call, facts: Facts, job: Job): R
 	table.sort(named)
 	for _, name in named do
 		local key = name
-		if not available[key] and expected.tool == "generate_mesh" then
-			key = `{name}_geom`
-		end
-		if not available[key] then
-			return failure("parts", `the readback has no part named {name}`)
-		end
+		if not available[key] and expected.tool == "generate_mesh" then key = `{name}_geom` end
+		if not available[key] then return failure("parts", `the readback has no part named {name}`) end
 		available[key] = nil
 	end
 	local size = number3(brief.constraints.size)
@@ -408,13 +364,9 @@ return http:JSONEncode({
 })
 ]==]
 
-local function readback(tag: string): string
-	return string.format(BY_TAG, tag) .. READBACK
-end
+local function readback(tag: string): string return string.format(BY_TAG, tag) .. READBACK end
 
-local function readbackAt(path: string): string
-	return string.format(BY_PATH, path) .. READBACK
-end
+local function readbackAt(path: string): string return string.format(BY_PATH, path) .. READBACK end
 
 return table.freeze {
 	MEDIA_TYPE = MEDIA_TYPE,

@@ -6,20 +6,14 @@ local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local function found(path: string, source: string): string
 	local scanned = Closure.scan { [path] = source }
-	if #scanned.skipped > 0 then
-		return "skipped"
-	end
+	if #scanned.skipped > 0 then return "skipped" end
 	local out: { string } = {}
 	for _, reference in scanned.references do
 		table.insert(out, assert(reference.assetId or reference.semanticId))
 	end
 	table.sort(out)
-	if #scanned.computed > 0 then
-		table.insert(out, "?")
-	end
-	if #scanned.diagnostics > 0 then
-		table.insert(out, "!")
-	end
+	if #scanned.computed > 0 then table.insert(out, "?") end
+	if #scanned.diagnostics > 0 then table.insert(out, "!") end
 	return if #out == 0 then "-" else table.concat(out, "+")
 end
 

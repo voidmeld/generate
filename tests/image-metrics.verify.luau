@@ -106,16 +106,12 @@ describe("Image.metrics", function()
 		expect(census.transparentFraction):toBe(0.5)
 		expect(census.semiTransparentFraction):toBe(0.25)
 		expect(census.keyResidueFraction):toBe(0.25)
-		local solid = paint(4, 4, function()
-			return 10, 20, 30, 255
-		end)
+		local solid = paint(4, 4, function() return 10, 20, 30, 255 end)
 		expect(Image.metrics.opacityCensus(solid, LIMITS).hasOpacityChannel):toBe(false)
 	end)
 
 	it("measures hue, bright maxima and a periodic screen as plain observations", function()
-		local red = paint(8, 8, function()
-			return 220, 30, 30, 255
-		end)
+		local red = paint(8, 8, function() return 220, 30, 30, 255 end)
 		local chroma = Image.metrics.chroma(red, LIMITS, { fromDegrees = 340, toDegrees = 20, maxFraction = 0.5 })
 		expect(chroma.meanHue):toBe(0)
 		expect(chroma.hueBandFraction):toBe(1)

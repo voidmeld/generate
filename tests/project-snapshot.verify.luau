@@ -10,12 +10,8 @@ describe("frozen asset inputs", function()
 		local visits = 0
 		local memo: Snapshot.Memo = { read = {}, mounted = {} }
 		local host: Snapshot.Host = {
-			read = function(path)
-				return if path == "absent" then nil else path
-			end,
-			exists = function()
-				return true
-			end,
+			read = function(path) return if path == "absent" then nil else path end,
+			exists = function() return true end,
 			list = function(path)
 				visits += 1
 				if path:match "/data$" then
@@ -23,9 +19,7 @@ describe("frozen asset inputs", function()
 				end
 				return {}
 			end,
-			decode = function()
-				return { tree = { Data = { ["$path"] = "data" } } }
-			end,
+			decode = function() return { tree = { Data = { ["$path"] = "data" } } } end,
 		}
 		local function capture(root: string)
 			return Snapshot.capture("manifest", { "extra", "absent" }, root, host, memo)
@@ -52,25 +46,17 @@ describe("frozen asset inputs", function()
 			return names
 		end
 		return {
-			read = function(path)
-				return files[path]
-			end,
-			exists = function(path)
-				return files[path] ~= nil or next(under(path)) ~= nil
-			end,
+			read = function(path) return files[path] end,
+			exists = function(path) return files[path] ~= nil or next(under(path)) ~= nil end,
 			list = function(path)
-				if files[path] ~= nil then
-					error "not a directory"
-				end
+				if files[path] ~= nil then error "not a directory" end
 				local entries = {}
 				for name, kind in under(path) do
 					table.insert(entries, { name = name, type = if name == "linked" then "symlink" else kind })
 				end
 				return entries
 			end,
-			decode = function(bytes)
-				return projects[bytes] or error("not JSON", 0)
-			end,
+			decode = function(bytes) return projects[bytes] or error("not JSON", 0) end,
 		}
 	end
 
@@ -98,12 +84,8 @@ describe("frozen asset inputs", function()
 		local report = Closure.run(captured, {
 			readback = {
 				owner = { creatorType = "Group", creatorId = "1" },
-				send = function()
-					error "no asset was named"
-				end,
-				decode = function()
-					return nil
-				end,
+				send = function() error "no asset was named" end,
+				decode = function() return nil end,
 			},
 		})
 		expect(report.closed):toBe(false)

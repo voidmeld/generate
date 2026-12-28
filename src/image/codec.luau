@@ -13,22 +13,16 @@ export type Codec = {
 
 export type Digest = (bytes: string) -> string
 
-local function luma(r: number, g: number, b: number): number
-	return (299 * r + 587 * g + 114 * b) / 1000
-end
+local function luma(r: number, g: number, b: number): number return (299 * r + 587 * g + 114 * b) / 1000 end
 
-local function rounded(value: number): number
-	return math.floor(value * 10000 + 0.5) / 10000
-end
+local function rounded(value: number): number return math.floor(value * 10000 + 0.5) / 10000 end
 
 local function hueSaturation(r: number, g: number, b: number): (number, number, number)
 	local red, green, blue = r / 255, g / 255, b / 255
 	local maximum, minimum = math.max(red, green, blue), math.min(red, green, blue)
 	local lightness = (maximum + minimum) / 2
 	local delta = maximum - minimum
-	if delta == 0 then
-		return 0, 0, lightness
-	end
+	if delta == 0 then return 0, 0, lightness end
 	local saturation = delta / (1 - math.abs(2 * lightness - 1))
 	local hue: number
 	if maximum == red then
@@ -72,9 +66,7 @@ local function copy(image: Image): Image
 end
 
 local function rgba(image: Image): Image
-	if image.channels == 4 then
-		return copy(image)
-	end
+	if image.channels == 4 then return copy(image) end
 	if image.channels ~= 3 then
 		error("Generate image codec: an image lane transform requires RGB or RGBA pixels", 2)
 	end

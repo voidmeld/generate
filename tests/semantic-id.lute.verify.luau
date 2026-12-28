@@ -119,9 +119,12 @@ describe("semantic IDs", function()
 
 			local addresses = Generate.needs.catalog(
 				{ { semanticId = "icon.other", address = "rbxassetid" .. "://55" } },
-				Generate.needs.lookup(manifest, function(entry: Generate.DeliveryEntry): string?
-					return if entry.semanticId == id then "rbxassetid" .. "://77" else nil
-				end)
+				Generate.needs.lookup(
+					manifest,
+					function(entry: Generate.DeliveryEntry): string?
+						return if entry.semanticId == id then "rbxassetid" .. "://77" else nil
+					end
+				)
 			)
 			local source = ('return { icon = "asset:%s", other = "asset:icon.other" }'):format(id)
 			local scan = Roblox.assetClosure.scan { ["ui/Bar.luau"] = source }

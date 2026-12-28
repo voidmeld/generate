@@ -12,9 +12,7 @@ local RACER = "tests/fixtures/record-racer.luau"
 describe("record files", function()
 	it("creates each file once when processes race for it", function()
 		local root, rounds = "build/record-files-spec", 150
-		if fs.exists(root) then
-			fs.removeDirectory(root, { recursive = true })
-		end
+		if fs.exists(root) then fs.removeDirectory(root, { recursive = true }) end
 		fs.createDirectory(root, { makeParents = true })
 		local names = { "first", "second", "third" }
 		local ended = 0

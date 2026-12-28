@@ -58,18 +58,10 @@ describe("asset needs", function()
 
 	it("refuses conflicting addresses and blank catalog fields", function()
 		local entry = { semanticId = "town.thatch", address = "store://8" }
-		expect(function()
-			Generate.needs.catalog({ entry }, { ["town.thatch"] = "store://7" })
-		end):toThrow "town.thatch"
-		expect(function()
-			Generate.needs.catalog { entry, { semanticId = "town.thatch", address = "store://9" } }
-		end):toThrow "town.thatch"
-		expect(function()
-			Generate.needs.catalog { { semanticId = "", address = "store://7" } }
-		end):toThrow "semantic ID"
-		expect(function()
-			Generate.needs.catalog { { semanticId = "town.thatch", address = "  " } }
-		end):toThrow "address"
+		expect(function() Generate.needs.catalog({ entry }, { ["town.thatch"] = "store://7" }) end):toThrow "town.thatch"
+		expect(function() Generate.needs.catalog { entry, { semanticId = "town.thatch", address = "store://9" } } end):toThrow "town.thatch"
+		expect(function() Generate.needs.catalog { { semanticId = "", address = "store://7" } } end):toThrow "semantic ID"
+		expect(function() Generate.needs.catalog { { semanticId = "town.thatch", address = "  " } } end):toThrow "address"
 	end)
 
 	it("maps delivered entries to addresses and reports missing and unused assets", function()

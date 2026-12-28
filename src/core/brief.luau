@@ -4,6 +4,8 @@ local Canonical = require "./canonical"
 local Destination = require "./destination"
 local Secret = require "./secret"
 local Types = require "./types"
+local Validation = require "./validation"
+local nonempty = Validation.nonempty "brief"
 
 type Brief = Types.Brief
 type BriefDraft = Types.BriefDraft
@@ -33,12 +35,7 @@ local KINDS: { [string]: boolean } = {
 	other = true,
 }
 
-local RIGHTS_FACTS: { [string]: boolean } = {
-	source = true,
-	license = true,
-	owner = true,
-	consent = true,
-}
+local RIGHTS_FACTS: { [string]: boolean } = { source = true, license = true, owner = true, consent = true }
 
 local REVIEW_FIELDS: { [string]: boolean } = {
 	rubric = true,
@@ -49,21 +46,12 @@ local REVIEW_FIELDS: { [string]: boolean } = {
 	independence = true,
 }
 
-local function nonempty(value: unknown, label: string): string
-	if type(value) ~= "string" or value == "" then
-		error("Generate brief " .. label .. " must be a non-empty string", 3)
-	end
-	return value
-end
-
 local function uniqueStrings(values: { string }, label: string): { string }
 	local seen: { [string]: boolean } = {}
 	local result: { string } = {}
 	for _, value in values do
 		nonempty(value, label)
-		if seen[value] then
-			error(("Generate brief %s contains duplicate %q"):format(label, value), 3)
-		end
+		if seen[value] then error(("Generate brief %s contains duplicate %q"):format(label, value), 3) end
 		seen[value] = true
 		table.insert(result, value)
 	end
@@ -71,15 +59,11 @@ local function uniqueStrings(values: { string }, label: string): { string }
 end
 
 local function create(draft: BriefDraft): Brief
-	if type(draft) ~= "table" then
-		error("Generate.brief expects a table", 2)
-	end
+	if type(draft) ~= "table" then error("Generate.brief expects a table", 2) end
 	if draft.schemaVersion ~= nil and draft.schemaVersion ~= SCHEMA_VERSION then
 		error(("Generate brief schemaVersion must be %d"):format(SCHEMA_VERSION), 2)
 	end
-	if not KINDS[draft.kind] then
-		error("Generate brief kind is unsupported: " .. tostring(draft.kind), 2)
-	end
+	if not KINDS[draft.kind] then error("Generate brief kind is unsupported: " .. tostring(draft.kind), 2) end
 	if type(draft.intent) ~= "table" or type(draft.review) ~= "table" or type(draft.delivery) ~= "table" then
 		error("Generate brief requires intent, review, and delivery contracts", 2)
 	end
@@ -91,9 +75,7 @@ local function create(draft: BriefDraft): Brief
 	local destination, hostVerification =
 		Destination.normalize(draft.delivery.destination, draft.delivery.hostVerification)
 	local views = uniqueStrings(draft.review.views, "review.views")
-	if #views == 0 then
-		error("Generate brief review.views must name at least one canonical view", 2)
-	end
+	if #views == 0 then error("Generate brief review.views must name at least one canonical view", 2) end
 	local blindness: Types.ReviewRequirement = draft.review.blindness or "optional"
 	if blindness ~= "required" and blindness ~= "optional" then
 		error("Generate brief review.blindness must be required or optional", 2)
@@ -130,9 +112,7 @@ local function create(draft: BriefDraft): Brief
 		if not RIGHTS_FACTS[name] then
 			error(("Generate brief provenance.requiredRightsFacts names unknown fact %q"):format(tostring(name)), 2)
 		end
-		if seenFact[name] then
-			error(("Generate brief provenance.requiredRightsFacts repeats %q"):format(name), 2)
-		end
+		if seenFact[name] then error(("Generate brief provenance.requiredRightsFacts repeats %q"):format(name), 2) end
 		seenFact[name] = true
 		table.insert(requiredFacts, name)
 	end
@@ -141,9 +121,7 @@ local function create(draft: BriefDraft): Brief
 	if draft.constraints ~= nil then
 		assert(type(draft.constraints) == "table")
 		for key, value in draft.constraints do
-			if type(key) ~= "string" then
-				error("Generate brief constraints require string keys", 2)
-			end
+			if type(key) ~= "string" then error("Generate brief constraints require string keys", 2) end
 			constraints[key] = value
 		end
 	end
@@ -167,10 +145,7 @@ local function create(draft: BriefDraft): Brief
 			blindness = blindness,
 			independence = independence,
 		},
-		provenance = {
-			requireParentLineage = requireParentLineage,
-			requiredRightsFacts = requiredFacts,
-		},
+		provenance = { requireParentLineage = requireParentLineage, requiredRightsFacts = requiredFacts },
 		delivery = {
 			semanticId = nonempty(draft.delivery.semanticId, "delivery.semanticId"),
 			target = nonempty(draft.delivery.target, "delivery.target"),
@@ -181,11 +156,6 @@ local function create(draft: BriefDraft): Brief
 	}
 end
 
-local function fingerprint(brief: Brief): string
-	return Canonical.fingerprint(brief)
-end
+local function fingerprint(brief: Brief): string return Canonical.fingerprint(brief) end
 
-return {
-	create = create,
-	fingerprint = fingerprint,
-}
+return { create = create, fingerprint = fingerprint }

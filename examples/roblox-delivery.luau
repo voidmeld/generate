@@ -1,34 +1,19 @@
 --!strict
 
-local crypto = require "@lute/crypto"
+local sha256 = require "../tools/lib/sha256"
 local json = require "@std/json"
 local Generate = require "../src/core"
 local Roblox = require "../src/roblox"
 
-local function sha256(bytes: string): string
-	local digest = crypto.digest(crypto.hash.sha256, bytes)
-	local pieces: { string } = {}
-	for index = 0, buffer.len(digest) - 1 do
-		table.insert(pieces, string.format("%02x", buffer.readu8(digest, index)))
-	end
-	return table.concat(pieces)
-end
-
 local records: { [string]: Roblox.DeliveryRecord } = {}
 local store: Roblox.DeliveryStore = {
-	read = function(key)
-		return records[key]
-	end,
+	read = function(key) return records[key] end,
 	create = function(key, record)
-		if records[key] then
-			return false
-		end
+		if records[key] then return false end
 		records[key] = record
 		return true
 	end,
-	write = function(key, record)
-		records[key] = record
-	end,
+	write = function(key, record) records[key] = record end,
 }
 
 local creator: Roblox.DeliveryCreator = { kind = "group", id = "1000001" }
@@ -59,9 +44,7 @@ local config: Roblox.DeliveryConfig = {
 	store = store,
 	sha256 = sha256,
 	json = {
-		encode = function(value: unknown): string
-			return Generate.orderedJson.value(value)
-		end,
+		encode = function(value: unknown): string return Generate.orderedJson.value(value) end,
 		decode = json.deserialize,
 	},
 	headers = function(purpose)
@@ -69,9 +52,7 @@ local config: Roblox.DeliveryConfig = {
 		return { ["x-api-key"] = "example-key-for-" .. purpose }
 	end,
 	send = fakeCloud,
-	now = function()
-		return 0
-	end,
+	now = function() return 0 end,
 	wait = function() end,
 	polls = 1,
 	interval = 1,

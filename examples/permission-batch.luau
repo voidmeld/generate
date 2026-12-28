@@ -1,24 +1,13 @@
 --!strict
 
-local crypto = require "@lute/crypto"
+local sha256 = require "../tools/lib/sha256"
 local json = require "@std/json"
 local Generate = require "../src/core"
 local Roblox = require "../src/roblox"
 
 local Batch, Grant, Journal = Roblox.permissionBatch, Roblox.permissionGrant, Roblox.permissionJournal
 
-local function sha256(bytes: string): string
-	local digest = crypto.digest(crypto.hash.sha256, bytes)
-	local pieces: { string } = {}
-	for index = 0, buffer.len(digest) - 1 do
-		table.insert(pieces, string.format("%02x", buffer.readu8(digest, index)))
-	end
-	return table.concat(pieces)
-end
-
-local function encode(value: unknown): string
-	return Generate.orderedJson.value(value)
-end
+local encode = function(value: unknown): string return Generate.orderedJson.value(value) end
 
 local Wire = require "../src/roblox/wire"
 local object = Wire.object
@@ -38,9 +27,7 @@ local scope: Roblox.PermissionJournalScope = {
 
 local files: { [string]: string } = {}
 local function create(path: string, row: { [string]: unknown }): (boolean, string)
-	if files[path] ~= nil then
-		return false, "an immutable receipt already exists at " .. path
-	end
+	if files[path] ~= nil then return false, "an immutable receipt already exists at " .. path end
 	local bytes = encode(row)
 	files[path] = bytes
 	return true, sha256(bytes)
@@ -56,9 +43,7 @@ local function fakeCloud(request: Roblox.CloudRequest): Roblox.CloudResponse
 		for _, entry in requests do
 			local granted = object(entry)
 			local assetId = if granted then granted.assetId else nil
-			if type(assetId) == "number" then
-				table.insert(ids, assetId)
-			end
+			if type(assetId) == "number" then table.insert(ids, assetId) end
 		end
 	end
 	return { ok = true, status = 200, body = encode { successAssetIds = ids, errors = {} } }
@@ -74,9 +59,7 @@ local function host(): Roblox.PermissionBatchHost<string>
 		encode = encode,
 		read = function(index, ids)
 			local bytes = files[terminalPath(index)]
-			if bytes == nil then
-				return nil, "chunk unattempted"
-			end
+			if bytes == nil then return nil, "chunk unattempted" end
 			local row = object(json.deserialize(bytes))
 			if row == nil or row.status ~= "CHUNK_GRANTED" then
 				return nil, "chunk " .. tostring(index) .. " was attempted without a grant; retry refused"
@@ -102,12 +85,8 @@ local function host(): Roblox.PermissionBatchHost<string>
 			},
 				""
 		end,
-		prepare = function(ids)
-			return Grant.prepare(encode, UNIVERSE, ids)
-		end,
-		check = function()
-			return nil
-		end,
+		prepare = function(ids) return Grant.prepare(encode, UNIVERSE, ids) end,
+		check = function() return nil end,
 		paths = function(index)
 			local stem = Journal.chunk(scope, grantSet, index) .. ".attempt-1."
 			return stem .. "write-ahead.json", stem .. "terminal.json"
@@ -122,9 +101,7 @@ local function host(): Roblox.PermissionBatchHost<string>
 				patch = { attempted = false },
 			})
 		end,
-		send = function(request)
-			return Grant.attempt(fakeCloud, json.deserialize, request)
-		end,
+		send = function(request) return Grant.attempt(fakeCloud, json.deserialize, request) end,
 		terminal = function(chunk, outcome, path)
 			local written, digest = create(path, {
 				contract = CONTRACT,
@@ -134,9 +111,7 @@ local function host(): Roblox.PermissionBatchHost<string>
 				chunk = chunk,
 				patch = outcome.patch,
 			})
-			if not written then
-				return nil, digest
-			end
+			if not written then return nil, digest end
 			return path, digest
 		end,
 	}
@@ -154,24 +129,12 @@ for path in files do
 end
 table.sort(listed)
 local problem = Journal.problem(scope, { scope.root }, { contract = CONTRACT, completed = "COMPLETE", chunkSize = 2 }, {
-	list = function()
-		return listed
-	end,
-	read = function(path)
-		return files[path]
-	end,
-	decode = function(bytes)
-		return if bytes then object(json.deserialize(bytes)) else nil
-	end,
-	reconciled = function()
-		return false
-	end,
-	sourceMatches = function()
-		return true
-	end,
-	grantMatches = function()
-		return true
-	end,
+	list = function() return listed end,
+	read = function(path) return files[path] end,
+	decode = function(bytes) return if bytes then object(json.deserialize(bytes)) else nil end,
+	reconciled = function() return false end,
+	sourceMatches = function() return true end,
+	grantMatches = function() return true end,
 })
 assert(problem == nil, problem)
 

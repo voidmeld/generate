@@ -17,9 +17,7 @@ local function chunk(kind: string, payload: string): string
 		for _ = 1, 8 do
 			local carry = remainder % 2 == 1
 			remainder = bit32.rshift(remainder, 1)
-			if carry then
-				remainder = bit32.bxor(remainder, 0xEDB88320)
-			end
+			if carry then remainder = bit32.bxor(remainder, 0xEDB88320) end
 		end
 	end
 	return string.pack(">I4", #payload) .. body .. string.pack(">I4", bit32.bnot(remainder))
@@ -38,9 +36,7 @@ describe("Image.measure", function()
 
 	local function harness(files: { [string]: string }): { exists: (string) -> boolean, read: (string) -> string }
 		return {
-			exists = function(path: string): boolean
-				return files[path] ~= nil
-			end,
+			exists = function(path: string): boolean return files[path] ~= nil end,
 			read = function(path: string): string
 				return files[path] or error("spec harness read a path that does not exist: " .. path)
 			end,
@@ -74,23 +70,24 @@ describe("Image.measure", function()
 	it("refuses a PNG that was cut or changed after it was written", function()
 		local whole = png(1024, 1024, "pixels")
 		expect(Measure.measure(MEASURE, whole).ok):toBe(true)
-		local cases: { { bytes: string, says: string } } = {
-			{ bytes = string.sub(whole, 1, 24), says = "chunk IHDR declares 13 bytes the file does not carry" },
-			{ bytes = string.sub(whole, 1, -13), says = "stops before its IEND chunk" },
-			{ bytes = string.sub(whole, 1, -18), says = "bytes the file does not carry" },
-			{ bytes = (string.gsub(whole, "pixels", "pixelz")), says = "chunk IDAT at byte 33 does not match" },
-			{ bytes = (string.gsub(whole, "\8\6\0", "\8\2\0")), says = "chunk IHDR at byte 8 does not match" },
+		local cases = {
+			{ string.sub(whole, 1, 24), "chunk IHDR declares 13 bytes the file does not carry" },
+			{ string.sub(whole, 1, -13), "stops before its IEND chunk" },
+			{ string.sub(whole, 1, -18), "bytes the file does not carry" },
+			{ (string.gsub(whole, "pixels", "pixelz")), "chunk IDAT at byte 33 does not match" },
+			{ (string.gsub(whole, "\8\6\0", "\8\2\0")), "chunk IHDR at byte 8 does not match" },
 			{
-				bytes = "\137PNG\r\n\26\n"
+				"\137PNG\r\n\26\n"
 					.. chunk("IHDR", string.pack(">I4I4BBBBB", 1024, 1024, 8, 6, 0, 0, 0))
 					.. chunk("IEND", ""),
-				says = "no IDAT chunk",
+				"no IDAT chunk",
 			},
 		}
 		for _, case in cases do
-			local outcome = Measure.measure(MEASURE, case.bytes)
+			local bytes, says = case[1], case[2]
+			local outcome = Measure.measure(MEASURE, bytes)
 			expect(outcome.ok):toBe(false)
-			expect(if outcome.ok then "" else outcome.diagnostic):toContain(case.says)
+			expect(if outcome.ok then "" else outcome.diagnostic):toContain(says)
 		end
 	end)
 

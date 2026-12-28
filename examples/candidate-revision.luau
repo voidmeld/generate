@@ -40,8 +40,4 @@ print(tostring(settled.settled))
 print(tostring(refused))
 print("supersede to revision " .. tostring(Generate.rollCandidate(settled, superseding).revision))
 
-return {
-	history = history,
-	rolled = rolled,
-	settled = settled,
-}
+return { history = history, rolled = rolled, settled = settled }

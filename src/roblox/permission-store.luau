@@ -15,20 +15,14 @@ local function memory(seed: { [string]: string }?): Store
 		list = function(root: string): { string }
 			local paths: { string } = {}
 			for path in held do
-				if RecordFiles.under(root, path) then
-					table.insert(paths, path)
-				end
+				if RecordFiles.under(root, path) then table.insert(paths, path) end
 			end
 			table.sort(paths)
 			return paths
 		end,
-		read = function(path: string): string?
-			return held[path]
-		end,
+		read = function(path: string): string? return held[path] end,
 		create = function(path: string, bytes: string): (boolean, string)
-			if held[path] ~= nil then
-				return false, "an immutable record already exists at " .. path
-			end
+			if held[path] ~= nil then return false, "an immutable record already exists at " .. path end
 			held[path] = bytes
 			return true, ""
 		end,

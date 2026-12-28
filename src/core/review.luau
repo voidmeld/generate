@@ -3,6 +3,9 @@
 local Canonical = require "./canonical"
 local Secret = require "./secret"
 local Types = require "./types"
+local Validation = require "./validation"
+local nonempty = Validation.nonempty "review"
+local isSha256 = Validation.isSha256
 
 type ArtifactRef = Types.ArtifactRef
 type CandidateRevision = Types.CandidateRevision
@@ -22,17 +25,6 @@ local SCHEMA_VERSION = 1
 local CERTAINTY: { [string]: boolean } = { high = true, medium = true, low = true }
 local VERDICT: { [string]: boolean } = { approved = true, rejected = true, abstained = true }
 local CONTEXT: { [string]: boolean } = { independent = true, shared = true }
-
-local function nonempty(value: unknown, label: string, level: number): string
-	if type(value) ~= "string" or value == "" then
-		error("Generate review " .. label .. " must be a non-empty string", level)
-	end
-	return value
-end
-
-local function isSha256(value: string): boolean
-	return #value == 64 and string.match(value, "^[0-9a-f]+$") ~= nil
-end
 
 local function rubric(identity: RubricIdentity, label: string, level: number): RubricIdentity
 	if type(identity) ~= "table" then
@@ -74,18 +66,14 @@ local function candidateFingerprint(candidate: {
 	}
 end
 
-local function evidenceFingerprint(evidence: { EvidenceRef }): string
-	return Canonical.fingerprint(evidence)
-end
+local function evidenceFingerprint(evidence: { EvidenceRef }): string return Canonical.fingerprint(evidence) end
 
 local function packet(draft: ReviewPacketDraft, binding: Types.PacketBinding): ReviewPacket
 	if type(draft) ~= "table" or type(binding) ~= "table" then
 		error("Generate.reviewPacket expects a draft and its plan binding", 2)
 	end
 	local candidateDraft = draft.candidate
-	if type(candidateDraft) ~= "table" then
-		error("Generate review packet requires an exact candidate revision", 2)
-	end
+	if type(candidateDraft) ~= "table" then error("Generate review packet requires an exact candidate revision", 2) end
 	if type(candidateDraft.revision) ~= "number" or candidateDraft.revision < 1 or candidateDraft.revision % 1 ~= 0 then
 		error("Generate review packet candidate revision must be a positive integer", 2)
 	end
@@ -99,9 +87,7 @@ local function packet(draft: ReviewPacketDraft, binding: Types.PacketBinding): R
 		seenArtifact[value.id] = true
 		table.insert(artifacts, value)
 	end
-	if #artifacts == 0 then
-		error("Generate review packet must bind at least one candidate artifact digest", 2)
-	end
+	if #artifacts == 0 then error("Generate review packet must bind at least one candidate artifact digest", 2) end
 	local evidence: { EvidenceRef } = {}
 	local seenEvidence: { [string]: boolean } = {}
 	for index, reference in draft.evidence do
@@ -121,28 +107,20 @@ local function packet(draft: ReviewPacketDraft, binding: Types.PacketBinding): R
 		}
 		table.insert(evidence, entry)
 	end
-	if #evidence == 0 then
-		error("Generate review packet must bind at least one evidence artifact digest", 2)
-	end
+	if #evidence == 0 then error("Generate review packet must bind at least one evidence artifact digest", 2) end
 	local views: { string } = {}
 	local seenView: { [string]: boolean } = {}
 	for index, view in draft.requestedViews do
 		local value = nonempty(view, ("packet requestedViews %d"):format(index), 3)
-		if seenView[value] then
-			error(("Generate review packet repeats requested view %q"):format(value), 2)
-		end
+		if seenView[value] then error(("Generate review packet repeats requested view %q"):format(value), 2) end
 		seenView[value] = true
 		table.insert(views, value)
 	end
-	if #views == 0 then
-		error("Generate review packet must name the requested canonical views", 2)
-	end
+	if #views == 0 then error("Generate review packet must name the requested canonical views", 2) end
 	local environment: Types.StringMap = draft.captureEnvironment or {}
 	local capture = table.clone(environment)
 	Secret.validate(capture, "Generate review packet captureEnvironment")
-	if next(capture) == nil then
-		error("Generate review packet must record the capture environment it bound", 2)
-	end
+	if next(capture) == nil then error("Generate review packet must record the capture environment it bound", 2) end
 	local candidate: CandidateRevision = {
 		candidateId = nonempty(candidateDraft.candidateId, "packet candidate candidateId", 3),
 		revision = candidateDraft.revision,
@@ -178,18 +156,14 @@ local function optionalFamily(value: string?, name: string): string?
 end
 
 local function decision(draft: ReviewDecisionDraft): ReviewDecision
-	if type(draft) ~= "table" then
-		error("Generate.reviewDecision expects a table", 2)
-	end
+	if type(draft) ~= "table" then error("Generate.reviewDecision expects a table", 2) end
 	if not CERTAINTY[draft.certainty] then
 		error("Generate review decision certainty must be high, medium, or low", 2)
 	end
 	if not VERDICT[draft.verdict] then
 		error("Generate review decision verdict must be approved, rejected, or abstained", 2)
 	end
-	if not CONTEXT[draft.context] then
-		error("Generate review decision context must be independent or shared", 2)
-	end
+	if not CONTEXT[draft.context] then error("Generate review decision context must be independent or shared", 2) end
 	if type(draft.blind) ~= "boolean" then
 		error("Generate review decision must state whether the reviewer was blind", 2)
 	end
@@ -390,16 +364,9 @@ end
 
 local function binds(review: ResolvedReview, artifactId: string, digest: string): boolean
 	for _, reference in review.candidateArtifacts do
-		if reference.id == artifactId and reference.digest == digest then
-			return true
-		end
+		if reference.id == artifactId and reference.digest == digest then return true end
 	end
 	return false
 end
 
-return {
-	packet = packet,
-	decision = decision,
-	resolve = resolve,
-	binds = binds,
-}
+return { packet = packet, decision = decision, resolve = resolve, binds = binds }

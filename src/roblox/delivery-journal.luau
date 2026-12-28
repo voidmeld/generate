@@ -48,21 +48,17 @@ local TEXT_FIELDS: { string } = {
 	"reason",
 }
 
-local function unwrap(item: unknown): unknown
-	return if type(item) == "userdata" then nil else item
-end
+local function unwrap(item: unknown): unknown return if type(item) == "userdata" then nil else item end
 
-local function field(value: unknown, name: string): unknown
-	return unwrap(Wire.field(value, name))
-end
+local function field(value: unknown, name: string): unknown return unwrap(Wire.field(value, name)) end
 
 local function encodeKey(key: string): string
-	if string.find(key, "^[%w_%-]*$") ~= nil then
-		return key
-	end
-	local encoded = string.gsub(key, "[^%w_%-]", function(character: string): string
-		return ("%%%02X"):format(string.byte(character))
-	end)
+	if string.find(key, "^[%w_%-]*$") ~= nil then return key end
+	local encoded = string.gsub(
+		key,
+		"[^%w_%-]",
+		function(character: string): string return ("%%%02X"):format(string.byte(character)) end
+	)
 	return encoded
 end
 
@@ -70,22 +66,20 @@ local function decodeKey(name: string): string?
 	if string.find(name, "%", 1, true) == nil then
 		return if name ~= "" and string.find(name, "^[%w_%-]*$") ~= nil then name else nil
 	end
-	local key = string.gsub(name, "%%(%x%x)", function(digits: string): string
-		return string.char(tonumber(digits, 16) or 0)
-	end)
+	local key = string.gsub(
+		name,
+		"%%(%x%x)",
+		function(digits: string): string return string.char(tonumber(digits, 16) or 0) end
+	)
 	return if key ~= "" and encodeKey(key) == name then key else nil
 end
 
 local function textMap(value: unknown): { [string]: string }?
-	if type(value) ~= "table" then
-		return nil
-	end
+	if type(value) ~= "table" then return nil end
 	local out: { [string]: string } = {}
 	for key, item in value do
 		if type(key) == "string" then
-			if type(item) ~= "string" then
-				return nil
-			end
+			if type(item) ~= "string" then return nil end
 			out[key] = item
 		end
 	end
@@ -94,13 +88,9 @@ end
 
 local function restore(value: unknown): (Delivery.Record?, string)
 	local obj = Wire.object(value)
-	if obj == nil then
-		return nil, "attempt"
-	end
+	if obj == nil then return nil, "attempt" end
 	local attempt = unwrap(obj.attempt)
-	if type(attempt) ~= "string" or attempt == "" then
-		return nil, "attempt"
-	end
+	if type(attempt) ~= "string" or attempt == "" then return nil, "attempt" end
 	local texts: { [string]: string } = {}
 	for _, name in TEXT_FIELDS do
 		local item = unwrap(obj[name])
@@ -111,15 +101,9 @@ local function restore(value: unknown): (Delivery.Record?, string)
 		end
 	end
 	local startedAt, byteCount, retries = unwrap(obj.startedAt), unwrap(obj.byteCount), unwrap(obj.retries)
-	if startedAt ~= nil and type(startedAt) ~= "number" then
-		return nil, "startedAt"
-	end
-	if byteCount ~= nil and type(byteCount) ~= "number" then
-		return nil, "byteCount"
-	end
-	if retries ~= nil and (type(retries) ~= "number" or retries < 1 or retries % 1 ~= 0) then
-		return nil, "retries"
-	end
+	if startedAt ~= nil and type(startedAt) ~= "number" then return nil, "startedAt" end
+	if byteCount ~= nil and type(byteCount) ~= "number" then return nil, "byteCount" end
+	if retries ~= nil and (type(retries) ~= "number" or retries < 1 or retries % 1 ~= 0) then return nil, "retries" end
 	local record: Delivery.Record = {
 		attempt = attempt,
 		source = texts.source,
@@ -151,36 +135,26 @@ local function restore(value: unknown): (Delivery.Record?, string)
 	local creator = unwrap(obj.creator)
 	if creator ~= nil then
 		local kind, id = field(creator, "kind"), field(creator, "id")
-		if type(id) ~= "string" or (kind ~= "group" and kind ~= "user") then
-			return nil, "creator"
-		end
+		if type(id) ~= "string" or (kind ~= "group" and kind ~= "user") then return nil, "creator" end
 		record.creator = { kind = if kind == "group" then "group" else "user", id = id }
 	end
 	local review = unwrap(obj.review)
 	if review ~= nil then
 		local by, decided, shows = field(review, "by"), field(review, "verdict"), field(review, "shows")
 		local digest = field(review, "sha256")
-		if type(by) ~= "string" or type(decided) ~= "string" or type(shows) ~= "string" then
-			return nil, "review"
-		end
-		if digest ~= nil and type(digest) ~= "string" then
-			return nil, "review"
-		end
+		if type(by) ~= "string" or type(decided) ~= "string" or type(shows) ~= "string" then return nil, "review" end
+		if digest ~= nil and type(digest) ~= "string" then return nil, "review" end
 		record.review = { by = by, verdict = decided, shows = shows, sha256 = digest }
 	end
 	local identity = unwrap(obj.identity)
 	if identity ~= nil then
 		record.identity = textMap(identity)
-		if record.identity == nil then
-			return nil, "identity"
-		end
+		if record.identity == nil then return nil, "identity" end
 	end
 	local provenance = unwrap(obj.provenance)
 	if provenance ~= nil then
 		local link, artifactId = textMap(provenance), field(provenance, "artifactId")
-		if link == nil or type(artifactId) ~= "string" then
-			return nil, "provenance"
-		end
+		if link == nil or type(artifactId) ~= "string" then return nil, "provenance" end
 		record.provenance = {
 			artifactId = artifactId,
 			semanticId = link.semanticId,
@@ -196,9 +170,7 @@ local function restore(value: unknown): (Delivery.Record?, string)
 	end
 	local duplicates = unwrap(obj.duplicates)
 	if duplicates ~= nil then
-		if type(duplicates) ~= "table" then
-			return nil, "duplicates"
-		end
+		if type(duplicates) ~= "table" then return nil, "duplicates" end
 		local held: { Delivery.Duplicate } = {}
 		for _, duplicate in duplicates do
 			local operation, assetId = field(duplicate, "operation"), field(duplicate, "assetId")
@@ -220,14 +192,10 @@ local function restore(value: unknown): (Delivery.Record?, string)
 	end
 	local authority = unwrap(obj.authority)
 	if authority ~= nil then
-		if type(authority) ~= "table" then
-			return nil, "authority"
-		end
+		if type(authority) ~= "table" then return nil, "authority" end
 		local evidence: Delivery.Authority = {}
 		for key, item in authority do
-			if type(key) == "string" then
-				evidence[key] = Delivery.plain(item)
-			end
+			if type(key) == "string" then evidence[key] = Delivery.plain(item) end
 		end
 		record.authority = evidence
 	end
@@ -250,9 +218,7 @@ local function files(host: Host): Journal
 	end
 	local function parse(path: string, bytes: string, key: string, revision: number): Delivery.Record
 		local decoded, value = pcall(json.decode, bytes)
-		if not decoded or type(value) ~= "table" then
-			error(path .. " is not a delivery record", 0)
-		end
+		if not decoded or type(value) ~= "table" then error(path .. " is not a delivery record", 0) end
 		local body: unknown = value
 		if revision > 1 or field(value, "contract") ~= nil then
 			if field(value, "contract") ~= CONTRACT or field(value, "revision") ~= revision then
@@ -264,9 +230,7 @@ local function files(host: Host): Journal
 			body = field(value, "record")
 		end
 		local record, wrong = restore(body)
-		if record == nil then
-			error(("%s has a malformed %s"):format(path, wrong), 0)
-		end
+		if record == nil then error(("%s has a malformed %s"):format(path, wrong), 0) end
 		if body ~= value and field(value, "fingerprint") ~= Generate.fingerprint(record) then
 			error(path .. " changed after it was written; its record does not match its fingerprint", 0)
 		end
@@ -277,9 +241,7 @@ local function files(host: Host): Journal
 	local function open(key: string, revision: number): Delivery.Record?
 		local path = pathOf(key, revision)
 		local bytes = records.read(path)
-		if bytes == nil then
-			return nil
-		end
+		if bytes == nil then return nil end
 		local held = parsed[path]
 		if held == nil or held.bytes ~= bytes then
 			held = { bytes = bytes, record = parse(path, bytes, key, revision) }
@@ -289,16 +251,12 @@ local function files(host: Host): Journal
 	end
 	local known: { [string]: number } = {}
 	local scanned = false
-	local function learn(key: string, revision: number)
-		known[key] = math.max(known[key] or 0, revision)
-	end
+	local function learn(key: string, revision: number) known[key] = math.max(known[key] or 0, revision) end
 	local function scan(): { [string]: boolean }
 		local found: { [string]: boolean } = {}
 		for _, path in records.list(root) do
 			local name = string.match(string.sub(path, #root + 2), "^(.*)%.json$")
-			if name == nil then
-				continue
-			end
+			if name == nil then continue end
 			local stem, digits = string.match(name, "^([^%.]*)%.([1-9]%d*)$")
 			local key = decodeKey(stem or name)
 			local revision = if digits then tonumber(digits) else 1
@@ -324,9 +282,7 @@ local function files(host: Host): Journal
 				end
 				if (known[key] or 0) <= revision then
 					local fresh = if record then restore(record) else nil
-					if fresh then
-						fresh.revision = revision
-					end
+					if fresh then fresh.revision = revision end
 					return revision, fresh
 				end
 				following = open(key, revision + 1)
@@ -341,9 +297,7 @@ local function files(host: Host): Journal
 	local function append(key: string, revision: number, record: Delivery.Record): boolean
 		local path = pathOf(key, revision)
 		local kept, wrong = restore(record)
-		if kept == nil then
-			error(("the record of %s has a malformed %s"):format(key, wrong), 0)
-		end
+		if kept == nil then error(("the record of %s has a malformed %s"):format(key, wrong), 0) end
 		local bytes = json.encode {
 			contract = CONTRACT,
 			key = key,
@@ -351,30 +305,20 @@ local function files(host: Host): Journal
 			fingerprint = Generate.fingerprint(kept),
 			record = kept,
 		}
-		if type(bytes) ~= "string" then
-			error("the json encoder returned no text", 0)
-		end
+		if type(bytes) ~= "string" then error("the json encoder returned no text", 0) end
 		local survived, written = pcall(parse, path, bytes, key, revision)
-		if not survived then
-			error("the record of " .. key .. " does not survive its own encoding", 0)
-		end
+		if not survived then error("the record of " .. key .. " does not survive its own encoding", 0) end
 		local outcome, reason = records.create(path, bytes)
-		if outcome == "failed" then
-			error(reason, 0)
-		end
+		if outcome == "failed" then error(reason, 0) end
 		learn(key, revision)
-		if outcome ~= "created" then
-			return false
-		end
+		if outcome ~= "created" then return false end
 		parsed[path] = { bytes = bytes, record = written }
 		scan()
 		return known[key] == revision
 	end
 
 	local function claims(key: string): boolean
-		if string.find(key, "_retry_%d+$") == nil then
-			return false
-		end
+		if string.find(key, "_retry_%d+$") == nil then return false end
 		local readable, record = pcall(open, key, 1)
 		return readable and record ~= nil and record.attempt == "claim"
 	end
@@ -399,9 +343,7 @@ local function files(host: Host): Journal
 		list = function(): { string }
 			local keys: { string } = {}
 			for key in scan() do
-				if not claims(key) then
-					table.insert(keys, key)
-				end
+				if not claims(key) then table.insert(keys, key) end
 			end
 			table.sort(keys)
 			return keys
@@ -411,9 +353,7 @@ end
 
 local function doubled(record: Delivery.Record): boolean
 	for _, duplicate in record.duplicates or {} do
-		if not duplicate.settled then
-			return true
-		end
+		if not duplicate.settled then return true end
 	end
 	return false
 end
@@ -433,9 +373,7 @@ local function proven(config: Delivery.Config, key: string, record: Delivery.Rec
 		return false
 	end
 	local digest = record.sha256
-	if digest == nil then
-		return record.kind ~= nil
-	end
+	if digest == nil then return record.kind ~= nil end
 	return (key == digest or key == digest .. "_" .. tostring(record.assetType))
 		and record.version ~= nil
 		and record.version ~= ""
@@ -493,14 +431,7 @@ local function reconcile(config: Delivery.Config, options: ReconcileOptions?): R
 		elseif outcome.verdict == "hold" then
 			state = "pending"
 		end
-		return {
-			key = key,
-			state = state,
-			reason = reason,
-			detail = detail,
-			assetId = kept.assetId,
-			record = kept,
-		}
+		return { key = key, state = state, reason = reason, detail = detail, assetId = kept.assetId, record = kept }
 	end
 
 	local function settle(key: string, record: Delivery.Record, repeated: boolean): ReconcileRow
@@ -517,15 +448,9 @@ local function reconcile(config: Delivery.Config, options: ReconcileOptions?): R
 			and record.attempt ~= "failed"
 			and record.attempt ~= "refused"
 		local function reach(): string?
-			if not connected then
-				return "the configuration has no transport, so the service was not read"
-			end
-			if halted ~= nil then
-				return "not read, because an earlier read ended as " .. halted
-			end
-			if reads > 0 and opts.spacing ~= nil and config.wait ~= nil then
-				config.wait(opts.spacing)
-			end
+			if not connected then return "the configuration has no transport, so the service was not read" end
+			if halted ~= nil then return "not read, because an earlier read ended as " .. halted end
+			if reads > 0 and opts.spacing ~= nil and config.wait ~= nil then config.wait(opts.spacing) end
 			reads += 1
 			return nil
 		end
@@ -561,9 +486,7 @@ local function reconcile(config: Delivery.Config, options: ReconcileOptions?): R
 			outcome.detail = "resolve failed: " .. tostring(reference)
 			return describe(key, record, outcome)
 		end
-		if reference == nil then
-			return describe(key, record, outcome)
-		end
+		if reference == nil then return describe(key, record, outcome) end
 		if reference.absent == nil then
 			local unread = reach()
 			if unread then
@@ -573,9 +496,7 @@ local function reconcile(config: Delivery.Config, options: ReconcileOptions?): R
 		end
 		local attached = heed(Delivery.attach(config, key, reference))
 		local newest = attached.record
-		if attached.reason == "concurrent" and newest ~= nil and not repeated then
-			return settle(key, newest, true)
-		end
+		if attached.reason == "concurrent" and newest ~= nil and not repeated then return settle(key, newest, true) end
 		return describe(key, record, attached)
 	end
 
@@ -587,9 +508,7 @@ local function reconcile(config: Delivery.Config, options: ReconcileOptions?): R
 	local blocked: ReconcileRow? = nil
 	for _, key in keys do
 		local readable, record = pcall(store.read, key)
-		if readable and record ~= nil and record.attempt == "claim" then
-			continue
-		end
+		if readable and record ~= nil and record.attempt == "claim" then continue end
 		local row: ReconcileRow = if not readable
 			then unreadable(key, tostring(record))
 			elseif record == nil then unreadable(key, "the listed record is missing")
@@ -619,8 +538,4 @@ local function reconcile(config: Delivery.Config, options: ReconcileOptions?): R
 	return result
 end
 
-return table.freeze {
-	CONTRACT = CONTRACT,
-	files = files,
-	reconcile = reconcile,
-}
+return table.freeze { CONTRACT = CONTRACT, files = files, reconcile = reconcile }

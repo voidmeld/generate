@@ -17,9 +17,7 @@ local function chunk(kind: string, size: number, fill: (body: buffer) -> ()?): s
 	local body = buffer.create(size + 12)
 	buffer.writeu32(body, 0, bit32.byteswap(size))
 	buffer.writestring(body, 4, kind)
-	if fill then
-		fill(body)
-	end
+	if fill then fill(body) end
 	buffer.writeu32(body, size + 8, bit32.byteswap(PngFile.crc32(body, 4, size + 4)))
 	return buffer.tostring(body)
 end
@@ -57,9 +55,11 @@ local function encodeRgba(width: number, height: number, pixel: (x: number, y: n
 			buffer.writeu8(raw, at + 3, c.a)
 		end
 	end
-	local ihdr = chunk("IHDR", 13, function(body: buffer)
-		buffer.writestring(body, 8, string.pack(">I4I4BBBBB", width, height, 8, 6, 0, 0, 0))
-	end)
+	local ihdr = chunk(
+		"IHDR",
+		13,
+		function(body: buffer) buffer.writestring(body, 8, string.pack(">I4I4BBBBB", width, height, 8, 6, 0, 0, 0)) end
+	)
 	return PngFile.SIGNATURE .. ihdr .. zlibStored(raw) .. chunk("IEND", 0)
 end
 
@@ -188,18 +188,12 @@ end
 
 local function inflate(bytes: string, expected: number): Inflated
 	local total = #bytes
-	if total < 2 then
-		return { ok = false, reason = "the compressed stream is too short to carry a zlib header" }
-	end
+	if total < 2 then return { ok = false, reason = "the compressed stream is too short to carry a zlib header" } end
 	local input = buffer.fromstring(bytes)
 	local cmf = buffer.readu8(input, 0)
 	local flg = buffer.readu8(input, 1)
-	if cmf % 16 ~= 8 then
-		return { ok = false, reason = "the compressed stream is not zlib deflate" }
-	end
-	if (cmf * 256 + flg) % 31 ~= 0 then
-		return { ok = false, reason = "the zlib header check bits do not agree" }
-	end
+	if cmf % 16 ~= 8 then return { ok = false, reason = "the compressed stream is not zlib deflate" } end
+	if (cmf * 256 + flg) % 31 ~= 0 then return { ok = false, reason = "the zlib header check bits do not agree" } end
 	if flg % 64 >= 32 then
 		return { ok = false, reason = "the zlib stream needs a preset dictionary, which this decoder has none of" }
 	end
@@ -209,29 +203,10 @@ local function inflate(bytes: string, expected: number): Inflated
 	local position = 2
 	local bitBuffer, bitCount = 0, 0
 
-	local function readBit(): number
-		if bitCount == 0 then
-			if position >= total then
-				error("the deflate stream ended inside a code", 0)
-			end
-			bitBuffer = buffer.readu8(input, position)
-			position += 1
-			bitCount = 8
-		end
-		local bit = bit32.band(bitBuffer, 1)
-		bitBuffer = bit32.rshift(bitBuffer, 1)
-		bitCount -= 1
-		return bit
-	end
-
 	local function readBits(width: number): number
-		if width == 0 then
-			return 0
-		end
+		if width == 0 then return 0 end
 		while bitCount < width do
-			if position >= total then
-				error("the deflate stream ended inside a code", 0)
-			end
+			if position >= total then error("the deflate stream ended inside a code", 0) end
 			bitBuffer = bit32.bor(bitBuffer, bit32.lshift(buffer.readu8(input, position), bitCount))
 			position += 1
 			bitCount += 8
@@ -255,9 +230,7 @@ local function inflate(bytes: string, expected: number): Inflated
 		local counts, symbols = table_.counts, table_.symbols
 		for length = 1, MAX_BITS do
 			if bitCount == 0 then
-				if position >= total then
-					error("the deflate stream ended inside a code", 0)
-				end
+				if position >= total then error("the deflate stream ended inside a code", 0) end
 				bitBuffer = buffer.readu8(input, position)
 				position += 1
 				bitCount = 8
@@ -266,9 +239,7 @@ local function inflate(bytes: string, expected: number): Inflated
 			bitBuffer = bit32.rshift(bitBuffer, 1)
 			bitCount -= 1
 			local count = counts[length]
-			if code - first < count then
-				return symbols[index + code - first]
-			end
+			if code - first < count then return symbols[index + code - first] end
 			index += count
 			first = (first + count) * 2
 			code *= 2
@@ -301,9 +272,7 @@ local function inflate(bytes: string, expected: number): Inflated
 			else
 				local repeated, times
 				if symbol == 16 then
-					if index == 0 then
-						error("the deflate stream repeats a code length before declaring one", 0)
-					end
+					if index == 0 then error("the deflate stream repeats a code length before declaring one", 0) end
 					repeated = lengths[index - 1]
 					times = 3 + readBits(2)
 				elseif symbol == 17 then
@@ -335,20 +304,16 @@ local function inflate(bytes: string, expected: number): Inflated
 
 	local ok, failure = pcall(function()
 		repeat
-			local final = readBit()
+			local final = readBits(1)
 			local kind = readBits(2)
 			if kind == 0 then
 				position -= bitCount // 8
 				bitBuffer = 0
 				bitCount = 0
-				if position + 4 > total then
-					error("the deflate stream ended inside a stored block header", 0)
-				end
+				if position + 4 > total then error("the deflate stream ended inside a stored block header", 0) end
 				local length = buffer.readu16(input, position)
 				position += 4
-				if position + length > total then
-					error("the deflate stream ended inside a stored block", 0)
-				end
+				if position + length > total then error("the deflate stream ended inside a stored block", 0) end
 				if written + length > expected then
 					error("the deflate stream produced more bytes than the image header declares", 0)
 				end
@@ -372,9 +337,7 @@ local function inflate(bytes: string, expected: number): Inflated
 						break
 					else
 						local lengthSymbol = symbol - 256
-						if lengthSymbol > 29 then
-							error("the deflate stream carries a reserved length symbol", 0)
-						end
+						if lengthSymbol > 29 then error("the deflate stream carries a reserved length symbol", 0) end
 						local length = LENGTH_BASE[lengthSymbol] + readBits(LENGTH_EXTRA[lengthSymbol])
 						local distanceSymbol = decodeSymbol(distances) + 1
 						if distanceSymbol < 1 or distanceSymbol > 30 then
@@ -403,9 +366,7 @@ local function inflate(bytes: string, expected: number): Inflated
 			end
 		until final == 1
 	end)
-	if not ok then
-		return { ok = false, reason = tostring(failure) }
-	end
+	if not ok then return { ok = false, reason = tostring(failure) } end
 	position -= bitCount // 8
 	if written ~= expected then
 		return {
@@ -416,18 +377,14 @@ local function inflate(bytes: string, expected: number): Inflated
 			),
 		}
 	end
-	if position + 4 > total then
-		return { ok = false, reason = "the zlib stream ends before its checksum" }
-	end
+	if position + 4 > total then return { ok = false, reason = "the zlib stream ends before its checksum" } end
 	if unpackNumber(">I4", bytes, position + 1) ~= PngFile.adler32(out) then
 		return { ok = false, reason = "the image data does not match its zlib checksum" }
 	end
 	return { ok = true, bytes = out }
 end
 
-local function refuse(reason: string): Decoded
-	return { ok = false, reason = reason }
-end
+local function refuse(reason: string): Decoded return { ok = false, reason = reason } end
 
 local function unfilter(raw: buffer, width: number, height: number, channels: number): Decoded
 	local stride = width * channels
@@ -439,9 +396,7 @@ local function unfilter(raw: buffer, width: number, height: number, channels: nu
 		local rowStart = y * stride
 		local priorStart = rowStart - stride
 		local lead = math.min(channels, stride)
-		if y == 0 and (filter == 2 or filter == 4) then
-			filter = if filter == 2 then 0 else 1
-		end
+		if y == 0 and (filter == 2 or filter == 4) then filter = if filter == 2 then 0 else 1 end
 		if filter == 0 then
 			buffer.copy(pixels, rowStart, raw, offset, stride)
 		elseif filter == 1 then
@@ -487,24 +442,18 @@ end
 
 local function decode(bytes: string): Decoded
 	local chunks, malformed = PngFile.chunks(bytes)
-	if chunks == nil then
-		return refuse(malformed)
-	end
+	if chunks == nil then return refuse(malformed) end
 	local width, height, channels = 0, 0, 0
 	local compressed: { string } = {}
 	for index, entry in chunks do
 		local payloadStart = entry.first + 1
 		if index == 1 then
-			if entry.length < 13 then
-				return refuse "the IHDR chunk is shorter than PNG defines"
-			end
+			if entry.length < 13 then return refuse "the IHDR chunk is shorter than PNG defines" end
 			width = unpackNumber(">I4", bytes, payloadStart)
 			height = unpackNumber(">I4", bytes, payloadStart + 4)
 			local depth, colorType, compression, filter, interlace =
 				string.byte(bytes, payloadStart + 8, payloadStart + 12)
-			if width == 0 or height == 0 then
-				return refuse "the PNG declares a zero dimension"
-			end
+			if width == 0 or height == 0 then return refuse "the PNG declares a zero dimension" end
 			if depth ~= 8 then
 				return refuse(("the PNG carries %d-bit samples; this decoder reads 8-bit only"):format(depth))
 			end
@@ -520,21 +469,15 @@ local function decode(bytes: string): Decoded
 			if compression ~= 0 or filter ~= 0 then
 				return refuse "the PNG declares a compression or filter method PNG does not define"
 			end
-			if interlace ~= 0 then
-				return refuse "the PNG is interlaced; this decoder reads non-interlaced only"
-			end
+			if interlace ~= 0 then return refuse "the PNG is interlaced; this decoder reads non-interlaced only" end
 		elseif entry.kind == "IDAT" then
 			table.insert(compressed, string.sub(bytes, payloadStart, payloadStart + entry.length - 1))
 		end
 	end
-	if #compressed == 0 then
-		return refuse "the PNG carries no IDAT chunk"
-	end
+	if #compressed == 0 then return refuse "the PNG carries no IDAT chunk" end
 	local expected = height * (1 + width * channels)
 	local inflated = inflate(table.concat(compressed), expected)
-	if inflated.ok == false then
-		return refuse(inflated.reason)
-	end
+	if inflated.ok == false then return refuse(inflated.reason) end
 	return unfilter(inflated.bytes, width, height, channels)
 end
 
@@ -542,8 +485,4 @@ local function sample(image: Image, x: number, y: number, channel: number): numb
 	return buffer.readu8(image.pixels, (y * image.width + x) * image.channels + channel)
 end
 
-return {
-	decode = decode,
-	encodeRgba = encodeRgba,
-	sample = sample,
-}
+return { decode = decode, encodeRgba = encodeRgba, sample = sample }

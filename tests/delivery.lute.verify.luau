@@ -6,8 +6,10 @@ local Lute = require "@verify/src/lute"
 
 local Roblox = require "../src/roblox"
 local Test = require "./harness"
+local Fixture = require "./fixtures/delivery"
 local sha256 = require "./fixtures/sha256"
-local field = require("../src/roblox/wire").field
+local Wire = require "../src/roblox/wire"
+local field = Wire.field
 
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
@@ -31,13 +33,17 @@ type Rig = {
 	push: (reply: Scripted) -> (),
 }
 
-local function approvedAsset(creator: { groupId: string?, userId: string? }?, state: string?): Scripted
+local function readback(
+	assetType: string,
+	creator: { groupId: string?, userId: string? }?,
+	state: string?
+): Scripted
 	return {
 		status = 200,
 		body = Lute.encode {
 			assetId = "12345",
 			revisionId = "7",
-			assetType = "Image",
+			assetType = assetType,
 			creationContext = { creator = creator or { groupId = "1234567" } },
 			moderationResult = { moderationState = state or "Approved" },
 		},
@@ -48,9 +54,7 @@ local function operationDone(): Scripted
 	return { status = 200, body = Lute.encode { done = true, response = { assetId = "12345" } } }
 end
 
-local function created(): Scripted
-	return { status = 200, body = Lute.encode { path = "operations/1234-abcd" } }
-end
+local function created(): Scripted return { status = 200, body = Lute.encode { path = "operations/1234-abcd" } } end
 
 local function rig(options: { creator: Roblox.DeliveryCreator?, polls: number? }?): Rig
 	local opts: { creator: Roblox.DeliveryCreator?, polls: number? } = options or {}
@@ -63,9 +67,7 @@ local function rig(options: { creator: Roblox.DeliveryCreator?, polls: number? }
 		requests = requests,
 		records = records,
 		waits = waits,
-		push = function(reply: Scripted)
-			table.insert(replies, reply)
-		end,
+		push = function(reply: Scripted) table.insert(replies, reply) end,
 		posts = function()
 			local count = 0
 			for _, request in requests do
@@ -81,49 +83,23 @@ local function rig(options: { creator: Roblox.DeliveryCreator?, polls: number? }
 			interval = 30,
 			sha256 = sha256,
 			json = {
-				encode = function(value: unknown): string
-					return Lute.encode(value)
-				end,
+				encode = function(value: unknown): string return Lute.encode(value) end,
 				decode = json.deserialize,
 			},
-			now = function()
-				return clock
-			end,
+			now = function() return clock end,
 			wait = function(seconds: number)
 				table.insert(waits, seconds)
 				clock += seconds
 			end,
-			headers = function()
-				return { ["x-api-key"] = SECRET }
-			end,
-			store = {
-				read = function(key)
-					return records[key]
-				end,
-				create = function(key, record)
-					if records[key] then
-						return false
-					end
-					records[key] = record
-					return true
-				end,
-				write = function(key, record)
-					records[key] = record
-				end,
-			},
+			headers = function() return { ["x-api-key"] = SECRET } end,
+			store = Fixture.store(records),
 			send = function(request)
 				table.insert(requests, request)
 				expect(request.headers["x-api-key"]):toBe(SECRET)
 				local reply = table.remove(replies, 1)
-				if reply == nil then
-					error("no scripted reply for " .. request.method .. " " .. request.url)
-				end
-				if reply.throws then
-					error(reply.throws)
-				end
-				if reply.failure ~= nil then
-					return { failure = reply.failure, detail = assert(reply.detail) }
-				end
+				if reply == nil then error("no scripted reply for " .. request.method .. " " .. request.url) end
+				if reply.throws then error(reply.throws) end
+				if reply.failure ~= nil then return { failure = reply.failure, detail = assert(reply.detail) } end
 				return { status = assert(reply.status), body = assert(reply.body) }
 			end,
 		},
@@ -131,12 +107,19 @@ local function rig(options: { creator: Roblox.DeliveryCreator?, polls: number? }
 	return value
 end
 
-local function review(): Roblox.DeliveryReview
-	return { by = "reviewer", verdict = "complies", shows = "a plain fixture square", sha256 = DIGEST }
+local function request(): Roblox.DeliveryUpload return Fixture.upload(BYTES, "icons/fixture.png") end
+
+local function review(): Roblox.DeliveryReview return request().review end
+
+local function complete(r: Rig, asset: Scripted?)
+	r.push(created())
+	r.push(operationDone())
+	r.push(asset or readback "Image")
 end
 
-local function request(): Roblox.DeliveryUpload
-	return { label = "icons/fixture.png", bytes = BYTES, name = "fixture", format = "png", review = review() }
+local function pending(r: Rig)
+	r.push(created())
+	r.push { status = 200, body = Lute.encode { done = false } }
 end
 
 describe("file upload", function()
@@ -159,12 +142,10 @@ describe("file upload", function()
 		local native: Roblox.DeliveryRecord = { attempt = "started", kind = "Model" }
 		r.records.file = file
 		r.records.native = native
-		r.push(approvedAsset())
+		r.push(readback "Image")
 		Delivery.attach(r.config, "file", { assetId = "12345" })
 		Delivery.attach(r.config, "native", { assetId = "12345" }, {
-			create = function()
-				error "attach never creates"
-			end,
+			create = function() error "attach never creates" end,
 			readback = function(assetId)
 				return { assetId = assetId, creator = GROUP, assetType = "Model", moderation = "Approved" }
 			end,
@@ -186,8 +167,7 @@ describe("file upload", function()
 				model.review.shows = "walls and roof"
 				model.review.sha256 = sha256(model.bytes)
 			end
-			r.push(created())
-			r.push { status = 200, body = Lute.encode { done = false } }
+			pending(r)
 			expect(Delivery.upload(r.config, model).reason):toBe "pending"
 			local body = assert(r.requests[1].body)
 			expect(string.find(body, 'filename="asset.' .. format .. '"', 1, true) ~= nil):toBe(true)
@@ -196,16 +176,7 @@ describe("file upload", function()
 			local envelope = json.deserialize(assert(string.match(body, "application/json\r\n\r\n(.-)\r\n%-%-")))
 			expect(field(envelope, "assetType")):toBe "Model"
 			r.push(operationDone())
-			r.push {
-				status = 200,
-				body = Lute.encode {
-					assetId = "12345",
-					revisionId = "7",
-					assetType = "Model",
-					creationContext = { creator = { groupId = "1234567" } },
-					moderationResult = { moderationState = "Approved" },
-				},
-			}
+			r.push(readback "Model")
 			local settled = Delivery.upload(r.config, model)
 			expect(settled.verdict):toBe "approved"
 			expect(settled.assetId):toBe "12345"
@@ -222,27 +193,13 @@ describe("file upload", function()
 		return value
 	end
 
-	local function readback(assetType: string): Scripted
-		return {
-			status = 200,
-			body = Lute.encode {
-				assetId = "12345",
-				revisionId = "7",
-				assetType = assetType,
-				creationContext = { creator = { groupId = "1234567" } },
-				moderationResult = { moderationState = "Approved" },
-			},
-		}
-	end
-
 	local function envelopeOf(body: string): unknown
 		return json.deserialize(assert(string.match(body, "application/json\r\n\r\n(.-)\r\n%-%-")))
 	end
 
 	it("sends rbxm as an Animation under the bare digest key when no asset type is given", function()
 		local r = rig()
-		r.push(created())
-		r.push { status = 200, body = Lute.encode { done = false } }
+		pending(r)
 		expect(Delivery.upload(r.config, instanceRequest(nil)).reason):toBe "pending"
 		local body = assert(r.requests[1].body)
 		expect(field(envelopeOf(body), "assetType")):toBe "Animation"
@@ -260,8 +217,7 @@ describe("file upload", function()
 			local r = rig()
 			local model = instanceRequest "Model"
 			model.format = format
-			r.push(created())
-			r.push { status = 200, body = Lute.encode { done = false } }
+			pending(r)
 			expect(Delivery.upload(r.config, model).reason):toBe "pending"
 			local body = assert(r.requests[1].body)
 			expect(string.find(body, '"assetType":"Model"', 1, true) ~= nil):toBe(true)
@@ -278,15 +234,11 @@ describe("file upload", function()
 
 	it("delivers bytes already recorded as an Animation as a Model without touching that record", function()
 		local r = rig()
-		r.push(created())
-		r.push(operationDone())
-		r.push(readback "Animation")
+		complete(r, readback "Animation")
 		expect(Delivery.upload(r.config, instanceRequest(nil)).verdict):toBe "approved"
 		local animation = assert(r.records[DIGEST])
 		local before = Lute.encode(animation)
-		r.push(created())
-		r.push(operationDone())
-		r.push(readback "Model")
+		complete(r, readback "Model")
 		local model = Delivery.upload(r.config, instanceRequest "Model")
 		expect(model.verdict):toBe "approved"
 		expect(r.posts()):toBe(2)
@@ -299,9 +251,7 @@ describe("file upload", function()
 
 	it("stops a Model readback that reports a different type", function()
 		local r = rig()
-		r.push(created())
-		r.push(operationDone())
-		r.push(readback "Animation")
+		complete(r, readback "Animation")
 		local outcome = Delivery.upload(r.config, instanceRequest "Model")
 		expect(outcome.reason):toBe "identity"
 	end)
@@ -319,16 +269,11 @@ describe("file upload", function()
 	end)
 
 	it("refuses an unsupported asset type before any send", function()
-		local cases: { { format: string, assetType: string } } = {
-			{ format = "png", assetType = "Model" },
-			{ format = "rbxm", assetType = "Mesh" },
-			{ format = "rbxmx", assetType = "Image" },
-			{ format = "fbx", assetType = "Animation" },
-		}
-		for _, case in cases do
+		for _, case in { { "png", "Model" }, { "rbxm", "Mesh" }, { "rbxmx", "Image" }, { "fbx", "Animation" } } do
+			local format, assetType = case[1], case[2]
 			local r = rig()
-			local value = instanceRequest(case.assetType)
-			value.format = case.format
+			local value = instanceRequest(assetType)
+			value.format = format
 			local outcome = Delivery.upload(r.config, value)
 			expect(outcome.verdict):toBe "stop"
 			expect(outcome.reason):toBe "invalid"
@@ -340,9 +285,7 @@ describe("file upload", function()
 		local r = rig()
 		local value = request()
 		value.assetType = "Image"
-		r.push(created())
-		r.push(operationDone())
-		r.push(approvedAsset())
+		complete(r)
 		expect(Delivery.upload(r.config, value).verdict):toBe "approved"
 		expect(r.records[DIGEST] ~= nil):toBe(true)
 	end)
@@ -377,9 +320,7 @@ describe("file upload", function()
 
 	it("sends once, polls the operation and returns the approved asset with provenance", function()
 		local r = rig()
-		r.push(created())
-		r.push(operationDone())
-		r.push(approvedAsset())
+		complete(r)
 		local outcome = Delivery.upload(r.config, request())
 		expect(outcome.verdict):toBe "approved"
 		expect(outcome.assetId):toBe "12345"
@@ -404,9 +345,7 @@ describe("file upload", function()
 
 	it("addresses a user creator only when the consumer names one and never falls back", function()
 		local r = rig { creator = { kind = "user", id = "42" } }
-		r.push(created())
-		r.push(operationDone())
-		r.push(approvedAsset { userId = "42" })
+		complete(r, readback("Image", { userId = "42" }))
 		expect(Delivery.upload(r.config, request()).verdict):toBe "approved"
 		local envelope =
 			json.deserialize(assert(string.match(r.requests[1].body or "", "application/json\r\n\r\n(.-)\r\n%-%-")))
@@ -420,9 +359,7 @@ describe("file upload", function()
 
 	it("stops on a moderation rejection", function()
 		local r = rig()
-		r.push(created())
-		r.push(operationDone())
-		r.push(approvedAsset(nil, "Rejected"))
+		complete(r, readback("Image", nil, "Rejected"))
 		local outcome = Delivery.upload(r.config, request())
 		expect(outcome.verdict):toBe "stop"
 		expect(outcome.reason):toBe "rejected"
@@ -448,9 +385,7 @@ describe("file upload", function()
 		expect(first.verdict):toBe "hold"
 		expect(first.reason):toBe "remote_unreachable"
 		expect(first.retry):toBe "safe"
-		r.push(created())
-		r.push(operationDone())
-		r.push(approvedAsset())
+		complete(r)
 		expect(Delivery.upload(r.config, request()).verdict):toBe "approved"
 		expect(r.posts()):toBe(2)
 	end)
@@ -474,7 +409,7 @@ describe("file upload", function()
 		expect(second.reason):toBe "ambiguous"
 		expect(r.posts()):toBe(1)
 		r.push(operationDone())
-		r.push(approvedAsset())
+		r.push(readback "Image")
 		local resolved = Delivery.attach(r.config, DIGEST, { operation = "operations/aaaa-0001" })
 		expect(resolved.verdict):toBe "approved"
 		expect(r.posts()):toBe(1)
@@ -500,8 +435,7 @@ describe("file upload", function()
 
 	it("resumes an interrupted upload from its operation without a second create", function()
 		local r = rig { polls = 3 }
-		r.push(created())
-		r.push { status = 200, body = Lute.encode { done = false } }
+		pending(r)
 		r.push { status = 200, body = Lute.encode { done = false } }
 		r.push { status = 200, body = Lute.encode { done = false } }
 		local first = Delivery.upload(r.config, request())
@@ -510,7 +444,7 @@ describe("file upload", function()
 		expect(first.retry):toBe "poll"
 		expect(r.waits):toEqual { 30, 30 }
 		r.push(operationDone())
-		r.push(approvedAsset())
+		r.push(readback "Image")
 		local second = Delivery.upload(r.config, request())
 		expect(second.verdict):toBe "approved"
 		expect(r.posts()):toBe(1)
@@ -520,12 +454,12 @@ describe("file upload", function()
 		local pending = rig()
 		pending.push(created())
 		pending.push(operationDone())
-		pending.push(approvedAsset(nil, "Reviewing"))
+		pending.push(readback("Image", nil, "Reviewing"))
 		expect(Delivery.upload(pending.config, request()).reason):toBe "pending"
 		local foreign = rig()
 		foreign.push(created())
 		foreign.push(operationDone())
-		foreign.push(approvedAsset { userId = "9" })
+		foreign.push(readback("Image", { userId = "9" }))
 		expect(Delivery.upload(foreign.config, request()).reason):toBe "identity"
 	end)
 
@@ -540,9 +474,7 @@ describe("file upload", function()
 		local gif = request()
 		gif.format = "gif"
 		expect(Delivery.upload(r.config, gif).reason):toBe "invalid"
-		r.config.authorize = function()
-			return nil, "not the recorded operator"
-		end
+		r.config.authorize = function() return nil, "not the recorded operator" end
 		expect(Delivery.upload(r.config, request()).reason):toBe "not_authorized"
 		expect(#r.requests):toBe(0)
 		expect(r.records[DIGEST]):toBeNil()
@@ -558,9 +490,7 @@ describe("file upload", function()
 			sha256 = base.sha256,
 			send = base.send,
 			headers = base.headers,
-			authorize = function(): string
-				return "approved by the operator"
-			end,
+			authorize = function(): string return "approved by the operator" end,
 		}
 		local called, outcome = Test.protectedCall(Delivery.upload, config, request())
 		expect(called):toBe(true)
@@ -575,9 +505,7 @@ describe("file upload", function()
 			local evidence: Roblox.DeliveryAuthority = { operatorId = 7, key = key }
 			return evidence, nil
 		end
-		r.push(created())
-		r.push(operationDone())
-		r.push(approvedAsset())
+		complete(r)
 		Delivery.upload(r.config, request())
 		expect(assert(r.records[DIGEST].authority).operatorId):toBe(7)
 	end)
@@ -585,12 +513,8 @@ describe("file upload", function()
 	it("isolates durable records from caller and result mutations", function()
 		local r = rig()
 		local nested = { decision = "authorized" }
-		r.config.authorize = function(): (Roblox.DeliveryAuthority?, string?)
-			return { nested = nested }, nil
-		end
-		r.push(created())
-		r.push(operationDone())
-		r.push(approvedAsset())
+		r.config.authorize = function(): (Roblox.DeliveryAuthority?, string?) return { nested = nested }, nil end
+		complete(r)
 		local outcome = Delivery.upload(r.config, request())
 		local saved = r.records[DIGEST]
 		local returned = assert(outcome.record)
@@ -618,9 +542,7 @@ describe("delivery records", function()
 		r.push { status = 429, body = "" }
 		expect(Delivery.upload(r.config, request()).retry):toBe "safe"
 		for _ = 1, 2 do
-			r.push(created())
-			r.push(operationDone())
-			r.push(approvedAsset())
+			complete(r)
 		end
 		local inner: Roblox.DeliveryResult? = nil
 		local first = table.clone(r.config)
@@ -642,9 +564,7 @@ describe("delivery records", function()
 		r.push { status = 429, body = "" }
 		Delivery.upload(r.config, request())
 		local write = r.config.store.write
-		r.config.store.write = function(): ()
-			error "process ended"
-		end
+		r.config.store.write = function(): () error "process ended" end
 		expect(Delivery.upload(r.config, request()).verdict):toBe "stop"
 		r.config.store.write = write
 		expect(r.posts()):toBe(1)
@@ -653,35 +573,27 @@ describe("delivery records", function()
 		local reopened = Delivery.attach(r.config, DIGEST, { absent = "the inventory lists no such asset" })
 		expect({ reopened.verdict, reopened.reason, reopened.retry }):toEqual { "hold", "unsent", "safe" }
 		expect(resume(r.config, DIGEST).reason):toBe "unsent"
-		r.push(created())
-		r.push(operationDone())
-		r.push(approvedAsset())
+		complete(r)
 		expect(Delivery.upload(r.config, request()).verdict):toBe "approved"
 		expect(r.posts()):toBe(2)
 	end)
 
 	it("keeps the last proven verdict when a later read fails", function()
-		local failures: { { reply: Scripted, verdict: string, reason: string, retry: string } } = {
-			{ reply = { status = 503, body = "" }, verdict = "hold", reason = "remote_unreachable", retry = "poll" },
-			{ reply = { status = 429, body = "" }, verdict = "hold", reason = "rate_limited", retry = "poll" },
-			{ reply = { throws = "timeout" }, verdict = "hold", reason = "remote_unreachable", retry = "poll" },
-			{ reply = { status = 401, body = "" }, verdict = "stop", reason = "refused", retry = "never" },
-			{ reply = { status = 404, body = "" }, verdict = "stop", reason = "failed", retry = "never" },
-			{ reply = { status = 200, body = "{}" }, verdict = "hold", reason = "malformed", retry = "poll" },
+		local failures: { { reply: Scripted, expected: { string } } } = {
+			{ reply = { status = 503, body = "" }, expected = { "hold", "remote_unreachable", "poll" } },
+			{ reply = { status = 429, body = "" }, expected = { "hold", "rate_limited", "poll" } },
+			{ reply = { throws = "timeout" }, expected = { "hold", "remote_unreachable", "poll" } },
+			{ reply = { status = 401, body = "" }, expected = { "stop", "refused", "never" } },
+			{ reply = { status = 404, body = "" }, expected = { "stop", "failed", "never" } },
+			{ reply = { status = 200, body = "{}" }, expected = { "hold", "malformed", "poll" } },
 		}
 		for _, failure in failures do
 			local r = rig()
-			r.push(created())
-			r.push(operationDone())
-			r.push(approvedAsset())
+			complete(r)
 			Delivery.upload(r.config, request())
 			r.push(failure.reply)
 			local outcome = Delivery.upload(r.config, request())
-			expect({ outcome.verdict, outcome.reason, outcome.retry }):toEqual {
-				failure.verdict,
-				failure.reason,
-				failure.retry,
-			}
+			expect({ outcome.verdict, outcome.reason, outcome.retry }):toEqual(failure.expected)
 			local record = r.records[DIGEST]
 			expect({ record.verdict, record.reason, record.moderation }):toEqual { "approved", "approved", "Approved" }
 		end
@@ -689,8 +601,7 @@ describe("delivery records", function()
 
 	it("holds a read whose transport returns no usable reply", function()
 		local r = rig()
-		r.push(created())
-		r.push { status = 200, body = Lute.encode { done = false } }
+		pending(r)
 		Delivery.upload(r.config, request())
 		local broken: unknown = {
 			creator = r.config.creator,
@@ -709,7 +620,7 @@ describe("delivery records", function()
 		local r = rig()
 		r.push(created())
 		r.push { status = 200, body = '{ "done": true, "error": null, "response": { "assetId": "12345" } }' }
-		r.push(approvedAsset())
+		r.push(readback "Image")
 		expect(Delivery.upload(r.config, request()).verdict):toBe "approved"
 	end)
 
@@ -724,22 +635,20 @@ describe("delivery records", function()
 		expect(resume(r.config, DIGEST).reason):toBe "failed"
 		expect(#r.requests):toBe(before)
 		Delivery.attach(r.config, DIGEST, { absent = "the operation ended with an error" })
-		r.push(created())
-		r.push(operationDone())
-		r.push(approvedAsset())
+		complete(r)
 		expect(Delivery.upload(r.config, request()).verdict):toBe "approved"
 		expect(r.posts()):toBe(2)
 	end)
 
 	it("does not record a reference that the service does not confirm", function()
 		local r = ambiguous()
-		r.push(approvedAsset { groupId = "1" })
+		r.push(readback("Image", { groupId = "1" }))
 		expect(Delivery.attach(r.config, DIGEST, { assetId = "12345" }).reason):toBe "identity"
 		r.push { status = 503, body = "" }
 		expect(Delivery.attach(r.config, DIGEST, { assetId = "12345" }).verdict):toBe "hold"
 		expect(r.records[DIGEST].assetId):toBeNil()
 		expect(r.records[DIGEST].attempt):toBe "sending"
-		r.push(approvedAsset())
+		r.push(readback "Image")
 		expect(Delivery.attach(r.config, DIGEST, { assetId = "12345" }).verdict):toBe "approved"
 		expect(r.records[DIGEST].attempt):toBe "resolved"
 		expect(Delivery.attach(r.config, DIGEST, { assetId = "12346" }).reason):toBe "invalid"
@@ -749,7 +658,7 @@ describe("delivery records", function()
 		local r = ambiguous()
 		r.records[DIGEST].attempt = "resolved"
 		r.records[DIGEST].assetId = "999"
-		r.push(approvedAsset())
+		r.push(readback "Image")
 		expect(Delivery.attach(r.config, DIGEST, { assetId = "12345" }).verdict):toBe "approved"
 		expect(r.records[DIGEST].assetId):toBe "12345"
 	end)
@@ -760,7 +669,7 @@ describe("delivery records", function()
 		r.push { status = 404, body = "" }
 		expect(Delivery.upload(r.config, request()).verdict):toBe "stop"
 		expect(Delivery.attach(r.config, DIGEST, { absent = "the operation is gone" }).reason):toBe "invalid"
-		r.push(approvedAsset())
+		r.push(readback "Image")
 		expect(Delivery.attach(r.config, DIGEST, { assetId = "12345" }).verdict):toBe "approved"
 		expect(r.records[DIGEST].operation):toBe "operations/1234-abcd"
 		expect(r.posts()):toBe(1)
@@ -774,18 +683,14 @@ describe("delivery records", function()
 		expect(Delivery.upload(r.config, request()).reason):toBe "refused"
 		expect(Delivery.attach(r.config, DIGEST, { absent = "the key had no write scope" }).reason):toBe "unsent"
 		expect(r.records[DIGEST].reason):toBe "the key had no write scope"
-		r.push(created())
-		r.push(operationDone())
-		r.push(approvedAsset())
+		complete(r)
 		expect(Delivery.upload(r.config, request()).verdict):toBe "approved"
 		expect(r.posts()):toBe(2)
 	end)
 
 	it("stops on a store that cannot be read", function()
 		local r = rig()
-		r.config.store.read = function(): Roblox.DeliveryRecord?
-			error "permission denied"
-		end
+		r.config.store.read = function(): Roblox.DeliveryRecord? error "permission denied" end
 		for _, outcome in
 			{
 				Delivery.upload(r.config, request()),
@@ -802,11 +707,10 @@ describe("delivery records", function()
 	it("resumes a key without its bytes", function()
 		local r = rig()
 		expect(resume(r.config, DIGEST).reason):toBe "invalid"
-		r.push(created())
-		r.push { status = 200, body = Lute.encode { done = false } }
+		pending(r)
 		Delivery.upload(r.config, request())
 		r.push(operationDone())
-		r.push(approvedAsset())
+		r.push(readback "Image")
 		local outcome = resume(r.config, DIGEST)
 		expect(outcome.verdict):toBe "approved"
 		expect(r.records[DIGEST].verdict):toBe "approved"
@@ -821,9 +725,9 @@ describe("status", function()
 	it("reads an operation or asset id and checks the creator", function()
 		local r = rig()
 		r.push(operationDone())
-		r.push(approvedAsset())
+		r.push(readback "Image")
 		expect(Delivery.status(r.config, "operations/1234-abcd", "Image").verdict):toBe "approved"
-		r.push(approvedAsset { groupId = "1" })
+		r.push(readback("Image", { groupId = "1" }))
 		expect(Delivery.status(r.config, "12345", "Image").reason):toBe "identity"
 		expect(Delivery.status(r.config, "not-an-id").reason):toBe "invalid"
 		r.push { failure = "unknown", detail = "timeout" }
@@ -850,9 +754,7 @@ describe("queue", function()
 		local r = rig()
 		local prepared: { string } = {}
 		for _ = 1, 2 do
-			r.push(created())
-			r.push(operationDone())
-			r.push(approvedAsset())
+			complete(r)
 		end
 		local hashes, reads = 0, 0
 		r.config.sha256 = function(bytes: string)
@@ -866,9 +768,7 @@ describe("queue", function()
 		local rows: { Roblox.DeliveryRow } = {}
 		local outcome = Delivery.queue(r.config, { item("a", "one", prepared), item("b", "two", prepared) }, {
 			spacing = 75,
-			log = function(row)
-				table.insert(rows, row)
-			end,
+			log = function(row) table.insert(rows, row) end,
 		})
 		expect(outcome.verdict):toBe "approved"
 		expect({ hashes, reads }):toEqual { 2, 6 }
@@ -892,9 +792,7 @@ describe("queue", function()
 	it("holds on a pending item without sending the next", function()
 		local r = rig()
 		local prepared: { string } = {}
-		r.push(created())
-		r.push(operationDone())
-		r.push(approvedAsset(nil, "Reviewing"))
+		complete(r, readback("Image", nil, "Reviewing"))
 		local outcome = Delivery.queue(r.config, { item("a", "one", prepared), item("b", "two", prepared) })
 		expect(outcome.verdict):toBe "hold"
 		expect(prepared):toEqual { "a" }
@@ -905,9 +803,7 @@ describe("queue", function()
 		local outcome = Delivery.queue(r.config, {
 			{
 				name = "held",
-				prepare = function()
-					return nil, "quarantined", "bytes match a held-back file"
-				end,
+				prepare = function() return nil, "quarantined", "bytes match a held-back file" end,
 			},
 		})
 		expect(outcome.verdict):toBe "stop"
@@ -935,25 +831,17 @@ describe("native save", function()
 		local opts: NativeOptions = options or {}
 		local calls: { create: number, readback: number, kinds: { string } } = { create = 0, readback = 0, kinds = {} }
 		local host: Host = {
-			inspect = if opts.inspect == false
-				then function()
-					return false, "contains a script"
-				end
-				else nil,
+			inspect = if opts.inspect == false then function() return false, "contains a script" end else nil,
 			create = function(_, kind, parameters)
 				calls.create += 1
 				table.insert(calls.kinds, kind)
 				expect(parameters.creator):toEqual(GROUP)
-				if opts.throws then
-					error "service timeout"
-				end
+				if opts.throws then error "service timeout" end
 				return { result = opts.result or "Success", assetId = opts.assetId or 555, warnings = opts.warnings }
 			end,
 			readback = function(assetId)
 				calls.readback += 1
-				if opts.unread then
-					error "asset read timed out"
-				end
+				if opts.unread then error "asset read timed out" end
 				return {
 					assetId = assetId,
 					creator = opts.creator or GROUP,
@@ -1055,16 +943,21 @@ describe("native save", function()
 		expect(approvedCalls.create):toBe(0)
 	end)
 
-	it("keeps its record on an instance attribute so a Studio session can resume", function()
+	local function attributesFor(name: (string) -> string)
 		local attributes: { [string]: unknown } = {}
 		local instance: Roblox.DeliveryAttributeInstance = {
 			GetAttribute = function(_self: Roblox.DeliveryAttributeInstance, key: string): unknown
-				return attributes[key]
+				return attributes[name(key)]
 			end,
 			SetAttribute = function(_self: Roblox.DeliveryAttributeInstance, key: string, value: string)
-				attributes[key] = value
+				attributes[name(key)] = value
 			end,
 		}
+		return instance, attributes
+	end
+
+	it("keeps its record on an instance attribute so a Studio session can resume", function()
+		local instance, attributes = attributesFor(function(key) return key end)
 		local http: Roblox.DeliveryAttributeJson = {
 			JSONEncode = function(_self: Roblox.DeliveryAttributeJson, value: Roblox.DeliveryRecord): string
 				return Lute.encode(value)
@@ -1087,21 +980,11 @@ describe("native save", function()
 	end)
 
 	it("keeps a record under a key that the engine would refuse as an attribute name", function()
-		local attributes: { [string]: unknown } = {}
 		local function name(key: string): string
-			if string.find(key, "^[%w%.%-_/]+$") == nil or #key > 100 then
-				error("invalid attribute name " .. key)
-			end
+			if string.find(key, "^[%w%.%-_/]+$") == nil or #key > 100 then error("invalid attribute name " .. key) end
 			return key
 		end
-		local instance: Roblox.DeliveryAttributeInstance = {
-			GetAttribute = function(_self: Roblox.DeliveryAttributeInstance, key: string): unknown
-				return attributes[name(key)]
-			end,
-			SetAttribute = function(_self: Roblox.DeliveryAttributeInstance, key: string, value: string)
-				attributes[name(key)] = value
-			end,
-		}
+		local instance, attributes = attributesFor(name)
 		local http: Roblox.DeliveryAttributeJson = {
 			JSONEncode = function(_self: Roblox.DeliveryAttributeJson, value: Roblox.DeliveryRecord): string
 				return value.attempt
@@ -1185,9 +1068,7 @@ describe("native save", function()
 		local r = rig()
 		local throwing = native { throws = true }
 		Delivery.native.save(r.config, throwing, nativeRequest())
-		local asset = approvedAsset()
-		asset.body = string.gsub(assert(asset.body), '"Image"', '"Model"')
-		r.push(asset)
+		r.push(readback "Model")
 		expect(Delivery.attach(r.config, "model-1", { assetId = "12345" }).verdict):toBe "approved"
 	end)
 
@@ -1247,9 +1128,7 @@ describe("native save", function()
 	it("returns the asset of a save that cannot be recorded", function()
 		local r = rig()
 		local host, calls = native { moderation = "Approved" }
-		r.config.store.write = function(): ()
-			error "attribute too large"
-		end
+		r.config.store.write = function(): () error "attribute too large" end
 		local outcome = Delivery.native.save(r.config, host, nativeRequest())
 		expect({ outcome.verdict, outcome.reason, outcome.assetId }):toEqual { "stop", "unrecorded", "555" }
 		expect(outcome.detail):toContain "attribute too large"
@@ -1306,9 +1185,7 @@ describe("native adopt", function()
 			end,
 			readback = function(assetId)
 				calls.readback += 1
-				if info.throws then
-					error "asset read timed out"
-				end
+				if info.throws then error "asset read timed out" end
 				return {
 					assetId = info.id or assetId,
 					creator = info.creator or GROUP,
@@ -1469,9 +1346,7 @@ describe("provenance link", function()
 
 	it("keeps the link in the upload record from the write-ahead onward", function()
 		local r = rig()
-		r.push(created())
-		r.push(operationDone())
-		r.push(approvedAsset())
+		complete(r)
 		local linked = request()
 		linked.provenance = Delivery.provenance(manifest, "fixture.icon")
 		local outcome = Delivery.upload(r.config, linked)
@@ -1497,14 +1372,8 @@ describe("provenance link", function()
 		}
 		for _, case in cases do
 			local r = rig()
-			local upload: { [string]: unknown } = {
-				label = "icons/fixture.png",
-				bytes = BYTES,
-				name = "fixture",
-				format = "png",
-				review = review(),
-				provenance = case.link,
-			}
+			local upload = assert(Wire.object(request()))
+			upload.provenance = case.link
 			local ok, outcome = Test.protectedCall(Delivery.upload, r.config, upload)
 			expect(ok):toBe(true)
 			expect(field(outcome, "verdict")):toBe "stop"
@@ -1518,9 +1387,7 @@ describe("provenance link", function()
 	it("records a derivation link on a native save and on an adoption", function()
 		local r = rig()
 		local host: Roblox.DeliveryNativeHost = {
-			create = function()
-				return { result = "Success", assetId = 555 }
-			end,
+			create = function() return { result = "Success", assetId = 555 } end,
 			readback = function(assetId)
 				return {
 					assetId = assetId,

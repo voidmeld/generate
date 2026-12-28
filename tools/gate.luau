@@ -37,10 +37,7 @@ if #flags == 0 then
 end
 
 local function discover(root: string, pattern: string): { string }
-	local found = Lute.corpus.discover {
-		listDir = fs.listDirectory,
-		rules = { { root = root, pattern = pattern } },
-	}
+	local found = Lute.corpus.discover { listDir = fs.listDirectory, rules = { { root = root, pattern = pattern } } }
 	assert(#found > 0, "corpus is empty: " .. root)
 	return found
 end
@@ -135,6 +132,4 @@ local exitCode = Lute.gate.cli({
 			else nil,
 	},
 }, flags, { usage = USAGE, options = { directory = DIRECTORY } })
-if exitCode ~= 0 then
-	process.exit(exitCode)
-end
+if exitCode ~= 0 then process.exit(exitCode) end

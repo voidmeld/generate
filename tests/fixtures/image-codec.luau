@@ -9,6 +9,4 @@ local function digest(bytes: string): string
 	return string.format("%08x%08x%08x%08x", low, high, bit32.bxor(low, high), (low + high) % 4294967296)
 end
 
-return {
-	digest = digest,
-}
+return { digest = digest }

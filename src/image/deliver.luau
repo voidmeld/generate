@@ -7,18 +7,9 @@ local LANCZOS_WINDOW = 3
 
 export type Config = { codec: Codec.Codec, digest: Codec.Digest }
 
-export type Facts = {
-	width: number,
-	height: number,
-	hfScreenPatternPeakRatio: number,
-}
+export type Facts = { width: number, height: number, hfScreenPatternPeakRatio: number }
 
-export type Parameters = {
-	filterWidth: string,
-	filterHeight: string,
-	declaredWidth: number,
-	declaredHeight: number,
-}
+export type Parameters = { filterWidth: string, filterHeight: string, declaredWidth: number, declaredHeight: number }
 
 export type Success = {
 	ok: true,
@@ -33,20 +24,14 @@ export type Success = {
 export type Result = Success | { ok: false, reason: string }
 
 local function sinc(x: number): number
-	if x == 0 then
-		return 1
-	end
+	if x == 0 then return 1 end
 	local scaled = math.pi * x
 	return math.sin(scaled) / scaled
 end
 
 local function lanczos(x: number): number
-	if x == 0 then
-		return 1
-	end
-	if x <= -LANCZOS_WINDOW or x >= LANCZOS_WINDOW then
-		return 0
-	end
+	if x == 0 then return 1 end
+	if x <= -LANCZOS_WINDOW or x >= LANCZOS_WINDOW then return 0 end
 	return sinc(x) * sinc(x / LANCZOS_WINDOW)
 end
 
@@ -63,38 +48,20 @@ local function axisWeights(srcSize: number, dstSize: number): ({ { Contribution 
 		return weights, "identity"
 	end
 	local scale = srcSize / dstSize
-	if dstSize < srcSize then
-		for index = 0, dstSize - 1 do
-			local lo, hi = index * scale, (index + 1) * scale
-			local contributions: { Contribution } = {}
-			local first, last = math.floor(lo), math.min(srcSize - 1, math.ceil(hi) - 1)
-			local total = 0
-			for source = first, last do
-				local overlap = math.min(hi, source + 1) - math.max(lo, source)
-				if overlap > 0 then
-					local clamped = math.clamp(source, 0, srcSize - 1)
-					table.insert(contributions, { index = clamped, weight = overlap })
-					total += overlap
-				end
-			end
-			if total == 0 then
-				contributions = { { index = math.clamp(first, 0, srcSize - 1), weight = 1 } }
-			else
-				for _, contribution in contributions do
-					contribution.weight /= total
-				end
-			end
-			weights[index + 1] = contributions
-		end
-		return weights, "area"
-	end
+	local downsample = dstSize < srcSize
 	for index = 0, dstSize - 1 do
+		local lo, hi = index * scale, (index + 1) * scale
 		local center = (index + 0.5) * scale - 0.5
-		local first, last = math.floor(center - LANCZOS_WINDOW) + 1, math.floor(center + LANCZOS_WINDOW)
+		local first = if downsample then math.floor(lo) else math.floor(center - LANCZOS_WINDOW) + 1
+		local last = if downsample
+			then math.min(srcSize - 1, math.ceil(hi) - 1)
+			else math.floor(center + LANCZOS_WINDOW)
 		local contributions: { Contribution } = {}
 		local total = 0
 		for source = first, last do
-			local weight = lanczos(source - center)
+			local weight = if downsample
+				then math.max(0, math.min(hi, source + 1) - math.max(lo, source))
+				else lanczos(source - center)
 			if weight ~= 0 then
 				local clamped = math.clamp(source, 0, srcSize - 1)
 				table.insert(contributions, { index = clamped, weight = weight })
@@ -102,7 +69,8 @@ local function axisWeights(srcSize: number, dstSize: number): ({ { Contribution 
 			end
 		end
 		if total == 0 then
-			contributions = { { index = math.clamp(math.floor(center + 0.5), 0, srcSize - 1), weight = 1 } }
+			local nearest = if downsample then first else math.floor(center + 0.5)
+			contributions = { { index = math.clamp(nearest, 0, srcSize - 1), weight = 1 } }
 		else
 			for _, contribution in contributions do
 				contribution.weight /= total
@@ -110,7 +78,7 @@ local function axisWeights(srcSize: number, dstSize: number): ({ { Contribution 
 		end
 		weights[index + 1] = contributions
 	end
-	return weights, "lanczos3"
+	return weights, if downsample then "area" else "lanczos3"
 end
 
 local function flatten(weights: { { Contribution } }): ({ number }, { number }, { number })
@@ -180,11 +148,7 @@ end
 
 local function facts(image: Codec.Image): Facts
 	local screen = Qa.highFrequencyScreen(image)
-	return {
-		width = image.width,
-		height = image.height,
-		hfScreenPatternPeakRatio = screen.hfScreenPatternPeakRatio,
-	}
+	return { width = image.width, height = image.height, hfScreenPatternPeakRatio = screen.hfScreenPatternPeakRatio }
 end
 
 local function run(config: Config, bytes: string, declaredWidth: number, declaredHeight: number): Result
@@ -199,9 +163,7 @@ local function run(config: Config, bytes: string, declaredWidth: number, declare
 		return { ok = false, reason = "deliver requires whole positive declared width and height" }
 	end
 	local decoded = config.codec.decode(bytes)
-	if not decoded.ok then
-		return { ok = false, reason = decoded.reason }
-	end
+	if not decoded.ok then return { ok = false, reason = decoded.reason } end
 	local image = decoded.image
 	if image.channels ~= 3 and image.channels ~= 4 then
 		return { ok = false, reason = "deliver requires an RGB or RGBA PNG" }
@@ -210,9 +172,7 @@ local function run(config: Config, bytes: string, declaredWidth: number, declare
 	local resampled, widthFilter, heightFilter = resize(source, declaredWidth, declaredHeight)
 	local output = Codec.encode(config.codec, resampled)
 	local post = config.codec.decode(output)
-	if not post.ok then
-		return { ok = false, reason = "deliver could not decode its own output" }
-	end
+	if not post.ok then return { ok = false, reason = "deliver could not decode its own output" } end
 	return {
 		ok = true,
 		bytes = output,
@@ -229,7 +189,4 @@ local function run(config: Config, bytes: string, declaredWidth: number, declare
 	}
 end
 
-return {
-	run = run,
-	resize = resize,
-}
+return { run = run, resize = resize }

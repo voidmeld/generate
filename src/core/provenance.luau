@@ -3,6 +3,8 @@
 local Canonical = require "./canonical"
 local Secret = require "./secret"
 local Types = require "./types"
+local Validation = require "./validation"
+local isSha256 = Validation.isSha256
 
 type Derivation = Types.Derivation
 type DerivationDraft = Types.DerivationDraft
@@ -25,26 +27,16 @@ local DISPOSITIONS: { [string]: boolean } = {
 	approved = true,
 }
 
-local function isSha256(value: string): boolean
-	return #value == 64 and string.match(value, "^[0-9a-f]+$") ~= nil
-end
-
 local function fact(value: RightsFact?, name: string): RightsFact
-	if value == nil then
-		return { state = "unknown", value = nil }
-	end
-	if type(value) ~= "table" then
-		error(("Generate rights fact %q must be a table"):format(name), 3)
-	end
+	if value == nil then return { state = "unknown", value = nil } end
+	if type(value) ~= "table" then error(("Generate rights fact %q must be a table"):format(name), 3) end
 	if value.state == "unknown" then
 		if value.value ~= nil then
 			error(("Generate rights fact %q is unknown and may not carry a value"):format(name), 3)
 		end
 		return { state = "unknown", value = nil }
 	end
-	if value.state ~= "known" then
-		error(("Generate rights fact %q state must be known or unknown"):format(name), 3)
-	end
+	if value.state ~= "known" then error(("Generate rights fact %q state must be known or unknown"):format(name), 3) end
 	if type(value.value) ~= "string" or value.value == "" then
 		error(("Generate rights fact %q claims knowledge without a recorded fact"):format(name), 3)
 	end
@@ -86,9 +78,7 @@ local function rights(draft: RightsFactsDraft?): RightsFacts
 end
 
 local function parent(reference: ParentRef, index: number): ParentRef
-	if type(reference) ~= "table" then
-		error(("Generate derivation parent %d must be a table"):format(index), 3)
-	end
+	if type(reference) ~= "table" then error(("Generate derivation parent %d must be a table"):format(index), 3) end
 	local named = false
 	local values: { string? } = {
 		reference.artifactId,
@@ -158,18 +148,14 @@ local function fingerprintOf(value: Derivation): string
 end
 
 local function derivation(draft: DerivationDraft): Derivation
-	if type(draft) ~= "table" then
-		error("Generate.derivation expects a table", 2)
-	end
+	if type(draft) ~= "table" then error("Generate.derivation expects a table", 2) end
 	if type(draft.artifactId) ~= "string" or draft.artifactId == "" then
 		error("Generate derivation artifactId must be a non-empty string", 2)
 	end
 	if type(draft.artifactDigest) ~= "string" or not isSha256(draft.artifactDigest) then
 		error("Generate derivation artifactDigest must be a lowercase SHA-256", 2)
 	end
-	if not ORIGINS[draft.origin] then
-		error("Generate derivation origin must be original, derived, or imported", 2)
-	end
+	if not ORIGINS[draft.origin] then error("Generate derivation origin must be original, derived, or imported", 2) end
 	local parents: { ParentRef } = {}
 	local parentDrafts: { ParentRef } = draft.parents or {}
 	for index, reference in parentDrafts do
@@ -214,9 +200,7 @@ local function derivation(draft: DerivationDraft): Derivation
 end
 
 local function withDisposition(value: Derivation, disposition: Types.CandidateDisposition): Derivation
-	if value.disposition == disposition then
-		return value
-	end
+	if value.disposition == disposition then return value end
 	if not DISPOSITIONS[disposition] then
 		error("Generate derivation disposition must be active, rejected, parked, superseded, or approved", 2)
 	end
@@ -250,13 +234,9 @@ local function requirementFaults(
 		end
 		for _, reference in value.parents do
 			local parentId = reference.artifactId
-			if parentId == nil then
-				continue
-			end
+			if parentId == nil then continue end
 			local ancestor = byArtifactId[parentId]
-			if ancestor == nil then
-				continue
-			end
+			if ancestor == nil then continue end
 			local inherited = namedFact(ancestor.rights, name)
 			if inherited == nil or inherited.state ~= "known" then
 				table.insert(

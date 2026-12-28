@@ -40,9 +40,7 @@ local function problem(options: unknown): string?
 end
 
 local function universe(value: unknown): string?
-	if type(value) == "string" and Wire.numericId(value) ~= value then
-		return nil
-	end
+	if type(value) == "string" and Wire.numericId(value) ~= value then return nil end
 	local id = Wire.numericId(value)
 	local numeric = if id then tonumber(id) else nil
 	if id == nil or numeric == nil or #id > 16 or numeric >= MAX_SAFE_ID or string.format("%.0f", numeric) ~= id then
@@ -53,13 +51,9 @@ end
 
 local function verify(options: Options, universeValue: Universe, assetIds: { string }): Report
 	local invalid = problem(options)
-	if invalid then
-		error("Generate " .. invalid, 2)
-	end
+	if invalid then error("Generate " .. invalid, 2) end
 	local universeId = universe(universeValue)
-	if universeId == nil then
-		error("Generate permission check requires a positive numeric universe id", 2)
-	end
+	if universeId == nil then error("Generate permission check requires a positive numeric universe id", 2) end
 	if type(assetIds) ~= "table" or #assetIds == 0 then
 		error("Generate permission check requires a nonempty array of asset ids", 2)
 	end
@@ -69,9 +63,7 @@ local function verify(options: Options, universeValue: Universe, assetIds: { str
 		if Wire.numericId(assetId) ~= assetId then
 			error("Generate permission check requires positive numeric asset ids", 2)
 		end
-		if wanted[assetId] then
-			error("Generate permission check refuses a duplicate asset id " .. assetId, 2)
-		end
+		if wanted[assetId] then error("Generate permission check refuses a duplicate asset id " .. assetId, 2) end
 		wanted[assetId] = true
 		table.insert(ordered, assetId)
 	end

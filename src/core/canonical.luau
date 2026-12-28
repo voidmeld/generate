@@ -9,15 +9,9 @@ end
 local function copy<T>(value: T): T
 	local visiting: { [unknown]: boolean } = {}
 	local function clone(current: unknown): unknown
-		if type(current) ~= "table" then
-			return current
-		end
-		if getmetatable(current) ~= nil then
-			error("Generate canonical copies require plain tables", 3)
-		end
-		if visiting[current] then
-			error("Generate canonical values may not contain cycles", 3)
-		end
+		if type(current) ~= "table" then return current end
+		if getmetatable(current) ~= nil then error("Generate canonical copies require plain tables", 3) end
+		if visiting[current] then error("Generate canonical values may not contain cycles", 3) end
 		visiting[current] = true
 		local result: { [unknown]: unknown } = {}
 		for key, nested in current do
@@ -27,12 +21,8 @@ local function copy<T>(value: T): T
 		return result
 	end
 	local source: unknown = value
-	if type(source) ~= "table" then
-		return value
-	end
-	if getmetatable(source) ~= nil then
-		error("Generate canonical copies require plain tables", 3)
-	end
+	if type(source) ~= "table" then return value end
+	if getmetatable(source) ~= nil then error("Generate canonical copies require plain tables", 3) end
 	local result = table.clone(value)
 	visiting[source] = true
 	for key, nested in source do
@@ -69,9 +59,7 @@ local function parts(value: unknown, level: number): ({ string }, number)
 			error("Generate canonical values may contain only data, got " .. type(current), level)
 		end
 
-		if visiting[current] then
-			error("Generate canonical values may not contain cycles", level)
-		end
+		if visiting[current] then error("Generate canonical values may not contain cycles", level) end
 		visiting[current] = true
 		local array = true
 		local count = 0
@@ -90,9 +78,7 @@ local function parts(value: unknown, level: number): ({ string }, number)
 				else
 					k += 1
 					keys[k] = key
-					if named ~= nil then
-						named[key] = nested
-					end
+					if named ~= nil then named[key] = nested end
 				end
 			elseif array and type(key) == "number" and key % 1 == 0 and key >= 1 then
 				if indexed == nil then
@@ -136,15 +122,9 @@ local function parts(value: unknown, level: number): ({ string }, number)
 			return
 		end
 
-		if keys == nil then
-			error("Generate canonical objects require string keys", level)
-		end
-		if named == nil or k ~= count then
-			error("Generate canonical objects require string keys", level)
-		end
-		if k > 1 then
-			table.sort(keys)
-		end
+		if keys == nil then error("Generate canonical objects require string keys", level) end
+		if named == nil or k ~= count then error("Generate canonical objects require string keys", level) end
+		if k > 1 then table.sort(keys) end
 		n += 1
 		out[n] = "{"
 		for index = 1, k do
@@ -161,9 +141,7 @@ local function parts(value: unknown, level: number): ({ string }, number)
 	return out, n
 end
 
-local function stableValue(value: unknown): string
-	return table.concat((parts(value, 4)))
-end
+local function stableValue(value: unknown): string return table.concat((parts(value, 4))) end
 
 local function fingerprint(value: unknown): string
 	local out, n = parts(value, 3)
@@ -181,9 +159,4 @@ local function fingerprint(value: unknown): string
 	return string.format("gen-fp2-%08x%08x%08x%08x", first, second, third, fourth)
 end
 
-return {
-	encode = stableValue,
-	copy = copy,
-	fingerprint = fingerprint,
-	sortedStrings = sortedStrings,
-}
+return { encode = stableValue, copy = copy, fingerprint = fingerprint, sortedStrings = sortedStrings }

@@ -110,21 +110,15 @@ end
 local function median(values: { number }): number
 	table.sort(values)
 	local count = #values
-	if count == 0 then
-		return 0
-	end
-	if count % 2 == 1 then
-		return values[(count + 1) // 2]
-	end
+	if count == 0 then return 0 end
+	if count % 2 == 1 then return values[(count + 1) // 2] end
 	return (values[count // 2] + values[count // 2 + 1]) / 2
 end
 
 local function rgbToHueSaturation(r: number, g: number, b: number): (number, number)
 	local high, low = math.max(r, g, b) / 255, math.min(r, g, b) / 255
 	local delta = high - low
-	if delta == 0 then
-		return 0, 0
-	end
+	if delta == 0 then return 0, 0 end
 	local hue: number
 	if high == r / 255 then
 		hue = 60 * (((g - b) / 255 / delta) % 6)
@@ -160,9 +154,7 @@ local function brightMaxima(image: Codec.Image, limits: Thresholds): { [string]:
 							end
 						end
 					end
-					if not maximum then
-						break
-					end
+					if not maximum then break end
 				end
 				if maximum and strict then
 					count += 1
@@ -170,16 +162,11 @@ local function brightMaxima(image: Codec.Image, limits: Thresholds): { [string]:
 			end
 		end
 	end
-	return {
-		brightMaximaTexels = count,
-		brightMaximaFraction = rounded(count / math.max(width * height, 1)),
-	}
+	return { brightMaximaTexels = count, brightMaximaFraction = rounded(count / math.max(width * height, 1)) }
 end
 
 local function inHueBand(hue: number, band: HueBand): boolean
-	if band.fromDegrees <= band.toDegrees then
-		return hue >= band.fromDegrees and hue <= band.toDegrees
-	end
+	if band.fromDegrees <= band.toDegrees then return hue >= band.fromDegrees and hue <= band.toDegrees end
 	return hue >= band.fromDegrees or hue <= band.toDegrees
 end
 
@@ -212,9 +199,7 @@ local function chroma(image: Codec.Image, limits: Thresholds, band: HueBand?): {
 		meanHue = rounded(meanHue),
 		meanSaturation = rounded(saturation / math.max(counted, 1)),
 	}
-	if band ~= nil then
-		facts.hueBandFraction = rounded(inside / math.max(counted, 1))
-	end
+	if band ~= nil then facts.hueBandFraction = rounded(inside / math.max(counted, 1)) end
 	return facts
 end
 
@@ -270,9 +255,7 @@ local function edgeCopies(image: Codec.Image): { [string]: number }
 	local function same(xA: number, yA: number, xB: number, yB: number): boolean
 		local a, b = (yA * width + xA) * channels, (yB * width + xB) * channels
 		for channel = 0, channels - 1 do
-			if buffer.readu8(pixels, a + channel) ~= buffer.readu8(pixels, b + channel) then
-				return false
-			end
+			if buffer.readu8(pixels, a + channel) ~= buffer.readu8(pixels, b + channel) then return false end
 		end
 		return true
 	end
@@ -282,23 +265,17 @@ local function edgeCopies(image: Codec.Image): { [string]: number }
 			for x = 0, width - 1 do
 				duplicateRows = duplicateRows and same(x, depth, x, height - 1 - depth)
 				mirroredRows = mirroredRows and same(x, depth, width - 1 - x, height - 1 - depth)
-				if not (duplicateRows or mirroredRows) then
-					break
-				end
+				if not (duplicateRows or mirroredRows) then break end
 			end
 		end
 		if duplicateColumns or mirroredColumns then
 			for y = 0, height - 1 do
 				duplicateColumns = duplicateColumns and same(depth, y, width - 1 - depth, y)
 				mirroredColumns = mirroredColumns and same(depth, y, width - 1 - depth, height - 1 - y)
-				if not (duplicateColumns or mirroredColumns) then
-					break
-				end
+				if not (duplicateColumns or mirroredColumns) then break end
 			end
 		end
-		if not (duplicateRows or mirroredRows or duplicateColumns or mirroredColumns) then
-			break
-		end
+		if not (duplicateRows or mirroredRows or duplicateColumns or mirroredColumns) then break end
 	end
 	return {
 		edgeMatchBand = band,
@@ -383,15 +360,21 @@ local function highFrequencyScreen(image: Codec.Image): { [string]: number }
 	local rows, columns = math.min(8, height), math.min(8, width)
 	for sample = 0, rows - 1 do
 		local y = math.floor((sample + 0.5) * height / rows)
-		scan(width, function(x: number): number
-			return valueAt(x, y) - (valueAt(math.max(x - 1, 0), y) + valueAt(math.min(x + 1, width - 1), y)) / 2
-		end)
+		scan(
+			width,
+			function(x: number): number
+				return valueAt(x, y) - (valueAt(math.max(x - 1, 0), y) + valueAt(math.min(x + 1, width - 1), y)) / 2
+			end
+		)
 	end
 	for sample = 0, columns - 1 do
 		local x = math.floor((sample + 0.5) * width / columns)
-		scan(height, function(y: number): number
-			return valueAt(x, y) - (valueAt(x, math.max(y - 1, 0)) + valueAt(x, math.min(y + 1, height - 1))) / 2
-		end)
+		scan(
+			height,
+			function(y: number): number
+				return valueAt(x, y) - (valueAt(x, math.max(y - 1, 0)) + valueAt(x, math.min(y + 1, height - 1))) / 2
+			end
+		)
 	end
 	local peak = 0
 	for _, power in powers do
@@ -408,37 +391,25 @@ end
 local function interiorSeams(image: Codec.Image): { [string]: number }
 	local width, height = image.width, image.height
 	local grid = lumaGrid(image)
-	local columns: { number } = table.create(math.max(width - 1, 0), 0)
-	local rows: { number } = table.create(math.max(height - 1, 0), 0)
-	local maxColumn, maxColumnX = 0, 0
-	local maxRow, maxRowY = 0, 0
-	for x = 1, width - 1 do
-		local delta = 0
-		for y = 0, height - 1 do
-			local at = (y * width + x) * 8
-			delta += math.abs(buffer.readf64(grid, at) - buffer.readf64(grid, at - 8))
+	local function axis(length: number, span: number, step: number, stride: number): ({ number }, number, number)
+		local values = table.create(math.max(length - 1, 0), 0)
+		local peak, position = 0, 0
+		for index = 1, length - 1 do
+			local delta, at = 0, index * step
+			for _ = 1, span do
+				delta += math.abs(buffer.readf64(grid, at) - buffer.readf64(grid, at - step))
+				at += stride
+			end
+			delta /= span
+			values[index] = delta
+			if delta > peak then
+				peak, position = delta, index
+			end
 		end
-		delta /= height
-		columns[x] = delta
-		if delta > maxColumn then
-			maxColumn, maxColumnX = delta, x
-		end
+		return values, peak, position
 	end
-	local rowBytes = width * 8
-	for y = 1, height - 1 do
-		local delta = 0
-		local rowBase = y * rowBytes
-		local prevBase = rowBase - rowBytes
-		for x = 0, width - 1 do
-			local col = x * 8
-			delta += math.abs(buffer.readf64(grid, rowBase + col) - buffer.readf64(grid, prevBase + col))
-		end
-		delta /= width
-		rows[y] = delta
-		if delta > maxRow then
-			maxRow, maxRowY = delta, y
-		end
-	end
+	local columns, maxColumn, maxColumnX = axis(width, height, 8, width * 8)
+	local rows, maxRow, maxRowY = axis(height, width, width * 8, 8)
 	local columnMedian, rowMedian = median(columns), median(rows)
 	local function fractionalHit(values: { number }, length: number): (number, number)
 		local worst, position = 0, 0
@@ -614,9 +585,7 @@ local function layout(image: Codec.Image, limits: Thresholds): { [string]: numbe
 		return luma(buffer.readu8(pixels, base), buffer.readu8(pixels, base + 1), buffer.readu8(pixels, base + 2)),
 			opacity
 	end
-	local function columnValue(x: number, y: number): (number, number)
-		return rowValue(y, x)
-	end
+	local function columnValue(x: number, y: number): (number, number) return rowValue(y, x) end
 
 	local rowPanels, rowBorder = flatBands(height, width, rowValue)
 	local columnPanels, columnBorder = flatBands(width, height, columnValue)
@@ -641,9 +610,7 @@ local function register(image: Codec.Image, limits: Thresholds): { [string]: num
 	for y = 0, height - 1 do
 		for x = 0, width - 1 do
 			local base = (y * width + x) * channels
-			if channels == 4 and buffer.readu8(pixels, base + 3) <= limits.transparentAlpha then
-				continue
-			end
+			if channels == 4 and buffer.readu8(pixels, base + 3) <= limits.transparentAlpha then continue end
 			local value =
 				luma(buffer.readu8(pixels, base), buffer.readu8(pixels, base + 1), buffer.readu8(pixels, base + 2))
 			local bucket = math.floor(value)
@@ -680,9 +647,7 @@ local function register(image: Codec.Image, limits: Thresholds): { [string]: num
 		local seen = 0
 		for bucket = 1, 256 do
 			seen += histogram[bucket]
-			if seen >= target then
-				return bucket - 1
-			end
+			if seen >= target then return bucket - 1 end
 		end
 		return 255
 	end

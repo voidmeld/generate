@@ -1,24 +1,17 @@
 --!strict
 
-local crypto = require "@lute/crypto"
+local sha256 = require "../tools/lib/sha256"
 local Image = require "../src/image"
-
-local function sha256(bytes: string): string
-	local digest = crypto.digest(crypto.hash.sha256, bytes)
-	local pieces: { string } = {}
-	for index = 0, buffer.len(digest) - 1 do
-		table.insert(pieces, string.format("%02x", buffer.readu8(digest, index)))
-	end
-	return table.concat(pieces)
-end
 
 local calls = 0
 local function fakeProvider(request: Image.ProviderRequest): Image.ProviderReply
 	calls += 1
 	return {
-		bytes = Image.png.encodeRgba(request.width, request.height, function(x: number, y: number): Image.Rgba
-			return { r = 40 + x * 6, g = 90 + y * 4, b = 60, a = 255 }
-		end),
+		bytes = Image.png.encodeRgba(
+			request.width,
+			request.height,
+			function(x: number, y: number): Image.Rgba return { r = 40 + x * 6, g = 90 + y * 4, b = 60, a = 255 } end
+		),
 		mediaType = Image.provider.MEDIA_TYPE,
 		provider = request.provider,
 		model = request.model,
@@ -27,13 +20,14 @@ local function fakeProvider(request: Image.ProviderRequest): Image.ProviderReply
 	}
 end
 
-local generated = Image.provider.run({
+local provider: Image.ProviderConfig = {
 	generate = fakeProvider,
 	digest = sha256,
 	bounds = { minShortSide = 16, maxLongSide = 64 },
 	tool = "example-image-adapter",
 	toolVersion = "1.0.0",
-}, {
+}
+local generated = Image.provider.run(provider, {
 	artifactId = "example.crate.original.v1",
 	locator = "art/crate-original.png",
 	semanticId = "example.crate",
@@ -73,13 +67,7 @@ assert(sheet.ok, "the sheet was refused")
 assert(#sheet.panels == 3 and sheet.panels[2].empty, "a role without bytes is an empty square")
 assert(sheet.panels[1].sha256 == delivered.sha256.post, "each placement binds its source bytes")
 
-local refused = Image.provider.run({
-	generate = fakeProvider,
-	digest = sha256,
-	bounds = { minShortSide = 16, maxLongSide = 64 },
-	tool = "example-image-adapter",
-	toolVersion = "1.0.0",
-}, {
+local refused = Image.provider.run(provider, {
 	artifactId = "example.crate.original.v2",
 	locator = "art/crate-original.png",
 	request = {

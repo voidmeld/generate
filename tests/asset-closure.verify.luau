@@ -8,9 +8,7 @@ local URI = "rbxassetid://"
 local FIXTURE_UNIVERSE = 4242
 local OWNER: Roblox.AssetReadbackOwner = { creatorType = "Group", creatorId = "77" }
 
-local function uri(id: number): string
-	return URI .. string.format("%d", id)
-end
+local function uri(id: number): string return URI .. string.format("%d", id) end
 
 local LUAU = table.concat({
 	"--!strict",
@@ -80,9 +78,7 @@ local function cloud(change: { [string]: { [string]: unknown } }?): Cloud
 			records[assetId] = record
 			return { ok = true, status = 200, body = assetId }
 		end,
-		decode = function(body: string): unknown
-			return records[body]
-		end,
+		decode = function(body: string): unknown return records[body] end,
 	}
 	return { options = options, read = read }
 end
@@ -159,17 +155,11 @@ describe("asset closure scan", function()
 
 	it("lets the consumer choose the files and the fields that hold IDs", function()
 		local scanned = Closure.scan(files(), {
-			include = function(path)
-				return path ~= "src/ui.luau"
-			end,
-			field = function(name)
-				return name == "count"
-			end,
+			include = function(path) return path ~= "src/ui.luau" end,
+			field = function(name) return name == "count" end,
 		})
 		local calls = Closure.scan({ ["a.luau"] = "fetch(77) LoadAsset(78)" }, {
-			call = function(name)
-				return name == "fetch"
-			end,
+			call = function(name) return name == "fetch" end,
 		})
 		expect(calls.assetIds):toEqual { "77" }
 		expect(scanned.assetIds):toEqual { "2002", "2004", "3001" }
@@ -457,9 +447,7 @@ describe("asset closure files", function()
 		expect({ second.path, second.text }):toEqual { "a.csv", "Icon Image ID = 62" }
 		expect(second.line):toBe(4)
 		local custom = Closure.scan({ ["d.csv"] = "key,price\nsign,900004\n" }, {
-			field = function(name)
-				return name == "price"
-			end,
+			field = function(name) return name == "price" end,
 		})
 		expect(custom.assetIds):toEqual { "900004" }
 	end)
@@ -592,9 +580,7 @@ describe("asset closure files", function()
 
 	it("applies a custom call rule to a file that never says asset", function()
 		local scanned = Closure.scan({ ["a.luau"] = "return fetch(91)" }, {
-			call = function(name)
-				return name == "fetch"
-			end,
+			call = function(name) return name == "fetch" end,
 		})
 		expect(scanned.assetIds):toEqual { "91" }
 	end)
@@ -633,9 +619,7 @@ describe("asset closure files", function()
 		expect(scanned.scanned):toEqual { "data/a.luau", "data/b.luau", "data/c.json" }
 		expect(scanned.assetIds):toEqual {}
 		local custom = Closure.scan({ ["data/a.luau"] = "return { y = 71 }" }, {
-			field = function(name)
-				return name == "y"
-			end,
+			field = function(name) return name == "y" end,
 		})
 		expect(custom.assetIds):toEqual { "71" }
 	end)
@@ -685,9 +669,7 @@ describe("asset closure check", function()
 			universeId = "4242",
 			holds = {
 				source = "fixture-observer",
-				read = function(): unknown
-					return { ["1001"] = "held", ["1002"] = "absent", ["5"] = "held" }
-				end,
+				read = function(): unknown return { ["1001"] = "held", ["1002"] = "absent", ["5"] = "held" } end,
 			},
 		})
 		expect(report.closed):toBe(false)
@@ -723,9 +705,7 @@ describe("asset closure check", function()
 	it("names what the readback could not observe", function()
 		local world = cloud()
 		local options = world.options
-		options.send = function(): Roblox.CloudResponse
-			return { ok = false, status = 403, body = "" }
-		end
+		options.send = function(): Roblox.CloudResponse return { ok = false, status = 403, body = "" } end
 		options.sendPublic = function(request: Roblox.CloudRequest): Roblox.CloudResponse
 			return { ok = true, status = 200, body = assert(string.match(request.url, "/(%d+)/details$")) }
 		end
@@ -754,9 +734,7 @@ describe("asset closure check", function()
 		local world = cloud()
 		local holds: Roblox.PermissionHoldsOptions = {
 			source = "fixture-observer",
-			read = function(): unknown
-				return { ["1001"] = "held" }
-			end,
+			read = function(): unknown return { ["1001"] = "held" } end,
 		}
 		local files = { files = { ["src/ui.luau"] = "return '" .. uri(1001) .. "'" } }
 		local report = Closure.run(files, { readback = world.options, universeId = FIXTURE_UNIVERSE, holds = holds })
@@ -785,9 +763,7 @@ describe("asset closure check", function()
 				universeId = "4242",
 				holds = {
 					source = "fixture-observer",
-					read = function(): unknown
-						return { ["1001"] = "held" }
-					end,
+					read = function(): unknown return { ["1001"] = "held" } end,
 				},
 			})
 			expect(report.closed):toBe(false)
@@ -807,9 +783,7 @@ describe("asset closure check", function()
 			readback = world.options,
 			holds = {
 				source = "fixture-observer",
-				read = function(): unknown
-					return {}
-				end,
+				read = function(): unknown return {} end,
 			},
 		}
 		expect((Test.protectedCall(Closure.check, unscoped, Closure.scan {}))):toBe(false)

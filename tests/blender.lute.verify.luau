@@ -18,21 +18,13 @@ local function fake(version: string?, exported: boolean?): Fake
 			if arguments[2] == "--version" then
 				return { ok = version ~= nil, stdout = if version then `Blender {version}\n` else "", stderr = "" }
 			end
-			if exported == false then
-				return { ok = false, stdout = "", stderr = "failed" }
-			end
+			if exported == false then return { ok = false, stdout = "", stderr = "failed" } end
 			files[arguments[#arguments]] = HOUSE
 			return { ok = true, stdout = "generate-blender: exported", stderr = "" }
 		end,
-		write = function(path: string, text: string)
-			files[path] = text
-		end,
-		read = function(path: string): string
-			return assert(files[path], "missing file " .. path)
-		end,
-		digest = function(): string
-			return string.rep("d", 64)
-		end,
+		write = function(path: string, text: string) files[path] = text end,
+		read = function(path: string): string return assert(files[path], "missing file " .. path) end,
+		digest = function(): string return string.rep("d", 64) end,
 		decode = json.deserialize,
 	}
 	return { host = host, calls = calls, files = files }
@@ -56,16 +48,18 @@ local function job(change: ((Blender.Job) -> ())?): Blender.Job
 		},
 		budget = { triangles = 100, size = { 5, 5, 5 } },
 	}
-	if change then
-		change(value)
-	end
+	if change then change(value) end
 	return value
+end
+
+local function run(world: Fake, change: ((Blender.Job) -> ())?)
+	return Blender.run({ binary = "blender", scratch = "tmp", host = world.host }, job(change))
 end
 
 describe("Blender generation", function()
 	it("runs Blender headless with its own script and records the measured artifact and derivation", function()
 		local world = fake "5.1.2"
-		local result = Blender.run({ binary = "blender", scratch = "tmp", host = world.host }, job())
+		local result = run(world)
 		assert(result.ok, "the run failed")
 		expect(world.calls[2]):toEqual {
 			"blender",
@@ -86,20 +80,17 @@ describe("Blender generation", function()
 		expect(invocation.tool):toBe "blender"
 		expect(invocation.toolVersion):toBe "5.1.2"
 		expect(invocation.deterministic):toBe(true)
-		local again = Blender.run({ binary = "blender", scratch = "tmp", host = fake("5.1.2").host }, job())
+		local again = run(fake "5.1.2")
 		assert(again.ok, "the second run failed")
 		expect(assert(again.derivation.invocation).parametersFingerprint):toBe(invocation.parametersFingerprint)
 	end)
 
 	it("writes the recipe of an artifact ID with a colon to a portable file name", function()
 		local world = fake "5.1.2"
-		local result = Blender.run(
-			{ binary = "blender", scratch = "tmp", host = world.host },
-			job(function(value)
-				value.artifactId = "prop:town/wall.v1"
-				value.semanticId = "prop:town/wall"
-			end)
-		)
+		local result = run(world, function(value)
+			value.artifactId = "prop:town/wall.v1"
+			value.semanticId = "prop:town/wall"
+		end)
 		assert(result.ok, "the run failed")
 		expect(world.files["tmp/prop%3Atown%2Fwall.v1.recipe.json"] ~= nil):toBe(true)
 		expect(world.calls[2][7]):toBe "tmp/prop%3Atown%2Fwall.v1.recipe.json"
@@ -109,36 +100,22 @@ describe("Blender generation", function()
 
 	it("refuses an invalid recipe before running anything", function()
 		local world = fake "5.1.2"
-		local result = Blender.run(
-			{ binary = "blender", scratch = "tmp", host = world.host },
-			job(function(value)
-				value.recipe.parts[1].size = { 4, 0, 4 }
-			end)
-		)
+		local result = run(world, function(value) value.recipe.parts[1].size = { 4, 0, 4 } end)
 		expect(result.ok):toBe(false)
 		expect(if result.ok then nil else result.stage):toBe "recipe"
 		expect(#world.calls):toBe(0)
 	end)
 
 	it("stops at the tool, run and budget stages", function()
-		local missing = Blender.run({ binary = "blender", scratch = "tmp", host = fake(nil).host }, job())
+		local missing = run(fake(nil))
 		expect(if missing.ok then nil else missing.stage):toBe "tool"
-		local failed = Blender.run({ binary = "blender", scratch = "tmp", host = fake("5.1.2", false).host }, job())
+		local failed = run(fake("5.1.2", false))
 		expect(if failed.ok then nil else failed.stage):toBe "run"
-		local heavy = Blender.run(
-			{ binary = "blender", scratch = "tmp", host = fake("5.1.2").host },
-			job(function(value)
-				value.budget = { triangles = 10 }
-			end)
-		)
-		expect(if heavy.ok then nil else heavy.stage):toBe "budget"
-		local small = Blender.run(
-			{ binary = "blender", scratch = "tmp", host = fake("5.1.2").host },
-			job(function(value)
-				value.budget = { triangles = 100, size = { 1, 1, 1 } }
-			end)
-		)
-		expect(if small.ok then nil else small.stage):toBe "budget"
+		local budgets: { Blender.Budget } = { { triangles = 10 }, { triangles = 100, size = { 1, 1, 1 } } }
+		for _, budget in budgets do
+			local result = run(fake "5.1.2", function(value) value.budget = budget end)
+			expect(if result.ok then nil else result.stage):toBe "budget"
+		end
 	end)
 end)
 

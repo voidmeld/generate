@@ -54,26 +54,19 @@ local KNOWN_RIGHTS: Types.RightsFactsDraft = {
 	consent = { state = "known", value = "fixture:not-applicable" },
 }
 
-local function packetDraft(
-	revision: number,
-	candidateId: string,
-	candidateDigest: string,
-	evidenceId: string,
-	evidenceDigest: string,
-	producer: string
-): Generate.ReviewPacketDraft
+local function packetDraft(revision: number): Generate.ReviewPacketDraft
 	return {
 		id = ("fixture.packet.%d"):format(revision),
 		candidate = {
 			candidateId = "fixture.wall",
 			revision = revision,
-			producer = producer,
-			artifacts = { { id = candidateId, digest = candidateDigest, digestAlgorithm = "sha256" } },
+			producer = "producer",
+			artifacts = { { id = "candidate", digest = CANDIDATE_DIGEST, digestAlgorithm = "sha256" } },
 		},
 		evidence = {
 			{
-				id = evidenceId,
-				digest = evidenceDigest,
+				id = "front-view",
+				digest = EVIDENCE_DIGEST,
 				digestAlgorithm = "sha256",
 				view = "front",
 				role = "canonical-view",
@@ -88,14 +81,13 @@ end
 local function bind(
 	value: Generate.Brief,
 	plan: Generate.Plan,
-	stageId: string,
 	draft: Generate.ReviewPacketDraft
 ): Generate.ReviewPacket
 	return Generate.reviewPacket(draft, {
 		briefId = value.id,
 		briefFingerprint = plan.briefFingerprint,
 		planFingerprint = plan.fingerprint,
-		stageId = stageId,
+		stageId = "review",
 	})
 end
 
@@ -111,14 +103,10 @@ type DraftOptions = {
 	refusals: { string }?,
 }
 
-local function reviewDraft(
-	packet: Generate.ReviewPacket,
-	actor: string,
-	options: DraftOptions?
-): Generate.ReviewDecisionDraft
+local function decide(packet: Generate.ReviewPacket, actor: string, options: DraftOptions?): Generate.ReviewDecision
 	local settings: DraftOptions = options or {}
 	local verdict: Generate.Verdict = settings.verdict or "approved"
-	return {
+	return Generate.reviewDecision {
 		packetId = packet.id,
 		packetFingerprint = packet.fingerprint,
 		candidateFingerprint = settings.candidateFingerprint or packet.candidate.fingerprint,
@@ -144,6 +132,10 @@ local REVIEW_STAGES: { Generate.StageDraft } = {
 	{ id = "review", operation = "review", dependsOn = { "capture" } },
 }
 
+local function reviewPacket(value: Generate.Brief): Generate.ReviewPacket
+	return bind(value, Generate.plan(value, REVIEW_STAGES), packetDraft(1))
+end
+
 describe("Generate briefs and plans", function()
 	it("preserves structured brief metadata and binds it to the fingerprint", function()
 		local draft: Generate.BriefDraft = {
@@ -160,13 +152,9 @@ describe("Generate briefs and plans", function()
 		changed.metadata = { retained = { path = "source.png", dimensions = { 64, 64 }, inspected = false } }
 		expect(Generate.briefFingerprint(value) == Generate.briefFingerprint(changed)):toEqual(false)
 		draft.metadata = { retained = { measure = math.huge } }
-		expect(function()
-			Generate.brief(draft)
-		end):toThrow "non-finite"
+		expect(function() Generate.brief(draft) end):toThrow "non-finite"
 		draft.metadata = { retained = { read = function() end } }
-		expect(function()
-			Generate.brief(draft)
-		end):toThrow "executable"
+		expect(function() Generate.brief(draft) end):toThrow "executable"
 	end)
 
 	it("normalizes a versioned review and provenance contract", function()
@@ -179,15 +167,17 @@ describe("Generate briefs and plans", function()
 	end)
 
 	it("refuses unpinned rubrics and invalid independence", function()
-		expect(function()
-			Generate.brief {
-				id = "bad",
-				kind = "image",
-				intent = { role = "bad" },
-				review = { rubric = "image", rubricFingerprint = "", views = { "front" } },
-				delivery = { semanticId = "bad", target = "local" },
-			}
-		end):toThrow()
+		expect(
+			function()
+				Generate.brief {
+					id = "bad",
+					kind = "image",
+					intent = { role = "bad" },
+					review = { rubric = "image", rubricFingerprint = "", views = { "front" } },
+					delivery = { semanticId = "bad", target = "local" },
+				}
+			end
+		):toThrow()
 		local invalid = brief()
 		local ok, why = protected(Generate.brief, {
 			id = invalid.id,
@@ -229,46 +219,46 @@ describe("Generate briefs and plans", function()
 	end)
 
 	it("refuses unknown dependencies and unsafe mutation plans", function()
-		expect(function()
-			Generate.plan(brief(), { { id = "late", operation = "custom", dependsOn = { "missing" } } })
-		end):toThrow()
-		expect(function()
-			Generate.plan(brief(), { { id = "publish", operation = "publish", mutation = true } })
-		end):toThrow()
+		expect(
+			function() Generate.plan(brief(), { { id = "late", operation = "custom", dependsOn = { "missing" } } }) end
+		):toThrow()
+		expect(function() Generate.plan(brief(), { { id = "publish", operation = "publish", mutation = true } }) end):toThrow()
 	end)
 
 	it("rejects incomplete reviews rather than inventing acceptance", function()
-		expect(function()
-			Generate.brief {
-				id = "bad",
-				kind = "image",
-				intent = { role = "bad" },
-				review = { rubric = "image", rubricFingerprint = "rubric-image-v1", views = {} },
-				delivery = { semanticId = "bad", target = "local" },
-			}
-		end):toThrow()
+		expect(
+			function()
+				Generate.brief {
+					id = "bad",
+					kind = "image",
+					intent = { role = "bad" },
+					review = { rubric = "image", rubricFingerprint = "rubric-image-v1", views = {} },
+					delivery = { semanticId = "bad", target = "local" },
+				}
+			end
+		):toThrow()
 	end)
 
 	it("rejects secret-shaped data before it reaches a plan or receipt", function()
-		expect(function()
-			Generate.brief {
-				id = "secret",
-				kind = "image",
-				intent = { role = "fixture" },
-				constraints = { provider = { apiKey = "must-not-enter" } },
-				review = { rubric = "fixture", rubricFingerprint = "rubric-fixture-v1", views = { "front" } },
-				delivery = { semanticId = "fixture", target = "local" },
-			}
-		end):toThrow()
-		expect(function()
-			Generate.plan(brief(), {
-				{
-					id = "make",
-					operation = "generate",
-					parameters = { access_token = "must-not-enter" },
-				},
-			})
-		end):toThrow()
+		expect(
+			function()
+				Generate.brief {
+					id = "secret",
+					kind = "image",
+					intent = { role = "fixture" },
+					constraints = { provider = { apiKey = "must-not-enter" } },
+					review = { rubric = "fixture", rubricFingerprint = "rubric-fixture-v1", views = { "front" } },
+					delivery = { semanticId = "fixture", target = "local" },
+				}
+			end
+		):toThrow()
+		expect(
+			function()
+				Generate.plan(brief(), {
+					{ id = "make", operation = "generate", parameters = { access_token = "must-not-enter" } },
+				})
+			end
+		):toThrow()
 	end)
 
 	it("copies typed plain records without sharing nested mutable state", function()
@@ -281,65 +271,55 @@ describe("Generate briefs and plans", function()
 		expect(copied.nested.value):toBe(2)
 		expect(function()
 			Canonical.copy(setmetatable({}, {
-				__index = function()
-					error "executable metadata"
-				end,
+				__index = function() error "executable metadata" end,
 			}))
 		end):toThrow "plain tables"
 	end)
 
 	it("refuses non-string publication descriptor and constraint keys", function()
-		expect(function()
-			Destination.normalize({ adapter = "fixture", descriptor = { "unnamed" } }, false)
-		end):toThrow "descriptor requires string keys"
-		expect(function()
-			Generate.brief {
-				id = "fixture.constraints",
-				kind = "image",
-				intent = { role = "fixture" },
-				constraints = { "unnamed" },
-				review = { rubric = "fixture", rubricFingerprint = "fixture", views = { "front" } },
-				delivery = { semanticId = "fixture", target = "local" },
-			}
-		end):toThrow "constraints require string keys"
+		expect(function() Destination.normalize({ adapter = "fixture", descriptor = { "unnamed" } }, false) end):toThrow "descriptor requires string keys"
+		expect(
+			function()
+				Generate.brief {
+					id = "fixture.constraints",
+					kind = "image",
+					intent = { role = "fixture" },
+					constraints = { "unnamed" },
+					review = { rubric = "fixture", rubricFingerprint = "fixture", views = { "front" } },
+					delivery = { semanticId = "fixture", target = "local" },
+				}
+			end
+		):toThrow "constraints require string keys"
 	end)
 
 	it("rejects cyclic and non-finite canonical state", function()
 		local cyclic: { [string]: unknown } = {}
 		cyclic.self = cyclic
-		expect(function()
-			Canonical.copy(cyclic)
-		end):toThrow "cycles"
-		expect(function()
-			Generate.fingerprint(cyclic)
-		end):toThrow()
-		expect(function()
-			Generate.brief {
-				id = "nonfinite",
-				kind = "image",
-				intent = { role = "fixture" },
-				constraints = { scale = math.nan },
-				review = { rubric = "fixture", rubricFingerprint = "rubric-fixture-v1", views = { "front" } },
-				delivery = { semanticId = "fixture", target = "local" },
-			}
-		end):toThrow()
+		expect(function() Canonical.copy(cyclic) end):toThrow "cycles"
+		expect(function() Generate.fingerprint(cyclic) end):toThrow()
+		expect(
+			function()
+				Generate.brief {
+					id = "nonfinite",
+					kind = "image",
+					intent = { role = "fixture" },
+					constraints = { scale = math.nan },
+					review = { rubric = "fixture", rubricFingerprint = "rubric-fixture-v1", views = { "front" } },
+					delivery = { semanticId = "fixture", target = "local" },
+				}
+			end
+		):toThrow()
 	end)
 end)
 
 describe("Generate review packets and review resolution", function()
 	it("binds every decision to one exact candidate, evidence, rubric, view, and capture set", function()
 		local value = brief()
-		local plan = Generate.plan(value, REVIEW_STAGES)
-		local packet = bind(
-			value,
-			plan,
-			"review",
-			packetDraft(1, "candidate", CANDIDATE_DIGEST, "front-view", EVIDENCE_DIGEST, "producer")
-		)
+		local packet = reviewPacket(value)
 		expect(packet.candidate.fingerprint).never:toEqual(packet.fingerprint)
 		expect(packet.requestedViews):toEqual { "front", "corner" }
 		expect(packet.captureEnvironment.renderer):toEqual "fixture"
-		local decision = Generate.reviewDecision(reviewDraft(packet, "reviewer-a"))
+		local decision = decide(packet, "reviewer-a")
 		expect(decision.blind):toEqual(true)
 		expect(decision.modelFamily):toEqual "fixture-family"
 		expect(decision.certainty):toEqual "high"
@@ -348,32 +328,22 @@ describe("Generate review packets and review resolution", function()
 	it("refuses a packet without candidate digests, evidence, or a capture environment", function()
 		local value = brief()
 		local plan = Generate.plan(value, REVIEW_STAGES)
-		local draft = packetDraft(1, "candidate", CANDIDATE_DIGEST, "front-view", EVIDENCE_DIGEST, "producer")
+		local draft = packetDraft(1)
 		local empty = table.clone(draft)
 		empty.evidence = {}
-		expect(function()
-			bind(value, plan, "review", empty)
-		end):toThrow()
+		expect(function() bind(value, plan, empty) end):toThrow()
 		local uncaptured = table.clone(draft)
 		uncaptured.captureEnvironment = {}
-		expect(function()
-			bind(value, plan, "review", uncaptured)
-		end):toThrow()
+		expect(function() bind(value, plan, uncaptured) end):toThrow()
 	end)
 
 	it("counts distinct eligible actors and excludes duplicates and self-review as data", function()
 		local value = brief()
-		local plan = Generate.plan(value, REVIEW_STAGES)
-		local packet = bind(
-			value,
-			plan,
-			"review",
-			packetDraft(1, "candidate", CANDIDATE_DIGEST, "front-view", EVIDENCE_DIGEST, "producer")
-		)
+		local packet = reviewPacket(value)
 		local decisions = {
-			Generate.reviewDecision(reviewDraft(packet, "reviewer-a")),
-			Generate.reviewDecision(reviewDraft(packet, "reviewer-a", { role = "safety" })),
-			Generate.reviewDecision(reviewDraft(packet, "producer")),
+			decide(packet, "reviewer-a"),
+			decide(packet, "reviewer-a", { role = "safety" }),
+			decide(packet, "producer"),
 		}
 		local review = Generate.resolveReview(packet, value.review, decisions, { stale = false })
 		expect(#review.decisions):toEqual(1)
@@ -384,15 +354,8 @@ describe("Generate review packets and review resolution", function()
 
 	it("permits truthful producer inspection only when the brief explicitly makes independence optional", function()
 		local value = brief { independence = "optional", blindness = "optional" }
-		local plan = Generate.plan(value, REVIEW_STAGES)
-		local packet = bind(
-			value,
-			plan,
-			"review",
-			packetDraft(1, "candidate", CANDIDATE_DIGEST, "front-view", EVIDENCE_DIGEST, "producer")
-		)
-		local inspected =
-			Generate.reviewDecision(reviewDraft(packet, "producer", { context = "shared", blind = false }))
+		local packet = reviewPacket(value)
+		local inspected = decide(packet, "producer", { context = "shared", blind = false })
 		local review = Generate.resolveReview(packet, value.review, { inspected })
 		expect(review.disposition):toEqual "approved"
 		expect(review.decisions[1].actor):toEqual "producer"
@@ -408,19 +371,11 @@ describe("Generate review packets and review resolution", function()
 
 	it("excludes stale-candidate, evidence-drift, and rubric-drift decisions", function()
 		local value = brief()
-		local plan = Generate.plan(value, REVIEW_STAGES)
-		local packet = bind(
-			value,
-			plan,
-			"review",
-			packetDraft(1, "candidate", CANDIDATE_DIGEST, "front-view", EVIDENCE_DIGEST, "producer")
-		)
+		local packet = reviewPacket(value)
 		local decisions = {
-			Generate.reviewDecision(reviewDraft(packet, "reviewer-a", { candidateFingerprint = "gen-fp2-stale" })),
-			Generate.reviewDecision(reviewDraft(packet, "reviewer-b", { evidenceFingerprint = "gen-fp2-other" })),
-			Generate.reviewDecision(reviewDraft(packet, "reviewer-c", {
-				rubric = { id = "module", fingerprint = "rubric-module-v2" },
-			})),
+			decide(packet, "reviewer-a", { candidateFingerprint = "gen-fp2-stale" }),
+			decide(packet, "reviewer-b", { evidenceFingerprint = "gen-fp2-other" }),
+			decide(packet, "reviewer-c", { rubric = { id = "module", fingerprint = "rubric-module-v2" } }),
 		}
 		local review = Generate.resolveReview(packet, value.review, decisions, { stale = false })
 		expect(review.disposition):toEqual "incomplete"
@@ -435,24 +390,18 @@ describe("Generate review packets and review resolution", function()
 
 	it("excludes a reviewer that is neither blind nor independent when the contract requires both", function()
 		local value = brief { blindness = "required", independence = "required" }
-		local plan = Generate.plan(value, REVIEW_STAGES)
-		local packet = bind(
-			value,
-			plan,
-			"review",
-			packetDraft(1, "candidate", CANDIDATE_DIGEST, "front-view", EVIDENCE_DIGEST, "producer")
-		)
+		local packet = reviewPacket(value)
 		local sighted = Generate.resolveReview(
 			packet,
 			value.review,
-			{ Generate.reviewDecision(reviewDraft(packet, "reviewer-a", { blind = false })) },
+			{ decide(packet, "reviewer-a", { blind = false }) },
 			{ stale = false }
 		)
 		expect(sighted.excluded[1].reason):toEqual "blindness-required"
 		local shared = Generate.resolveReview(
 			packet,
 			value.review,
-			{ Generate.reviewDecision(reviewDraft(packet, "reviewer-a", { context = "shared" })) },
+			{ decide(packet, "reviewer-a", { context = "shared" }) },
 			{ stale = false }
 		)
 		expect(shared.excluded[1].reason):toEqual "independence-required"
@@ -460,37 +409,25 @@ describe("Generate review packets and review resolution", function()
 
 	it("blocks multiple eligible reviewers instead of resolving consensus", function()
 		local value = brief()
-		local plan = Generate.plan(value, REVIEW_STAGES)
-		local packet = bind(
-			value,
-			plan,
-			"review",
-			packetDraft(1, "candidate", CANDIDATE_DIGEST, "front-view", EVIDENCE_DIGEST, "producer")
-		)
+		local packet = reviewPacket(value)
 		local unresolved = Generate.resolveReview(packet, value.review, {
-			Generate.reviewDecision(reviewDraft(packet, "reviewer-a")),
-			Generate.reviewDecision(reviewDraft(packet, "reviewer-b", { verdict = "rejected" })),
-			Generate.reviewDecision(reviewDraft(packet, "reviewer-c", { verdict = "abstained" })),
+			decide(packet, "reviewer-a"),
+			decide(packet, "reviewer-b", { verdict = "rejected" }),
+			decide(packet, "reviewer-c", { verdict = "abstained" }),
 		}, { stale = false })
 		expect(unresolved.disposition):toEqual "unresolved"
 		expect(unresolved.resolution):toContain "eligible=3"
 		local carried = Generate.resolveReview(packet, value.review, {
-			Generate.reviewDecision(reviewDraft(packet, "reviewer-a")),
-			Generate.reviewDecision(reviewDraft(packet, "reviewer-b")),
-			Generate.reviewDecision(reviewDraft(packet, "reviewer-c", { verdict = "rejected" })),
+			decide(packet, "reviewer-a"),
+			decide(packet, "reviewer-b"),
+			decide(packet, "reviewer-c", { verdict = "rejected" }),
 		}, { stale = false })
 		expect(carried.disposition):toEqual "unresolved"
 	end)
 
 	it("requires declared independence at direct resolution and blocks abstention", function()
 		local value = brief()
-		local plan = Generate.plan(value, REVIEW_STAGES)
-		local packet = bind(
-			value,
-			plan,
-			"review",
-			packetDraft(1, "candidate", CANDIDATE_DIGEST, "front-view", EVIDENCE_DIGEST, "producer")
-		)
+		local packet = reviewPacket(value)
 		local ok, why = protected(Generate.resolveReview, packet, {
 			rubric = value.review.rubric,
 			views = value.review.views,
@@ -499,27 +436,18 @@ describe("Generate review packets and review resolution", function()
 		}, {})
 		expect(ok):toEqual(false)
 		expect(tostring(why)):toContain "declared independence"
-		local review = Generate.resolveReview(
-			packet,
-			value.review,
-			{ Generate.reviewDecision(reviewDraft(packet, "reviewer-a", { verdict = "abstained" })) }
-		)
+		local review =
+			Generate.resolveReview(packet, value.review, { decide(packet, "reviewer-a", { verdict = "abstained" }) })
 		expect(review.disposition):toEqual "unresolved"
 	end)
 
 	it("resolves a stale review without pretending it approved", function()
 		local value = brief()
-		local plan = Generate.plan(value, REVIEW_STAGES)
-		local packet = bind(
-			value,
-			plan,
-			"review",
-			packetDraft(1, "candidate", CANDIDATE_DIGEST, "front-view", EVIDENCE_DIGEST, "producer")
-		)
+		local packet = reviewPacket(value)
 		local review = Generate.resolveReview(
 			packet,
 			value.review,
-			{ Generate.reviewDecision(reviewDraft(packet, "reviewer-a")) },
+			{ decide(packet, "reviewer-a") },
 			{ stale = true, reason = "superseded by a later transform" }
 		)
 		expect(review.disposition):toEqual "stale"
@@ -529,20 +457,22 @@ end)
 
 describe("review contract fields", function()
 	it("refuses an unknown acceptance field", function()
-		expect(function()
-			Generate.brief {
-				id = "fixture.retired",
-				kind = "image",
-				intent = { role = "fixture" },
-				review = {
-					rubric = "fixture",
-					rubricFingerprint = "fixture",
-					views = { "front" },
-					secondaryAcceptance = { minScore = 0, reviewers = 1 },
-				},
-				delivery = { semanticId = "fixture", target = "local" },
-			}
-		end):toThrow "review carries unknown field secondaryAcceptance"
+		expect(
+			function()
+				Generate.brief {
+					id = "fixture.retired",
+					kind = "image",
+					intent = { role = "fixture" },
+					review = {
+						rubric = "fixture",
+						rubricFingerprint = "fixture",
+						views = { "front" },
+						secondaryAcceptance = { minScore = 0, reviewers = 1 },
+					},
+					delivery = { semanticId = "fixture", target = "local" },
+				}
+			end
+		):toThrow "review carries unknown field secondaryAcceptance"
 	end)
 end)
 
@@ -577,30 +507,36 @@ describe("Generate structured provenance", function()
 	end)
 
 	it("refuses missing parent lineage and rights knowledge without a recorded fact", function()
-		expect(function()
-			Generate.derivation {
-				artifactId = "derived",
-				artifactDigest = SECOND_DIGEST,
-				origin = "derived",
-				parents = {},
-			}
-		end):toThrow()
-		expect(function()
-			Generate.derivation {
-				artifactId = "original",
-				artifactDigest = CANDIDATE_DIGEST,
-				origin = "original",
-				rights = { license = { state = "known" } },
-			}
-		end):toThrow()
-		expect(function()
-			Generate.derivation {
-				artifactId = "original",
-				artifactDigest = CANDIDATE_DIGEST,
-				origin = "original",
-				rights = { license = { state = "unknown", value = "invented" } },
-			}
-		end):toThrow()
+		expect(
+			function()
+				Generate.derivation {
+					artifactId = "derived",
+					artifactDigest = SECOND_DIGEST,
+					origin = "derived",
+					parents = {},
+				}
+			end
+		):toThrow()
+		expect(
+			function()
+				Generate.derivation {
+					artifactId = "original",
+					artifactDigest = CANDIDATE_DIGEST,
+					origin = "original",
+					rights = { license = { state = "known" } },
+				}
+			end
+		):toThrow()
+		expect(
+			function()
+				Generate.derivation {
+					artifactId = "original",
+					artifactDigest = CANDIDATE_DIGEST,
+					origin = "original",
+					rights = { license = { state = "unknown", value = "invented" } },
+				}
+			end
+		):toThrow()
 	end)
 
 	it("blocks unknown required history and rights a parent does not carry", function()
@@ -634,20 +570,10 @@ describe("delivery destinations", function()
 		descriptor = { owner = { kind = "team", id = "42" }, kindName = "Image" },
 	}
 
+	local iconBrief = require "./fixtures/icon-brief"
 	local function destinationBrief(destination: unknown, hostVerification: unknown): Generate.Brief
 		local normalized, verification = Destination.normalize(destination, hostVerification)
-		return Generate.brief {
-			id = "fixture.icon.v1",
-			kind = "image",
-			intent = { role = "fixture icon" },
-			review = { rubric = "icon", rubricFingerprint = "rubric-icon-v1", views = { "canonical" } },
-			delivery = {
-				semanticId = "fixture.icon",
-				target = "fixture-host",
-				destination = normalized,
-				hostVerification = verification,
-			},
-		}
+		return iconBrief("fixture-host", normalized, verification)
 	end
 
 	it("declares a destination as opaque adapter data and host verification as a flag", function()
@@ -661,27 +587,13 @@ describe("delivery destinations", function()
 		local verified = destinationBrief(FIXTURE_DESTINATION, true)
 		expect(verified.delivery.hostVerification):toEqual(true)
 		expect(Generate.briefFingerprint(verified)).never:toEqual(Generate.briefFingerprint(declared))
-		expect(function()
-			destinationBrief(nil, true)
-		end):toThrow "requires delivery.destination"
-		expect(function()
-			destinationBrief(FIXTURE_DESTINATION, "yes")
-		end):toThrow "must be a boolean"
-		expect(function()
-			destinationBrief("fixture-host", nil)
-		end):toThrow "must be a table"
-		expect(function()
-			destinationBrief({ adapter = "Fixture Host", descriptor = {} }, nil)
-		end):toThrow "adapter"
-		expect(function()
-			destinationBrief({ adapter = "fixture-host" }, nil)
-		end):toThrow "descriptor"
-		expect(function()
-			destinationBrief({ adapter = "fixture-host", descriptor = {}, extra = true }, nil)
-		end):toThrow "unknown field"
-		expect(function()
-			destinationBrief({ adapter = "fixture-host", descriptor = { apiKey = "smuggled" } }, nil)
-		end):toThrow "secret-shaped"
+		expect(function() destinationBrief(nil, true) end):toThrow "requires delivery.destination"
+		expect(function() destinationBrief(FIXTURE_DESTINATION, "yes") end):toThrow "must be a boolean"
+		expect(function() destinationBrief("fixture-host", nil) end):toThrow "must be a table"
+		expect(function() destinationBrief({ adapter = "Fixture Host", descriptor = {} }, nil) end):toThrow "adapter"
+		expect(function() destinationBrief({ adapter = "fixture-host" }, nil) end):toThrow "descriptor"
+		expect(function() destinationBrief({ adapter = "fixture-host", descriptor = {}, extra = true }, nil) end):toThrow "unknown field"
+		expect(function() destinationBrief({ adapter = "fixture-host", descriptor = { apiKey = "smuggled" } }, nil) end):toThrow "secret-shaped"
 	end)
 end)
 
@@ -699,17 +611,24 @@ describe("Generate candidate revision bookkeeping", function()
 		return Generate.revisionLedger("fixture.wall.candidate", entries)
 	end
 
+	local function roll(ledger: Generate.RevisionLedger, digests: { string }, supersede: boolean?)
+		local artifacts: { Generate.ArtifactRef } = {}
+		for _, digest in digests do
+			local ref: Generate.ArtifactRef = { id = "candidate", digest = digest, digestAlgorithm = "sha256" }
+			table.insert(artifacts, ref)
+		end
+		return Generate.rollCandidate(
+			ledger,
+			{ producer = "fixture-author", artifacts = artifacts, supersede = supersede }
+		)
+	end
+
 	it("reads the next revision from a resolved review instead of a pinned constant", function()
 		local value = brief()
 		local plan = Generate.plan(value, REVIEW_STAGES)
-		local packet = bind(
-			value,
-			plan,
-			"review",
-			packetDraft(6, "candidate", CANDIDATE_DIGEST, "front-view", EVIDENCE_DIGEST, "producer")
-		)
+		local packet = bind(value, plan, packetDraft(6))
 		local rejected = Generate.resolveReview(packet, value.review, {
-			Generate.reviewDecision(reviewDraft(packet, "reviewer-a", { verdict = "rejected" })),
+			decide(packet, "reviewer-a", { verdict = "rejected" }),
 		}, { stale = false })
 		expect(rejected.disposition):toEqual "rejected"
 		local entry = Revision.entryFor(rejected)
@@ -729,30 +648,14 @@ describe("Generate candidate revision bookkeeping", function()
 		expect(current.settled):toEqual(false)
 		expect(current.nextRevision):toEqual(7)
 
-		local rolled = Generate.rollCandidate(current, {
-			producer = "fixture-author",
-			artifacts = { { id = "candidate", digest = SECOND_DIGEST, digestAlgorithm = "sha256" } },
-		})
+		local rolled = roll(current, { SECOND_DIGEST })
 		expect(rolled.candidateId):toEqual "fixture.wall.candidate"
 		expect(rolled.revision):toEqual(7)
 		expect(rolled.artifacts[1].digest):toEqual(SECOND_DIGEST)
 
-		local next_ = bind(value, plan, "review", {
-			id = "fixture.packet.7",
-			candidate = rolled,
-			evidence = {
-				{
-					id = "front-view",
-					digest = EVIDENCE_DIGEST,
-					digestAlgorithm = "sha256",
-					view = "front",
-					role = "canonical-view",
-				},
-			},
-			rubric = RUBRIC,
-			requestedViews = { "front", "corner" },
-			captureEnvironment = { renderer = "fixture", colorSpace = "srgb" },
-		})
+		local nextDraft = packetDraft(7)
+		nextDraft.candidate = rolled
+		local next_ = bind(value, plan, nextDraft)
 		expect(next_.candidate.revision):toEqual(7)
 		expect(next_.candidate.fingerprint).never:toEqual(packet.candidate.fingerprint)
 	end)
@@ -763,22 +666,14 @@ describe("Generate candidate revision bookkeeping", function()
 		expect(ledgerOf({ "rejected", "approved" }).nextRevision):toEqual(3)
 		expect(ledgerOf({ "open" }).nextRevision):toEqual(nil)
 
-		expect(function()
-			Generate.revisionLedger("fixture.wall.candidate", {})
-		end):toThrow "at least the first revision"
+		expect(function() Generate.revisionLedger("fixture.wall.candidate", {}) end):toThrow "at least the first revision"
 
-		expect(function()
-			Generate.revisionLedger("fixture.wall.candidate", {
-				{ revision = 2, producer = "fixture-author", outcome = "rejected" },
-			})
-		end):toThrow "revisions start at 1"
-
-		expect(function()
-			Generate.revisionLedger("fixture.wall.candidate", {
-				{ revision = 1, producer = "fixture-author", outcome = "open" },
-				{ revision = 2, producer = "fixture-author", outcome = "rejected" },
-			})
-		end):toThrow "only the head may be open"
+		local function ledger(entries: { Generate.RevisionEntryDraft })
+			return function() Generate.revisionLedger("fixture.wall.candidate", entries) end
+		end
+		local second: Generate.RevisionEntryDraft = { revision = 2, producer = "fixture-author", outcome = "rejected" }
+		expect(ledger { table.clone(second) }):toThrow "revisions start at 1"
+		expect(ledger { { revision = 1, producer = "fixture-author", outcome = "open" }, table.clone(second) }):toThrow "only the head may be open"
 
 		local ok, why = protected(Generate.revisionLedger, "fixture.wall.candidate", {
 			{ revision = 1, producer = "fixture-author", outcome = "withdrawn" },
@@ -786,45 +681,15 @@ describe("Generate candidate revision bookkeeping", function()
 		expect(ok):toEqual(false)
 		expect(tostring(why)):toContain "outcome must be open"
 
-		expect(function()
-			Generate.rollCandidate(ledgerOf { "approved" }, {
-				producer = "fixture-author",
-				artifacts = { { id = "candidate", digest = SECOND_DIGEST, digestAlgorithm = "sha256" } },
-			})
-		end):toThrow "must declare supersede"
-		expect(Generate.rollCandidate(ledgerOf { "approved" }, {
-			producer = "fixture-author",
-			artifacts = { { id = "candidate", digest = SECOND_DIGEST, digestAlgorithm = "sha256" } },
-			supersede = true,
-		}).revision):toEqual(2)
-
-		expect(function()
-			Generate.rollCandidate(ledgerOf { "open" }, {
-				producer = "fixture-author",
-				artifacts = { { id = "candidate", digest = SECOND_DIGEST, digestAlgorithm = "sha256" } },
-			})
-		end):toThrow "rolls only after its review resolves"
-
-		expect(function()
-			Generate.rollCandidate(ledgerOf { "rejected" }, { producer = "fixture-author", artifacts = {} })
-		end):toThrow "at least one candidate artifact digest"
-
-		expect(function()
-			Generate.rollCandidate(ledgerOf { "rejected" }, {
-				producer = "fixture-author",
-				artifacts = {
-					{ id = "candidate", digest = SECOND_DIGEST, digestAlgorithm = "sha256" },
-					{ id = "candidate", digest = CANDIDATE_DIGEST, digestAlgorithm = "sha256" },
-				},
-			})
-		end):toThrow "repeat"
-
-		expect(function()
-			Generate.rollCandidate(ledgerOf { "rejected" }, {
-				producer = "fixture-author",
-				artifacts = { { id = "candidate", digest = "short", digestAlgorithm = "sha256" } },
-			})
-		end):toThrow "lowercase SHA-256 digest"
+		local function attempt(outcome: Generate.RevisionOutcome, digests: { string })
+			return function() roll(ledgerOf { outcome }, digests) end
+		end
+		expect(attempt("approved", { SECOND_DIGEST })):toThrow "must declare supersede"
+		expect(roll(ledgerOf { "approved" }, { SECOND_DIGEST }, true).revision):toEqual(2)
+		expect(attempt("open", { SECOND_DIGEST })):toThrow "rolls only after its review resolves"
+		expect(attempt("rejected", {})):toThrow "at least one candidate artifact digest"
+		expect(attempt("rejected", { SECOND_DIGEST, CANDIDATE_DIGEST })):toThrow "repeat"
+		expect(attempt("rejected", { "short" })):toThrow "lowercase SHA-256 digest"
 
 		local resolved, refusal = protected(Revision.outcomeFor, { disposition = "invented" })
 		expect(resolved):toEqual(false)

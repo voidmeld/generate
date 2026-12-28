@@ -40,56 +40,36 @@ export type Job = {
 }
 export type Stage = "recipe" | "tool" | "run" | "measure" | "budget" | "record"
 export type Result =
-	{
-		ok: true,
-		bytes: string,
-		reading: Glb.Reading,
-		artifact: Generate.Artifact,
-		derivation: Generate.Derivation,
-	}
+	{ ok: true, bytes: string, reading: Glb.Reading, artifact: Generate.Artifact, derivation: Generate.Derivation }
 	| { ok: false, stage: Stage, reason: string }
 
 local MEDIA_TYPE = "model/gltf-binary"
 local SHAPES: { [string]: boolean } = { block = true, cylinder = true, wedge = true }
 
 local function finiteVector(value: { number }?, positive: boolean): boolean
-	if value == nil or #value ~= 3 then
-		return false
-	end
+	if value == nil or #value ~= 3 then return false end
 	for _, component in value do
 		if type(component) ~= "number" or component ~= component or math.abs(component) == math.huge then
 			return false
 		end
-		if positive and component <= 0 then
-			return false
-		end
+		if positive and component <= 0 then return false end
 	end
 	return true
 end
 
 local function validate(recipe: Recipe): string?
-	if #recipe.parts == 0 then
-		return "the recipe has no parts"
-	end
+	if #recipe.parts == 0 then return "the recipe has no parts" end
 	local names: { [string]: boolean } = {}
 	for index, part in recipe.parts do
 		local label = `part {index}`
 		if type(part.name) ~= "string" or not string.match(part.name, "^[%a][%w_]*$") then
 			return `{label} needs a name of letters, digits and underscores`
 		end
-		if names[part.name] then
-			return `{part.name} appears twice`
-		end
+		if names[part.name] then return `{part.name} appears twice` end
 		names[part.name] = true
-		if not SHAPES[part.shape] then
-			return `{part.name} has an unknown shape`
-		end
-		if not finiteVector(part.size, true) then
-			return `{part.name} needs three positive size components`
-		end
-		if not finiteVector(part.position, false) then
-			return `{part.name} needs three finite position components`
-		end
+		if not SHAPES[part.shape] then return `{part.name} has an unknown shape` end
+		if not finiteVector(part.size, true) then return `{part.name} needs three positive size components` end
+		if not finiteVector(part.position, false) then return `{part.name} needs three finite position components` end
 		if part.rotation ~= nil and not finiteVector(part.rotation, false) then
 			return `{part.name} needs three finite rotation components`
 		end
@@ -140,40 +120,30 @@ local function encode(recipe: Recipe): string
 			{ "rotation", vector(part.rotation or { 0, 0, 0 }) },
 			{ "color", vector(part.color) },
 		}
-		if part.sides then
-			table.insert(entries, { "sides", Json.number(part.sides) })
-		end
-		if part.bevel then
-			table.insert(entries, { "bevel", Json.number(part.bevel) })
-		end
-		if part.roughness then
-			table.insert(entries, { "roughness", Json.number(part.roughness) })
-		end
+		if part.sides then table.insert(entries, { "sides", Json.number(part.sides) }) end
+		if part.bevel then table.insert(entries, { "bevel", Json.number(part.bevel) }) end
+		if part.roughness then table.insert(entries, { "roughness", Json.number(part.roughness) }) end
 		table.insert(parts, Json.object(entries, 2))
 	end
 	return Json.object({ { "parts", Json.array(parts, 1) } }, 0) .. "\n"
 end
 
-local function failure(stage: Stage, reason: string): Result
-	return { ok = false, stage = stage, reason = reason }
-end
+local function failure(stage: Stage, reason: string): Result return { ok = false, stage = stage, reason = reason } end
 
 local function run(config: Config, job: Job): Result
 	local problem = validate(job.recipe)
-	if problem then
-		return failure("recipe", problem)
-	end
+	if problem then return failure("recipe", problem) end
 	local host = config.host
 	local version = host.run { config.binary, "--version" }
 	local toolVersion = if version.ok then string.match(version.stdout, "Blender (%d+%.%d+%.%d+)") else nil
-	if not toolVersion then
-		return failure("tool", "the Blender binary did not report a version")
-	end
+	if not toolVersion then return failure("tool", "the Blender binary did not report a version") end
 	local recipeText = encode(job.recipe)
 	local scriptPath = `{config.scratch}/generate-blender.py`
-	local fileName = string.gsub(job.artifactId, "[^%w%._%-]", function(character: string): string
-		return ("%%%02X"):format(string.byte(character))
-	end)
+	local fileName = string.gsub(
+		job.artifactId,
+		"[^%w%._%-]",
+		function(character: string): string return ("%%%02X"):format(string.byte(character)) end
+	)
 	local recipePath = `{config.scratch}/{fileName}.recipe.json`
 	host.write(scriptPath, Script)
 	host.write(recipePath, recipeText)
@@ -192,9 +162,7 @@ local function run(config: Config, job: Job): Result
 	end
 	local bytes = host.read(job.locator)
 	local measured = Glb.read(bytes, host.decode)
-	if not measured.ok then
-		return failure("measure", measured.reason)
-	end
+	if not measured.ok then return failure("measure", measured.reason) end
 	local reading = measured.reading
 	if reading.triangles > job.budget.triangles then
 		return failure(
@@ -250,9 +218,7 @@ local function run(config: Config, job: Job): Result
 		rights = job.rights,
 	}
 	local recorded, derivation = pcall(Generate.derivation, draft)
-	if not recorded then
-		return failure("record", tostring(derivation))
-	end
+	if not recorded then return failure("record", tostring(derivation)) end
 	return { ok = true, bytes = bytes, reading = reading, artifact = artifact, derivation = derivation }
 end
 

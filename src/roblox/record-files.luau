@@ -28,17 +28,13 @@ local function under(root: string, path: string): boolean
 end
 
 local function complete(fs: unknown): boolean
-	if type(fs) ~= "table" then
-		return false
-	end
+	if type(fs) ~= "table" then return false end
 	local held: { [unknown]: unknown } = {}
 	for name, call in fs do
 		held[name] = call
 	end
 	for _, name in CALLS do
-		if type(held[name]) ~= "function" then
-			return false
-		end
+		if type(held[name]) ~= "function" then return false end
 	end
 	return true
 end
@@ -88,15 +84,11 @@ local function open(fs: FileSystem, owner: string): Files
 			table.sort(paths)
 			return paths
 		end,
-		read = function(path: string): string?
-			return if fs.exists(path) then fs.readFileToString(path) else nil
-		end,
+		read = function(path: string): string? return if fs.exists(path) then fs.readFileToString(path) else nil end,
 		create = function(path: string, bytes: string): (Outcome, string)
 			local placed, problem = place(fs, path, bytes)
 			if not placed then
-				if fs.exists(path) then
-					return "exists", "an immutable record already exists at " .. path
-				end
+				if fs.exists(path) then return "exists", "an immutable record already exists at " .. path end
 				return "failed", ("the record %s could not be written: %s"):format(path, problem)
 			end
 			local readable, stored = pcall(fs.readFileToString, path)

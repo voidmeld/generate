@@ -46,16 +46,12 @@ local CONTRACT = "generate.roblox.asset-closure.v1"
 local BINARY_KINDS: { [string]: boolean } = { rbxm = true, rbxl = true }
 
 local function numericOrder(left: string, right: string): boolean
-	if #left ~= #right then
-		return #left < #right
-	end
+	if #left ~= #right then return #left < #right end
 	return left < right
 end
 
 local function scan(files: { [string]: string }, options: ScanOptions?): Scan
-	if type(files) ~= "table" then
-		error("Generate asset closure requires a map of path to file bytes", 2)
-	end
+	if type(files) ~= "table" then error("Generate asset closure requires a map of path to file bytes", 2) end
 	local paths: { string } = {}
 	for path in files do
 		table.insert(paths, path)
@@ -129,9 +125,7 @@ local function scan(files: { [string]: string }, options: ScanOptions?): Scan
 				}
 			end
 			for _, reference in document.references do
-				if reference.property == "Source" and scriptClass[reference.className] then
-					continue
-				end
+				if reference.property == "Source" and scriptClass[reference.className] then continue end
 				local raw = string.format("%.0f", reference.assetId)
 				local assetId, outOfRange = References.classify(raw)
 				if outOfRange then
@@ -207,9 +201,7 @@ local function resolve(scanned: Scan, resolved: { [string]: string }): Selection
 	for _, diagnostic in scanned.diagnostics do
 		table.insert(open, "scan diagnostic: " .. diagnostic)
 	end
-	if #scanned.scanned == 0 then
-		table.insert(open, "no file was scanned")
-	end
+	if #scanned.scanned == 0 then table.insert(open, "no file was scanned") end
 	for _, place in scanned.computed do
 		table.insert(open, "computed asset address at " .. place)
 	end
@@ -230,9 +222,7 @@ local function scenario(files: { [string]: string }, options: Scenario): Selecti
 	local missing: { [string]: boolean } = {}
 	while #pending > 0 do
 		local path = assert(table.remove(pending))
-		if selected[path] ~= nil then
-			continue
-		end
+		if selected[path] ~= nil then continue end
 		if files[path] == nil then
 			missing[path] = true
 			continue
@@ -263,9 +253,7 @@ local function check(options: CheckOptions, scanned: Scan): Report
 	end
 	if options.holds ~= nil then
 		local unreadable = Holds.problem(options.holds)
-		if unreadable then
-			error("Generate asset closure: " .. unreadable, 2)
-		end
+		if unreadable then error("Generate asset closure: " .. unreadable, 2) end
 		local normalized = Holds.universe(options.universeId)
 		if normalized == nil then
 			error("Generate asset closure requires a positive numeric universe id with a permission reader", 2)
@@ -282,9 +270,7 @@ local function check(options: CheckOptions, scanned: Scan): Report
 		local root = table.remove(dependencies, 1)
 		census = AssetReadback.census(options.readback, assert(root), dependencies)
 		local holds = options.holds
-		if holds ~= nil then
-			permissions = Holds.verify(holds, universeId, ids)
-		end
+		if holds ~= nil then permissions = Holds.verify(holds, universeId, ids) end
 	end
 
 	if #ids > 0 and permissions == nil then

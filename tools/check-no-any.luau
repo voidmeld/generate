@@ -11,9 +11,7 @@ do
 	local failures = 0
 	local seen: { [string]: boolean } = {}
 	for path in string.gmatch(listed.stdout, "[^%z]+") do
-		if seen[path] or not fs.exists(path) then
-			continue
-		end
+		if seen[path] or not fs.exists(path) then continue end
 		seen[path] = true
 		local parsed = parser.parse(fs.readFileToString(path))
 		local walk = visitor.create()

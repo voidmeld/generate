@@ -5,6 +5,12 @@ release may change a public contract.
 
 ## Unreleased
 
+## 0.21.1
+
+- Shared record validation, delivery and permission handling, and test fixtures. Existing callers need no changes.
+
+## 0.21.0
+
 - Added scenario closure, multi-channel permission planning and execution, optional upload quarantine, reusable review checks, rights record parsing and deterministic Luau manifest baking. Existing callers need no changes.
 
 ## 0.20.0

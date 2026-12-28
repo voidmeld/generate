@@ -37,9 +37,7 @@ local facts: Studio.Facts = {
 local job: Studio.Job = {
 	artifactId = "example.house.v1.studio",
 	semanticId = "example.house",
-	digest = function(text: string): string
-		return string.rep(string.format("%02x", #text % 256), 32)
-	end,
+	digest = function(text: string): string return string.rep(string.format("%02x", #text % 256), 32) end,
 	rights = { source = { state = "known", value = "generated:roblox-studio" } },
 }
 

@@ -146,10 +146,5 @@ return {
 	snapshotModules = SnapshotModules,
 	destination = Destination.create,
 	readDestination = Destination.read,
-	rbxm = {
-		read = Rbxm.read,
-		instances = Rbxm.instances,
-		instancePath = Rbxm.instancePath,
-		isBinary = Rbxm.isBinary,
-	},
+	rbxm = { read = Rbxm.read, instances = Rbxm.instances, instancePath = Rbxm.instancePath, isBinary = Rbxm.isBinary },
 }

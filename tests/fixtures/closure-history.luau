@@ -136,18 +136,14 @@ local FILES: { { string } } = {
 	},
 }
 
-local function spell(text: string): string
-	return (string.gsub(text, "{(%u)}", ADDRESSES))
-end
+local function spell(text: string): string return (string.gsub(text, "{(%u)}", ADDRESSES)) end
 
 local function cases(): { Case }
 	local out: { Case } = {}
 	for _, row in VALUES do
 		local before, now = string.split(row[2], " "), string.split(row[3] or row[2], " ")
 		for index, line in LINES do
-			local source = string.gsub(line[2], "%%s", function(): string
-				return spell(row[1])
-			end)
+			local source = string.gsub(line[2], "%%s", function(): string return spell(row[1]) end)
 			table.insert(out, {
 				path = line[1],
 				source = source,

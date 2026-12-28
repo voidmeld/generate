@@ -12,9 +12,7 @@ end
 local function pendingIds(wanted: { string }, seen: { [string]: boolean }): { string }
 	local pending = {}
 	for _, id in wanted do
-		if not seen[id] then
-			table.insert(pending, id)
-		end
+		if not seen[id] then table.insert(pending, id) end
 	end
 	return pending
 end
@@ -85,13 +83,9 @@ local function select(
 		end
 	end
 	for index, path in ordered do
-		if onVisit then
-			onVisit(index, #ordered)
-		end
+		if onVisit then onVisit(index, #ordered) end
 		local candidate = open(path)
-		if candidate == nil then
-			continue
-		end
+		if candidate == nil then continue end
 		local relevant = false
 		for _, id in candidate.claimed do
 			if allowed[id] and not granted[id] then
@@ -99,18 +93,14 @@ local function select(
 				break
 			end
 		end
-		if not relevant then
-			continue
-		end
+		if not relevant then continue end
 		local proof: GrantProof = { path = path, sha256 = candidate.digest(), assetIds = {} }
 		local ok, ids = pcall(candidate.readVerified, proof)
 		if not ok or ids == nil then
 			rejected[path] = if ok
 				then "scope, binding or digest checks refused it"
 				else "read or validation raised: " .. tostring(ids)
-			if not ok and onError then
-				onError(path, tostring(ids))
-			end
+			if not ok and onError then onError(path, tostring(ids)) end
 			continue
 		end
 		for _, id in ids do
@@ -128,9 +118,7 @@ local function select(
 				end
 			end
 		end
-		if remaining == 0 then
-			break
-		end
+		if remaining == 0 then break end
 	end
 	return proofs, pendingIds(wanted, granted), rejected
 end

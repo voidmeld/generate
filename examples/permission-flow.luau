@@ -1,33 +1,13 @@
 --!strict
 
-local crypto = require "@lute/crypto"
+local sha256 = require "../tools/lib/sha256"
 local json = require "@std/json"
 local Generate = require "../src/core"
 local Roblox = require "../src/roblox"
 
-local function sha256(bytes: string): string
-	local digest = crypto.digest(crypto.hash.sha256, bytes)
-	local pieces: { string } = {}
-	for index = 0, buffer.len(digest) - 1 do
-		table.insert(pieces, string.format("%02x", buffer.readu8(digest, index)))
-	end
-	return table.concat(pieces)
-end
+local encode = function(value: unknown): string return Generate.orderedJson.value(value) end
 
-local function encode(value: unknown): string
-	return Generate.orderedJson.value(value)
-end
-
-local function field(value: unknown, name: string): unknown
-	if type(value) == "table" then
-		for key, item in value do
-			if key == name then
-				return item
-			end
-		end
-	end
-	return nil
-end
+local field = require("../src/roblox/wire").field
 
 local EXAMPLE_UNIVERSE = 4242
 local granted: { [string]: boolean } = {}

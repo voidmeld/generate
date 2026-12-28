@@ -47,20 +47,8 @@ local productMaterial: { Rule } = {
 	},
 	{ allMatches = true, pattern = "rbxthumb://", why = "product asset identifier" },
 
-	{
-		allMatches = true,
-		pattern = "%f[%w_]placeId%s*=%s*[1-9]%d*",
-		why = "product place identifier",
-	},
-	{
-		allMatches = true,
-		pattern = "%f[%w_]universeId%s*=%s*[1-9]%d*",
-		why = "product universe identifier",
-	},
+	{ allMatches = true, pattern = "%f[%w_]placeId%s*=%s*[1-9]%d*", why = "product place identifier" },
+	{ allMatches = true, pattern = "%f[%w_]universeId%s*=%s*[1-9]%d*", why = "product universe identifier" },
 }
 
-return {
-	boundary = boundary,
-	leakage = productMaterial,
-	selfPath = "tools/checks-policy.luau",
-}
+return { boundary = boundary, leakage = productMaterial, selfPath = "tools/checks-policy.luau" }

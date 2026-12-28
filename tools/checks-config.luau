@@ -21,10 +21,7 @@ local config: {
 	specStyle: Repository.Selection,
 } =
 	{
-		boundary = {
-			root = "src/core",
-			rules = Policy.boundary,
-		},
+		boundary = { root = "src/core", rules = Policy.boundary },
 		leakage = {
 			untracked = true,
 			suffixes = { ".luau", ".lua", ".md", ".json", ".toml", ".txt", ".yml", ".yaml" },
@@ -91,52 +88,38 @@ local config: {
 				{
 					prefix = "Generate",
 					entry = "src/core/init.luau",
-					load = function(): unknown
-						return require "../src/core"
-					end,
+					load = function(): unknown return require "../src/core" end,
 				},
 				{
 					prefix = "Roblox",
 					entry = "src/roblox/init.luau",
-					load = function(): unknown
-						return require "../src/roblox"
-					end,
+					load = function(): unknown return require "../src/roblox" end,
 				},
 
 				{
 					prefix = "Image",
 					entry = "src/image/init.luau",
-					load = function(): unknown
-						return require "../src/image"
-					end,
+					load = function(): unknown return require "../src/image" end,
 				},
 				{
 					prefix = "Audio",
 					entry = "src/audio/init.luau",
-					load = function(): unknown
-						return require "../src/audio"
-					end,
+					load = function(): unknown return require "../src/audio" end,
 				},
 				{
 					prefix = "Mesh",
 					entry = "src/mesh/init.luau",
-					load = function(): unknown
-						return require "../src/mesh"
-					end,
+					load = function(): unknown return require "../src/mesh" end,
 				},
 				{
 					prefix = "Blender",
 					entry = "src/blender/init.luau",
-					load = function(): unknown
-						return require "../src/blender"
-					end,
+					load = function(): unknown return require "../src/blender" end,
 				},
 				{
 					prefix = "Studio",
 					entry = "src/studio/init.luau",
-					load = function(): unknown
-						return require "../src/studio"
-					end,
+					load = function(): unknown return require "../src/studio" end,
 				},
 			},
 		},

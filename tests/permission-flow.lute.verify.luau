@@ -4,16 +4,16 @@ local Generate = require "../src/core"
 local Roblox = require "../src/roblox"
 local Test = require "./harness"
 local memoryFiles = require "./fixtures/memory-files"
+local randomDraw = require "./fixtures/draw"
 local sha256 = require "./fixtures/sha256"
-local field = require("../src/roblox/wire").field
+local Wire = require "../src/roblox/wire"
+local field = Wire.field
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local Flow, Holds, Journal, Store =
 	Roblox.permissionFlow, Roblox.permissionHolds, Roblox.permissionJournal, Roblox.permissionStore
 
-local function encode(value: unknown): string
-	return Generate.orderedJson.value(value)
-end
+local encode = function(value: unknown): string return Generate.orderedJson.value(value) end
 
 local FIXTURE_UNIVERSE = 4242
 local OTHER_UNIVERSE = 5555
@@ -37,28 +37,20 @@ local function world(): World
 	local state: State = { member = true, patchStatus = 200, patchThrows = false, refuseCreate = nil }
 	local base = Store.memory()
 	local store: Roblox.PermissionStore = {
-		list = function(root)
-			return base.list(root)
-		end,
+		list = base.list,
 		read = base.read,
 		create = function(path, bytes)
 			local refused = state.refuseCreate
-			if refused ~= nil and string.find(path, refused, 1, true) ~= nil then
-				return false, "disk full"
-			end
+			if refused ~= nil and string.find(path, refused, 1, true) ~= nil then return false, "disk full" end
 			local ok, reason = base.create(path, bytes)
-			if ok then
-				files[path] = bytes
-			end
+			if ok then files[path] = bytes end
 			return ok, reason
 		end,
 	}
 	local function send(request: Roblox.CloudRequest): Roblox.CloudResponse
 		table.insert(requests, request.method .. " " .. request.url)
 		if request.method == "PATCH" then
-			if state.patchThrows then
-				error "connection reset"
-			end
+			if state.patchThrows then error "connection reset" end
 			local ids: { number } = {}
 			local sent: { string } = {}
 			local requests = field(json.deserialize(assert(request.body)), "requests")
@@ -72,9 +64,7 @@ local function world(): World
 				end
 			end
 			table.insert(patches, sent)
-			if state.patchStatus ~= 200 then
-				return { ok = false, status = state.patchStatus, body = "forbidden" }
-			end
+			if state.patchStatus ~= 200 then return { ok = false, status = state.patchStatus, body = "forbidden" } end
 			return { ok = true, status = 200, body = encode { successAssetIds = ids, errors = {} } }
 		end
 		local body: unknown
@@ -83,9 +73,7 @@ local function world(): World
 		elseif string.find(request.url, "/memberships", 1, true) then
 			body = {
 				groupMemberships = if state.member
-					then {
-						{ path = "groups/77/memberships/m1", user = "users/5", roles = { "groups/77/roles/9" } },
-					}
+					then { { path = "groups/77/memberships/m1", user = "users/5", roles = { "groups/77/roles/9" } } }
 					else {},
 			}
 		else
@@ -120,9 +108,7 @@ end
 local function first(value: unknown): unknown
 	if type(value) == "table" then
 		for key, item in value do
-			if key == 1 then
-				return item
-			end
+			if key == 1 then return item end
 		end
 	end
 	return nil
@@ -228,9 +214,7 @@ describe("permission flow", function()
 			expect(other.reason):toBe "chunk was attempted; retry refused: 1"
 			expect(#w.requests):toBe(requests)
 
-			w.config.reconciled = function(path)
-				return string.find(path, "chunk-001", 1, true) ~= nil
-			end
+			w.config.reconciled = function(path) return string.find(path, "chunk-001", 1, true) ~= nil end
 			local sentBefore = #w.patches
 			local same = Flow.run(w.config, { "9001", "9002", "9003" })
 			expect(same.status):toBe "complete"
@@ -256,9 +240,7 @@ describe("permission flow", function()
 		expect(Flow.run(w.config, { "9001" }).status):toBe "hold"
 		expect(#w.patches):toBe(1)
 
-		w.config.reconciled = function()
-			return true
-		end
+		w.config.reconciled = function() return true end
 		local recovered = Flow.run(w.config, { "9001" })
 		expect(recovered.status):toBe "complete"
 		expect(recovered.reason):toBe ""
@@ -298,12 +280,8 @@ describe("permission flow", function()
 		w.state.patchStatus = 403
 		expect(Flow.run(w.config, { "9001", "9002", "9003" }).status):toBe "hold"
 		w.state.patchStatus = 200
-		w.config.reconciled = function()
-			return true
-		end
-		w.config.confirmed = function()
-			return { "9001" }
-		end
+		w.config.reconciled = function() return true end
+		w.config.confirmed = function() return { "9001" } end
 		local partial = Flow.run(w.config, { "9001", "9002", "9003" })
 		expect(partial.status):toBe "complete"
 		expect(w.patches[#w.patches]):toEqual { "9002", "9003" }
@@ -314,12 +292,8 @@ describe("permission flow", function()
 		local done = world()
 		done.state.patchStatus = 403
 		expect(Flow.run(done.config, { "9001" }).status):toBe "hold"
-		done.config.reconciled = function()
-			return true
-		end
-		done.config.confirmed = function()
-			return { "9001" }
-		end
+		done.config.reconciled = function() return true end
+		done.config.confirmed = function() return { "9001" } end
 		local requests = #done.requests
 		local settled = Flow.run(done.config, { "9001" })
 		expect(settled.status):toBe "complete"
@@ -336,12 +310,8 @@ describe("permission flow", function()
 		local stray = world()
 		stray.state.patchStatus = 403
 		expect(Flow.run(stray.config, { "9001" }).status):toBe "hold"
-		stray.config.reconciled = function()
-			return true
-		end
-		stray.config.confirmed = function()
-			return { "9009" }
-		end
+		stray.config.reconciled = function() return true end
+		stray.config.confirmed = function() return { "9009" } end
 		local refused = Flow.run(stray.config, { "9001" })
 		expect(refused.status):toBe "refused"
 		expect(refused.reason):toContain "outside chunk 1"
@@ -366,9 +336,7 @@ describe("permission flow", function()
 		expect(blocked.status):toBe "refused"
 		expect(blocked.reason):toContain "chunk has a write-ahead without a terminal outcome; retry refused: grants/"
 		expect(blocked.reason):toContain ".chunk-001.attempt-1.write-ahead.json"
-		w.config.reconciled = function(path)
-			return string.find(path, "write-ahead.json", 1, true) ~= nil
-		end
+		w.config.reconciled = function(path) return string.find(path, "write-ahead.json", 1, true) ~= nil end
 		local retried = Flow.run(w.config, { "9001" })
 		expect(retried.status):toBe "complete"
 		expect(retried.attempt):toBe(2)
@@ -414,9 +382,7 @@ describe("permission flow", function()
 		local w = world()
 		w.config.holds = {
 			source = "fixture-observer",
-			read = function()
-				return { ["9001"] = "held", ["9002"] = "absent" }
-			end,
+			read = function() return { ["9001"] = "held", ["9002"] = "absent" } end,
 		}
 		local result = Flow.run(w.config, { "9001", "9002", "9003" })
 		expect(result.status):toBe "unproven"
@@ -448,12 +414,8 @@ describe("permission flow", function()
 		expect(Flow.run(sized.config, { "9004" }).reason):toContain "malformed mutation state"
 
 		local changes: { (Roblox.PermissionFlowConfig) -> () } = {
-			function(config: Roblox.PermissionFlowConfig)
-				config.universeId = 0
-			end,
-			function(config: Roblox.PermissionFlowConfig)
-				config.groupId = "group"
-			end,
+			function(config: Roblox.PermissionFlowConfig) config.universeId = 0 end,
+			function(config: Roblox.PermissionFlowConfig) config.groupId = "group" end,
 			function(config: Roblox.PermissionFlowConfig)
 				config.scope = { root = "grants", source = "a/b", closure = SCOPE.closure }
 			end,
@@ -461,9 +423,7 @@ describe("permission flow", function()
 				config.scope = { root = "grants", source = "revision-1", closure = "short" }
 			end,
 			function(config: Roblox.PermissionFlowConfig)
-				config.sha256 = function()
-					return "not-a-digest"
-				end
+				config.sha256 = function() return "not-a-digest" end
 			end,
 		}
 		for _, change in changes do
@@ -483,9 +443,7 @@ end)
 describe("permission flow recovery", function()
 	local ALL = { "9001", "9002", "9003" }
 
-	local function always(): boolean
-		return true
-	end
+	local function always(): boolean return true end
 
 	local function terminalOf(w: World, ids: { string }): string
 		return Journal.stem(SCOPE, Flow.grantSet(sha256, ids)) .. ".terminal.json"
@@ -537,24 +495,20 @@ describe("permission flow recovery", function()
 		local bare = forged(function() end)
 		expect(bare.status):toBe "refused"
 		expect(bare.reason):toContain "does not cover asset 9001"
-		local claimed = forged(function(row)
-			row.reconciled = { { grantedAssetIds = { "9001" } } }
-		end)
+		local claimed = forged(function(row) row.reconciled = { { grantedAssetIds = { "9001" } } } end)
 		expect(claimed.status):toBe "refused"
 		expect(claimed.reason):toContain "malformed reconciled entry"
-		local pointed = forged(function(row)
-			row.reconciled = {
-				{ attempt = 1, index = 1, path = "grants/none.json", sha256 = "x", grantedAssetIds = { "9001" } },
-			}
-		end)
+		local pointed = forged(
+			function(row)
+				row.reconciled = {
+					{ attempt = 1, index = 1, path = "grants/none.json", sha256 = "x", grantedAssetIds = { "9001" } },
+				}
+			end
+		)
 		expect(pointed.reason):toContain "reconciled file grants/none.json does not match"
-		local receipted = forged(function(row)
-			row.chunks = { { attempt = 1.5, index = 1, assetIds = { "9001" } } }
-		end)
+		local receipted = forged(function(row) row.chunks = { { attempt = 1.5, index = 1, assetIds = { "9001" } } } end)
 		expect(receipted.reason):toContain "malformed chunk receipt"
-		local unbacked = forged(function(row)
-			row.chunks = { { attempt = 1, index = 1, assetIds = { "9001" } } }
-		end)
+		local unbacked = forged(function(row) row.chunks = { { attempt = 1, index = 1, assetIds = { "9001" } } } end)
 		expect(unbacked.reason):toContain "is not a recorded grant"
 	end)
 
@@ -596,9 +550,7 @@ describe("permission flow recovery", function()
 			local w = world()
 			w.state.patchStatus = 403
 			expect(Flow.run(w.config, { "9001" }).status):toBe "hold"
-			w.config.reconciled = function(path)
-				return string.find(path, "attempt-1.", 1, true) ~= nil
-			end
+			w.config.reconciled = function(path) return string.find(path, "attempt-1.", 1, true) ~= nil end
 			if orphan then
 				w.state.patchStatus = 200
 				w.state.refuseCreate = "attempt-2.terminal.json"
@@ -623,9 +575,7 @@ describe("permission flow recovery", function()
 			expect(#third.reconciled):toBe(2)
 			expect(#w.patches):toBe(3)
 
-			w.config.reconciled = function()
-				return false
-			end
+			w.config.reconciled = function() return false end
 			expect(Flow.run(w.config, { "9001" }).status):toBe "complete"
 		end
 	end)
@@ -639,9 +589,7 @@ describe("permission flow recovery", function()
 		w.state.refuseCreate = string.sub(Flow.grantSet(sha256, ALL), 1, 16) .. ".terminal.json"
 		expect(Flow.run(w.config, ALL).reason):toContain "batch terminal is unavailable"
 		w.state.refuseCreate = nil
-		w.config.reconciled = function()
-			return false
-		end
+		w.config.reconciled = function() return false end
 		local requests = #w.requests
 		local flipped = Flow.run(w.config, ALL)
 		expect(flipped.status):toBe "hold"
@@ -661,23 +609,8 @@ describe("permission flow recovery", function()
 		w.config.reconciled = always
 		local answer: unknown = { "9001" }
 		local function run(): { status: string, reason: string }
-			local base = w.config
-			local loose: { [string]: unknown } = {
-				universeId = base.universeId,
-				groupId = base.groupId,
-				credential = base.credential,
-				send = base.send,
-				decode = base.decode,
-				encode = base.encode,
-				sha256 = base.sha256,
-				store = base.store,
-				scope = base.scope,
-				chunkSize = base.chunkSize,
-				reconciled = base.reconciled,
-				confirmed = function(): unknown
-					return answer
-				end,
-			}
+			local loose = assert(Wire.object(w.config))
+			loose.confirmed = function(): unknown return answer end
 			local ok, result = Test.protectedCall(Flow.run, loose, ALL)
 			expect(ok):toBe(true)
 			return { status = tostring(field(result, "status")), reason = tostring(field(result, "reason")) }
@@ -802,20 +735,8 @@ describe("permission flow inputs", function()
 	it("refuses an unusable permission reader before anything is sent", function()
 		for _, holds in { { read = print }, { source = "fixture-observer" }, { source = "", read = print } } do
 			local w = world()
-			local base = w.config
-			local config: { [string]: unknown } = {
-				universeId = base.universeId,
-				groupId = base.groupId,
-				credential = base.credential,
-				send = base.send,
-				decode = base.decode,
-				encode = base.encode,
-				sha256 = base.sha256,
-				store = base.store,
-				scope = base.scope,
-				chunkSize = base.chunkSize,
-				holds = holds,
-			}
+			local config = assert(Wire.object(w.config))
+			config.holds = holds
 			local ok, result = Test.protectedCall(Flow.run, config, { "9001", "9002", "9003" })
 			expect(ok):toBe(true)
 			expect(field(result, "status")):toBe "refused"
@@ -863,9 +784,7 @@ describe("permission flow inputs", function()
 		w.config.store = {
 			list = store.list,
 			create = store.create,
-			read = function(_: string): string?
-				error "volume offline"
-			end,
+			read = function(_: string): string? error "volume offline" end,
 		}
 		local ok, result = Test.protectedCall(Flow.run, w.config, { "9001" })
 		expect(ok):toBe(true)
@@ -878,9 +797,7 @@ describe("permission holds", function()
 	local function read(states: { [string]: unknown }): Roblox.PermissionHoldsOptions
 		return {
 			source = "fixture-observer",
-			read = function()
-				return states
-			end,
+			read = function() return states end,
 		}
 	end
 
@@ -904,9 +821,7 @@ describe("permission holds", function()
 	it("treats a failed or shapeless read as unknown and refuses malformed requests", function()
 		local failed = Holds.verify({
 			source = "fixture-observer",
-			read = function()
-				error "offline"
-			end,
+			read = function() error "offline" end,
 		}, "4242", { "2" })
 		expect(failed.closed):toBe(false)
 		expect(failed.unknown):toEqual { "2" }
@@ -914,9 +829,7 @@ describe("permission holds", function()
 		expect(Holds.verify(read {}, "4242", { "2" }).unknown):toEqual { "2" }
 		local shapeless: Roblox.PermissionHoldsOptions = {
 			source = "fixture-observer",
-			read = function()
-				return "held"
-			end,
+			read = function() return "held" end,
 		}
 		expect(Holds.verify(shapeless, "4242", { "2" }).closed):toBe(false)
 		expect((Test.protectedCall(Holds.verify, read {}, "4242", { "2", "2" }))):toBe(false)
@@ -948,9 +861,7 @@ describe("permission store", function()
 		local disk: { [string]: string } = { ["grants/a.json"] = "kept", ["grants/deep/c.json"] = "nested" }
 		local fault = ""
 		local base = memoryFiles(disk, "grants", function(call)
-			if call == fault then
-				error "read-only volume"
-			end
+			if call == fault then error "read-only volume" end
 		end)
 		local lossy = false
 		local store = Store.files {
@@ -1008,15 +919,11 @@ describe("two permission flows at once", function()
 		local disk = w.files
 		local running = false
 		local function pause()
-			if running then
-				coroutine.yield()
-			end
+			if running then coroutine.yield() end
 		end
 		local files = Store.files {
 			fs = memoryFiles(disk, SCOPE.root, function(call)
-				if call ~= "open" and call ~= "write" and call ~= "read" then
-					pause()
-				end
+				if call ~= "open" and call ~= "write" and call ~= "read" then pause() end
 			end),
 		}
 		local send = w.config.send
@@ -1029,17 +936,13 @@ describe("two permission flows at once", function()
 		end
 		local function flight(): Flight
 			local own: Flight = { thread = coroutine.create(function() end), result = nil }
-			own.thread = coroutine.create(function()
-				own.result = Flow.run(w.config, ids)
-			end)
+			own.thread = coroutine.create(function() own.result = Flow.run(w.config, ids) end)
 			return own
 		end
 		return flight(),
 			flight(),
 			function(own: Flight): boolean
-				if coroutine.status(own.thread) == "dead" then
-					return false
-				end
+				if coroutine.status(own.thread) == "dead" then return false end
 				running = true
 				assert(coroutine.resume(own.thread))
 				running = false
@@ -1055,16 +958,12 @@ describe("two permission flows at once", function()
 			end
 		end
 		for id, count in times do
-			if count ~= 1 then
-				error(("%s: asset %s was granted %d times"):format(schedule, id, count))
-			end
+			if count ~= 1 then error(("%s: asset %s was granted %d times"):format(schedule, id, count)) end
 		end
 		local first, second = assert(left.result), assert(right.result)
 		expect(first.sent + second.sent):toBe(#w.patches)
 		local finished = Flow.run(w.config, ids)
-		if finished.status ~= "complete" then
-			error(schedule .. ": " .. finished.reason)
-		end
+		if finished.status ~= "complete" then error(schedule .. ": " .. finished.reason) end
 		expect(#w.patches):toBe(2)
 		return first.status .. " " .. first.reason, second.status .. " " .. second.reason
 	end
@@ -1093,9 +992,7 @@ describe("two permission flows at once", function()
 				expect(first):toContain "another flow started it first; run again after that flow ends"
 				expect(second):toBe "complete "
 			end
-			if not alive then
-				break
-			end
+			if not alive then break end
 			before += 1
 		end
 		expect(before > 20):toBe(true)
@@ -1103,11 +1000,7 @@ describe("two permission flows at once", function()
 	end)
 
 	it("sends each chunk once under interleaved steps", function()
-		local seed = 7
-		local function draw(limit: number): number
-			seed = (seed * 48271) % 2147483647
-			return seed % limit
-		end
+		local draw = randomDraw(7)
 		local outcomes: { [string]: number } = {}
 		for round = 1, 150 do
 			local w = world()
@@ -1115,9 +1008,7 @@ describe("two permission flows at once", function()
 			local turn, burst = draw(2) == 0, 1 + draw(6)
 			while true do
 				local moved = step(if turn then left else right)
-				if not moved and not step(if turn then right else left) then
-					break
-				end
+				if not moved and not step(if turn then right else left) then break end
 				burst -= 1
 				if burst <= 0 then
 					turn, burst = not turn, 1 + draw(6)
@@ -1163,9 +1054,7 @@ describe("two permission flows at once", function()
 		local w = world()
 		local stem = Journal.chunk(SCOPE, Flow.grantSet(sha256, IDS), 1) .. ".attempt-1."
 		assert(w.config.store.create(stem .. "write-ahead.json", '{ "contract": "gen'))
-		w.config.reconciled = function()
-			return true
-		end
+		w.config.reconciled = function() return true end
 		local result = Flow.run(w.config, IDS)
 		expect(result.status):toBe "refused"
 		expect(result.reason):toContain(stem .. "write-ahead.json")
@@ -1221,9 +1110,7 @@ describe("channel planning", function()
 		other.config.scope = { root = "other", source = SCOPE.source, closure = SCOPE.closure }
 		w.config.holds = {
 			source = "observer",
-			read = function(_: string, _ids: { string }): unknown
-				return {}
-			end,
+			read = function(_: string, _ids: { string }): unknown return {} end,
 		}
 		local results = Flow.runChannels {
 			a = { config = w.config, places = { selection() } },

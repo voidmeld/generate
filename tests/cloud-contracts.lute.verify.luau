@@ -10,19 +10,13 @@ local Permission = require "../src/roblox/permission-request"
 local describe, it, expect = Test.describe, Test.it, Test.expect
 local OWNER: Readback.Owner = { creatorType = "Group", creatorId = "4242" }
 
-local function decode(body: string): unknown
-	return json.deserialize(body)
-end
+local function decode(body: string): unknown return json.deserialize(body) end
 
 describe("cloud response contracts", function()
 	it("orders and bounds permission chunks before preparing an exact request", function()
 		expect(Permission.chunks({ "9", "2", "11" }, 2)):toEqual { { "11", "2" }, { "9" } }
-		expect(function()
-			Permission.chunks({ "2", "2" }, 2)
-		end):toThrow "duplicate asset id"
-		expect(function()
-			Permission.chunks({ "2" }, Permission.MAX_ASSETS_PER_REQUEST + 1)
-		end):toThrow "asset bound"
+		expect(function() Permission.chunks({ "2", "2" }, 2) end):toThrow "duplicate asset id"
+		expect(function() Permission.chunks({ "2" }, Permission.MAX_ASSETS_PER_REQUEST + 1) end):toThrow "asset bound"
 		local request = Permission.prepare(Lute.encode, 123, { "88", "77" })
 		expect(request.requestedAssetIds):toEqual { "77", "88" }
 		local calls = 0
@@ -74,9 +68,7 @@ describe("cloud response contracts", function()
 				end
 				return { ok = true, status = 200, body = '{"assetId":"77"}' }
 			end,
-			sleep = function(seconds: number)
-				table.insert(sleeps, seconds)
-			end,
+			sleep = function(seconds: number) table.insert(sleeps, seconds) end,
 		}, "77")
 		expect(reads):toBe(2)
 		expect(sleeps[1]):toBe(60)
@@ -95,9 +87,7 @@ describe("cloud response contracts", function()
 				reads += 1
 				return { ok = false, status = 503, body = "", headers = { ["x-ratelimit-reset"] = {} } }
 			end,
-			sleep = function(seconds: number)
-				table.insert(sleeps, seconds)
-			end,
+			sleep = function(seconds: number) table.insert(sleeps, seconds) end,
 		}, "77")
 		expect(reads):toBe(2)
 		expect(#sleeps):toBe(1)

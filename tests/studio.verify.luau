@@ -31,17 +31,13 @@ local function facts(change: ((Studio.Facts) -> ())?): Studio.Facts
 			},
 		},
 	}
-	if change then
-		change(value)
-	end
+	if change then change(value) end
 	return value
 end
 
 local job: Studio.Job = {
 	artifactId = "town.house.v1.studio",
-	digest = function(): string
-		return string.rep("e", 64)
-	end,
+	digest = function(): string return string.rep("e", 64) end,
 }
 
 describe("Studio generation", function()
@@ -80,17 +76,19 @@ describe("Studio generation", function()
 		local result = Studio.accept(
 			request,
 			assert((Studio.call(request))),
-			facts(function(value)
-				table.insert(
-					value.parts,
-					{ name = "roof", className = "MeshPart", size = { 9, 2, 8 }, content = { mesh = "asset://mesh/2" } }
-				)
-			end),
+			facts(
+				function(value)
+					table.insert(value.parts, {
+						name = "roof",
+						className = "MeshPart",
+						size = { 9, 2, 8 },
+						content = { mesh = "asset://mesh/2" },
+					})
+				end
+			),
 			job
 		)
-		if not result.ok then
-			error(result.reason)
-		end
+		if not result.ok then error(result.reason) end
 		expect(result.artifact.metadata["content.body_geom.mesh"]):toBe "asset://mesh/1"
 		expect(result.artifact.metadata["content.roof.mesh"]):toBe "asset://mesh/2"
 	end)
@@ -137,33 +135,15 @@ describe("Studio generation", function()
 		expect(if missing.ok then nil else missing.stage):toBe "parts"
 		local plain = brief()
 		local plainCall = assert((Studio.call(plain)))
-		local empty = Studio.accept(
-			plain,
-			plainCall,
-			facts(function(value)
-				value.parts[1].content = { mesh = "", texture = "" }
-			end),
-			job
-		)
-		expect(if empty.ok then nil else empty.stage):toBe "parts"
-		local large = Studio.accept(
-			plain,
-			plainCall,
-			facts(function(value)
-				value.size = { 30, 8, 8 }
-			end),
-			job
-		)
-		expect(if large.ok then nil else large.stage):toBe "size"
-		local heavy = Studio.accept(
-			plain,
-			plainCall,
-			facts(function(value)
-				value.triangles = 2600
-			end),
-			job
-		)
-		expect(if heavy.ok then nil else heavy.stage):toBe "budget"
+		local cases: { { stage: string, change: (Studio.Facts) -> () } } = {
+			{ stage = "parts", change = function(v) v.parts[1].content = { mesh = "", texture = "" } end },
+			{ stage = "size", change = function(v) v.size = { 30, 8, 8 } end },
+			{ stage = "budget", change = function(v) v.triangles = 2600 end },
+		}
+		for _, case in cases do
+			local result = Studio.accept(plain, plainCall, facts(case.change), job)
+			expect(if result.ok then nil else result.stage):toBe(case.stage)
+		end
 		local other =
 			Studio.accept(plain, { tool = "generate_mesh", arguments = { textPrompt = "a castle" } }, facts(), job)
 		expect(if other.ok then nil else other.stage):toBe "call"
@@ -186,9 +166,7 @@ describe("Studio generation", function()
 			job
 		)
 		expect(split.ok):toBe(false)
-		if not split.ok then
-			expect(split.stage):toBe "parts"
-		end
+		if not split.ok then expect(split.stage):toBe "parts" end
 	end)
 
 	it("writes a readback script that finds the result by its generation tag", function()
@@ -205,9 +183,7 @@ end
 local function record(made: Generate.Brief, compiled: Generate.Plan, verdict: Generate.Verdict): Generate.StageRecord
 	local call = assert((Studio.call(made)))
 	local accepted = Studio.accept(made, call, facts(), job)
-	if not accepted.ok then
-		error(accepted.reason)
-	end
+	if not accepted.ok then error(accepted.reason) end
 	local artifact = accepted.artifact
 	local packet = Generate.reviewPacket({
 		id = "town.house.v1.review",
@@ -303,9 +279,7 @@ describe("Studio delivery", function()
 		local compiled = plan(made)
 		local done = receipt(made, compiled, record(made, compiled, "rejected"))
 		expect(done.status):toBe "rejected"
-		expect(function()
-			Generate.manifest(done, { "town.house.v1.studio" })
-		end):toThrow "accepted receipt"
+		expect(function() Generate.manifest(done, { "town.house.v1.studio" }) end):toThrow "accepted receipt"
 	end)
 
 	it("records a faulted stage as a failed run", function()
@@ -321,21 +295,21 @@ describe("Studio delivery", function()
 		local compiled = plan(made)
 		local other = plan(brief { size = { 8, 8, 8 }, triangles = 1000 })
 		local stage = record(made, compiled, "approved")
-		expect(function()
-			receipt(made, other, stage)
-		end):toThrow "compiled from its brief"
-		expect(function()
-			Generate.receipt {
-				id = "town.house.v1.run",
-				brief = made,
-				plan = compiled,
-				host = "roblox-studio",
-				environment = {},
-				startedMicros = 0,
-				durationMicros = 1,
-				stages = {},
-			}
-		end):toThrow "one record for each plan stage"
+		expect(function() receipt(made, other, stage) end):toThrow "compiled from its brief"
+		expect(
+			function()
+				Generate.receipt {
+					id = "town.house.v1.run",
+					brief = made,
+					plan = compiled,
+					host = "roblox-studio",
+					environment = {},
+					startedMicros = 0,
+					durationMicros = 1,
+					stages = {},
+				}
+			end
+		):toThrow "one record for each plan stage"
 	end)
 end)
 
@@ -364,17 +338,13 @@ local function clipFacts(change: ((Studio.Facts) -> ())?): Studio.Facts
 			published = "asset://animation/1",
 		},
 	}
-	if change then
-		change(value)
-	end
+	if change then change(value) end
 	return value
 end
 
 local clipJob: Studio.Job = {
 	artifactId = "unit.walk.v1.studio",
-	digest = function(): string
-		return string.rep("f", 64)
-	end,
+	digest = function(): string return string.rep("f", 64) end,
 }
 
 describe("Studio animation", function()
@@ -384,9 +354,7 @@ describe("Studio animation", function()
 		expect(call.tool):toBe "generate_animation"
 		expect(call.arguments.duration):toBe(2.5)
 		local accepted = Studio.accept(made, call, clipFacts(), clipJob)
-		if not accepted.ok then
-			error(accepted.reason)
-		end
+		if not accepted.ok then error(accepted.reason) end
 		expect(accepted.artifact.metadata["content.clip.animation"]):toBe "asset://animation/1"
 		expect(accepted.artifact.metadata.loop):toBe "true"
 		expect(accepted.artifact.metadata.length):toBe "2.567"
@@ -395,25 +363,12 @@ describe("Studio animation", function()
 	it("refuses a clip that is unpublished, too long or missing a joint", function()
 		local made = clipBrief()
 		local call = assert((Studio.call(made)))
-		local unpublished = Studio.accept(
-			made,
-			call,
-			clipFacts(function(value: Studio.Facts)
-				local clip = assert(value.clip)
-				clip.published = nil
-			end),
-			clipJob
-		)
+		local function changed(edit: (Studio.Clip) -> ()): Studio.Result
+			return Studio.accept(made, call, clipFacts(function(value) edit(assert(value.clip)) end), clipJob)
+		end
+		local unpublished = changed(function(clip) clip.published = nil end)
 		expect(unpublished.ok):toBe(false)
-		local long = Studio.accept(
-			made,
-			call,
-			clipFacts(function(value: Studio.Facts)
-				local clip = assert(value.clip)
-				clip.length = 4
-			end),
-			clipJob
-		)
+		local long = changed(function(clip) clip.length = 4 end)
 		expect(not long.ok and long.stage == "size"):toBe(true)
 		local required = clipBrief { joints = { "RightUpperArm" } }
 		local armless = Studio.accept(required, assert((Studio.call(required))), clipFacts(), clipJob)
@@ -469,13 +424,9 @@ describe("Studio avatars", function()
 		local made = avatarBrief()
 		local accepted = Studio.accept(made, assert((Studio.call(made))), avatarFacts(), {
 			artifactId = "people.villager.v1.studio",
-			digest = function(): string
-				return string.rep("c", 64)
-			end,
+			digest = function(): string return string.rep("c", 64) end,
 		})
-		if not accepted.ok then
-			error(accepted.reason)
-		end
+		if not accepted.ok then error(accepted.reason) end
 		expect(accepted.artifact.metadata["frame.Head"]):toBe "0.0000 2.5000 0.0000 1.0000 0.0000 0.0000 0.0000 1.0000 0.0000 0.0000 0.0000 1.0000"
 		expect(accepted.artifact.metadata["content.Head.surface"]):toBe "asset://image/Head"
 		expect(accepted.artifact.metadata["size.Head"]):toBe "1.000 1.000 1.000"

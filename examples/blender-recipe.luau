@@ -11,21 +11,13 @@ local commands: { { string } } = {}
 local fakeHost: Blender.Host = {
 	run = function(arguments: { string }): Blender.Ran
 		table.insert(commands, table.clone(arguments))
-		if arguments[2] == "--version" then
-			return { ok = true, stdout = "Blender 5.1.2\n", stderr = "" }
-		end
+		if arguments[2] == "--version" then return { ok = true, stdout = "Blender 5.1.2\n", stderr = "" } end
 		files[arguments[#arguments]] = exported
 		return { ok = true, stdout = "generate-blender: exported", stderr = "" }
 	end,
-	write = function(path: string, text: string)
-		files[path] = text
-	end,
-	read = function(path: string): string
-		return assert(files[path], "missing file " .. path)
-	end,
-	digest = function(): string
-		return string.rep("a", 64)
-	end,
+	write = function(path: string, text: string) files[path] = text end,
+	read = function(path: string): string return assert(files[path], "missing file " .. path) end,
+	digest = function(): string return string.rep("a", 64) end,
 	decode = json.deserialize,
 }
 

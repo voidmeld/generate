@@ -1,22 +1,10 @@
 # Quickstart
 
-Add Generate to your `pkg.luau` at one exact commit of `https://github.com/voidmeld/generate`, run `lute pkg install --vendor` and alias `generate = "./.lpm/generate@<commit>"` in `.config.luau`.
-
-Require the package roots that your task needs:
-
-| Root | Use it to |
-| --- | --- |
-| `@generate/src/core` | Write briefs, plans, reviews, receipts and manifests. |
-| `@generate/src/image` | Measure, resample, score and stage images, and call an image provider. |
-| `@generate/src/audio` | Measure the rate, channels and duration of an audio file, and the level of PCM WAV samples. |
-| `@generate/src/mesh` | Read binary glTF and emit runtime mesh data. |
-| `@generate/src/blender` | Generate a mesh from a recipe with Blender. |
-| `@generate/src/studio` | Decide a Studio generation call and accept its readback. |
-| `@generate/src/roblox` | Deliver, read back, grant and audit Roblox assets. |
+[Install Generate](../README.md#install) at an exact commit. The [package index](../README.md#generate) lists all seven roots and links each to its API.
 
 ## Run the examples
 
-In a clone of this repository, run `rokit install`, `lute setup` and `lute pkg install --vendor` first. Every example runs offline: each one supplies a fake host, provider or transport where a consumer supplies a real one. An example requires `../src/core`; in your project, write `@generate/src/core`.
+In a clone, run `rokit install`, `lute setup` and `lute pkg install --vendor`. The examples run offline with local hosts, providers and transports. Replace relative imports such as `../src/core` with `@generate/src/core` in your project. Consumers supply execution and authority.
 
 | Task | Run |
 | --- | --- |
@@ -36,8 +24,6 @@ In a clone of this repository, run `rokit install`, `lute setup` and `lute pkg i
 | Grant asset permissions from authority check to proof | `lute run examples/permission-flow.luau` |
 | Write your own journaled grant host | `lute run examples/permission-batch.luau` |
 | Turn content needs into briefs and check coverage | `lute run examples/needs-coverage.luau` |
-
-The records in these examples describe work. Consumers supply execution and authority.
 
 ## Next steps
 

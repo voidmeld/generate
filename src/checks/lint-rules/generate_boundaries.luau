@@ -43,9 +43,7 @@ local function lint(root: syntax.CstStatBlock, file: path.Path?): { Finding }
 		})
 	end
 	local walk = visitor.create()
-	walk.visitTypeTypeof = function()
-		return false
-	end
+	walk.visitTypeTypeof = function() return false end
 	local function literal(location: syntax.Span)
 		report(
 			location,
@@ -74,9 +72,7 @@ local function lint(root: syntax.CstStatBlock, file: path.Path?): { Finding }
 		roughness = true,
 	}
 	local function property(key: string?, value: syntax.CstExpr?)
-		if not key or not value then
-			return
-		end
+		if not key or not value then return end
 		local lower = key:lower():gsub("_", "")
 		if value.tag == "table" then
 			if
@@ -89,9 +85,7 @@ local function lint(root: syntax.CstStatBlock, file: path.Path?): { Finding }
 			end
 			return
 		end
-		if not digits(value) then
-			return
-		end
+		if not digits(value) then return end
 		if
 			lower:match "assetid$"
 			or lower:match "meshid$"
@@ -108,9 +102,7 @@ local function lint(root: syntax.CstStatBlock, file: path.Path?): { Finding }
 				then value.value
 				elseif value.tag == "string" then tonumber(value.value.text)
 				else nil
-			if id and id >= 100000000 then
-				literal(value.location)
-			end
+			if id and id >= 100000000 then literal(value.location) end
 		end
 	end
 	local function declaration(node: syntax.CstStatLocal | syntax.CstStatConst): boolean
@@ -129,9 +121,7 @@ local function lint(root: syntax.CstStatBlock, file: path.Path?): { Finding }
 		for index, token in node.strings do
 			uri(token.text, node.location)
 			local value = node.expressions[index]
-			if token.text:lower():match "rbxassetid://$" and value and digits(value) then
-				literal(node.location)
-			end
+			if token.text:lower():match "rbxassetid://$" and value and digits(value) then literal(node.location) end
 		end
 		return true
 	end

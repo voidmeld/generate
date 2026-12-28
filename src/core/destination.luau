@@ -13,9 +13,7 @@ local function destination(draft: unknown, hostVerification: unknown): (Destinat
 		end
 		return nil, nil
 	end
-	if type(draft) ~= "table" then
-		error("Generate brief delivery.destination must be a table", 3)
-	end
+	if type(draft) ~= "table" then error("Generate brief delivery.destination must be a table", 3) end
 	local adapter: unknown = nil
 	local descriptor: unknown = nil
 	for key, value in draft do
@@ -44,10 +42,7 @@ local function destination(draft: unknown, hostVerification: unknown): (Destinat
 	if hostVerification ~= nil and type(hostVerification) ~= "boolean" then
 		error("Generate brief delivery.hostVerification must be a boolean when declared", 3)
 	end
-	return {
-		adapter = adapter,
-		descriptor = Canonical.copy(data),
-	}, hostVerification == true
+	return { adapter = adapter, descriptor = Canonical.copy(data) }, hostVerification == true
 end
 
 return { normalize = destination }

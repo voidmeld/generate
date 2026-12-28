@@ -106,9 +106,7 @@ describe("Image.sheet", function()
 	local SHEET: Image.SheetConfig = { codec = Codec, digest = Fixture.digest }
 
 	local function solid(width: number, height: number, color: Image.Rgba): string
-		return Codec.encodeRgba(width, height, function(): Image.Rgba
-			return color
-		end)
+		return Codec.encodeRgba(width, height, function(): Image.Rgba return color end)
 	end
 
 	local RED: Image.Rgba = { r = 200, g = 10, b = 10, a = 255 }
@@ -190,32 +188,23 @@ describe("Image.sheet", function()
 
 	it("refuses a sheet it cannot lay out before encoding anything", function()
 		local panel = solid(2, 2, RED)
+		local function candidate(bytes: string): Image.SheetPanel return { role = "candidate", bytes = bytes } end
+		local function invalid(config: Image.SheetConfig, says: string)
+			return { config = config, panels = { candidate(panel) }, says = says }
+		end
 		local cases: { { config: Image.SheetConfig, panels: { Image.SheetPanel }, says: string } } = {
 			{ config = SHEET, panels = {}, says = "at least one panel" },
 			{ config = SHEET, panels = { { role = "", bytes = panel } }, says = "names no role" },
-			{
-				config = SHEET,
-				panels = { { role = "candidate", bytes = panel }, { role = "candidate", bytes = panel } },
-				says = "appears twice",
-			},
-			{ config = SHEET, panels = { { role = "candidate", bytes = "" } }, says = "carries no image bytes" },
-			{ config = SHEET, panels = { { role = "candidate", bytes = "not a png" } }, says = "candidate" },
+			{ config = SHEET, panels = { candidate(panel), candidate(panel) }, says = "appears twice" },
+			{ config = SHEET, panels = { candidate "" }, says = "carries no image bytes" },
+			{ config = SHEET, panels = { candidate "not a png" }, says = "candidate" },
 			{ config = SHEET, panels = { { role = "current" } }, says = "declares no height" },
-			{
-				config = { codec = Codec, digest = Fixture.digest, gap = 1.5 },
-				panels = { { role = "candidate", bytes = panel } },
-				says = "gap",
-			},
-			{
-				config = { codec = Codec, digest = Fixture.digest, height = 0 },
-				panels = { { role = "candidate", bytes = panel } },
-				says = "height",
-			},
-			{
-				config = { codec = Codec, digest = Fixture.digest, background = { r = 0, g = 0, b = 0, a = 300 } },
-				panels = { { role = "candidate", bytes = panel } },
-				says = "background",
-			},
+			invalid({ codec = Codec, digest = Fixture.digest, gap = 1.5 }, "gap"),
+			invalid({ codec = Codec, digest = Fixture.digest, height = 0 }, "height"),
+			invalid(
+				{ codec = Codec, digest = Fixture.digest, background = { r = 0, g = 0, b = 0, a = 300 } },
+				"background"
+			),
 		}
 		for _, case in cases do
 			local result = Image.sheet(case.config, case.panels)

@@ -5,9 +5,7 @@ local Generate = require "../src/core"
 local Roblox = require "../src/roblox"
 
 local PREFIX = "rbxassetid://"
-local function address(id: number): string
-	return PREFIX .. string.format("%d", id)
-end
+local function address(id: number): string return PREFIX .. string.format("%d", id) end
 
 local disk: { [string]: string } = {
 	["place.project.json"] = '{ "name": "example", "tree": { "$path": "src" } }',
@@ -20,14 +18,10 @@ local disk: { [string]: string } = {
 }
 
 local snapshot = Roblox.projectSnapshot.capture("place.project.json", {}, nil, {
-	read = function(path)
-		return disk[path]
-	end,
+	read = function(path) return disk[path] end,
 	exists = function(path)
 		for known in disk do
-			if known == path or string.sub(known, 1, #path + 1) == path .. "/" then
-				return true
-			end
+			if known == path or string.sub(known, 1, #path + 1) == path .. "/" then return true end
 		end
 		return false
 	end,
@@ -44,9 +38,7 @@ local snapshot = Roblox.projectSnapshot.capture("place.project.json", {}, nil, {
 				end
 			end
 		end
-		if #entries == 0 then
-			error("not a directory: " .. path)
-		end
+		if #entries == 0 then error("not a directory: " .. path) end
 		return entries
 	end,
 	decode = json.deserialize,
@@ -79,9 +71,7 @@ local options: Roblox.AssetClosureCheckOptions = {
 	readback = {
 		owner = { creatorType = "Group", creatorId = "77" },
 		send = fakeCloud,
-		decode = function(body: string): unknown
-			return records[body]
-		end,
+		decode = function(body: string): unknown return records[body] end,
 	},
 	resolved = resolved,
 	universeId = "4242",

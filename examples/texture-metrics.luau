@@ -14,14 +14,12 @@ end
 
 local consumerMaxWrapSeamRatio = 2
 
-local wraps = Image.metrics.tileability(texture(function(x, y)
-	return math.floor(128 + 60 * math.sin(x * math.pi / 8) + 40 * math.cos(y * math.pi / 8))
-end))
+local wraps = Image.metrics.tileability(
+	texture(function(x, y) return math.floor(128 + 60 * math.sin(x * math.pi / 8) + 40 * math.cos(y * math.pi / 8)) end)
+)
 assert(wraps.wrapSeamRatio <= consumerMaxWrapSeamRatio, "a periodic texture passes the consumer's seam limit")
 
-local seamed = Image.metrics.tileability(texture(function(x, _)
-	return x * 8
-end))
+local seamed = Image.metrics.tileability(texture(function(x, _) return x * 8 end))
 assert(seamed.wrapSeamRatio > consumerMaxWrapSeamRatio, "a ramp fails it: its two edges do not meet")
 
 print(

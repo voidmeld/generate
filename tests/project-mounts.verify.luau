@@ -19,9 +19,7 @@ describe("project asset reachability", function()
 			project,
 			{ ["a/x"] = "x", ["a/y"] = "y" },
 			{},
-			function(path)
-				return path == "a/y"
-			end
+			function(path) return path == "a/y" end
 		)
 		expect(paths):toEqual { "a/x", "project" }
 		expect(problems):toEqual { "missing project mount: missing" }
@@ -29,24 +27,17 @@ describe("project asset reachability", function()
 
 	it("follows an optional mount and accepts its absence", function()
 		local project = {
-			tree = {
-				A = { ["$path"] = { optional = "a" } },
-				B = { ["$path"] = { optional = "absent" } },
-			},
+			tree = { A = { ["$path"] = { optional = "a" } }, B = { ["$path"] = { optional = "absent" } } },
 		}
 		local mounts: { string } = {}
 		Mounts.mounts(project, mounts)
 		table.sort(mounts)
 		expect(mounts):toEqual { "a", "absent" }
-		local paths, problems = Mounts.reachable("project", project, { ["a/x"] = "x" }, {}, function()
-			return false
-		end)
+		local paths, problems = Mounts.reachable("project", project, { ["a/x"] = "x" }, {}, function() return false end)
 		expect(paths):toEqual { "a/x", "project" }
 		expect(problems):toEqual {}
 		local required = { tree = { A = { ["$path"] = { optional = "absent" } }, B = { ["$path"] = "absent" } } }
-		local _, missing = Mounts.reachable("project", required, {}, {}, function()
-			return false
-		end)
+		local _, missing = Mounts.reachable("project", required, {}, {}, function() return false end)
 		expect(missing):toEqual { "missing project mount: absent" }
 		local rewritten, count = Mounts.replaceMount(project.tree, "a", "b")
 		expect(count):toBe(1)

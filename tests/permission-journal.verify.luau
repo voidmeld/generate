@@ -35,28 +35,14 @@ describe("retained permission journal", function()
 			patch = { attempted = true },
 		}
 		local host: Journal.Host = {
-			list = function()
-				return paths
-			end,
-			read = function(path)
-				return if path == term then "receipt" else nil
-			end,
-			decode = function()
-				return row
-			end,
-			sourceMatches = function()
-				return true
-			end,
-			grantMatches = function()
-				return true
-			end,
-			reconciled = function()
-				return false
-			end,
+			list = function() return paths end,
+			read = function(path) return if path == term then "receipt" else nil end,
+			decode = function() return row end,
+			sourceMatches = function() return true end,
+			grantMatches = function() return true end,
+			reconciled = function() return false end,
 		}
-		local function problem()
-			return Journal.problem(scope, { scope.root }, policy, host)
-		end
+		local function problem() return Journal.problem(scope, { scope.root }, policy, host) end
 		expect(problem() == nil):toEqual(true)
 		row.chunk.assetIds = { "20", "10" }
 		expect(problem() ~= nil):toEqual(true)
@@ -73,9 +59,7 @@ describe("retained permission journal", function()
 		expect(problem() == nil):toEqual(true)
 		row.chunk.attempt = 1
 		paths[1] = ahead
-		host.read = function()
-			return nil
-		end
+		host.read = function() return nil end
 		expect(problem()):toEqual("chunk has a write-ahead without a terminal outcome; retry refused: " .. ahead)
 	end)
 	it("reads every file under the source prefix, whatever the closure looks like", function()
@@ -83,21 +67,11 @@ describe("retained permission journal", function()
 			local dotted = { root = scope.root, source = scope.source, closure = closure }
 			local term = Journal.chunk(dotted, hash, 1) .. ".attempt-1.terminal.json"
 			local host: Journal.Host = {
-				list = function()
-					return { term }
-				end,
-				read = function()
-					return "receipt"
-				end,
-				decode = function()
-					return { status = "HOLD", chunk = { index = 1 } }
-				end,
-				sourceMatches = function()
-					return true
-				end,
-				reconciled = function()
-					return false
-				end,
+				list = function() return { term } end,
+				read = function() return "receipt" end,
+				decode = function() return { status = "HOLD", chunk = { index = 1 } } end,
+				sourceMatches = function() return true end,
+				reconciled = function() return false end,
 			}
 			local seen =
 				{ root = scope.root, source = scope.source, closure = if closure == "v9" then "v10" else closure }
@@ -119,24 +93,12 @@ describe("retained permission journal", function()
 			patch = { attempted = true },
 		}
 		local host: Journal.Host = {
-			list = function(root)
-				return if root == retained then { term } else {}
-			end,
-			read = function(path)
-				return if path == term then "receipt" else nil
-			end,
-			decode = function()
-				return row
-			end,
-			sourceMatches = function()
-				return true
-			end,
-			grantMatches = function()
-				return true
-			end,
-			reconciled = function()
-				return false
-			end,
+			list = function(root) return if root == retained then { term } else {} end,
+			read = function(path) return if path == term then "receipt" else nil end,
+			decode = function() return row end,
+			sourceMatches = function() return true end,
+			grantMatches = function() return true end,
+			reconciled = function() return false end,
 		}
 		expect(Journal.problem(scope, { scope.root, retained }, policy, host) == nil):toEqual(true)
 	end)

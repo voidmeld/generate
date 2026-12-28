@@ -25,14 +25,7 @@ export type Placement = {
 	sha256: string?,
 }
 
-export type Success = {
-	ok: true,
-	bytes: string,
-	sha256: string,
-	width: number,
-	height: number,
-	panels: { Placement },
-}
+export type Success = { ok: true, bytes: string, sha256: string, width: number, height: number, panels: { Placement } }
 
 export type Result = Success | { ok: false, reason: string }
 
@@ -45,13 +38,9 @@ local function whole(value: unknown, minimum: number): boolean
 	return type(value) == "number" and value % 1 == 0 and value >= minimum
 end
 
-local function channel(value: unknown): boolean
-	return whole(value, 0) and type(value) == "number" and value <= 255
-end
+local function channel(value: unknown): boolean return whole(value, 0) and type(value) == "number" and value <= 255 end
 
-local function refusal(reason: string): Result
-	return { ok = false, reason = reason }
-end
+local function refusal(reason: string): Result return { ok = false, reason = reason } end
 
 local function blend(pixels: buffer, at: number, source: buffer, from: number)
 	local alpha = buffer.readu8(source, from + 3)
@@ -70,13 +59,9 @@ end
 
 local function sheet(config: Config, panels: { Panel }): Result
 	local height = config.height
-	if height ~= nil and not whole(height, 1) then
-		return refusal "the sheet height must be a whole positive number"
-	end
+	if height ~= nil and not whole(height, 1) then return refusal "the sheet height must be a whole positive number" end
 	local gap = if config.gap == nil then DEFAULT_GAP else config.gap
-	if not whole(gap, 0) then
-		return refusal "the sheet gap must be a whole number of pixels"
-	end
+	if not whole(gap, 0) then return refusal "the sheet gap must be a whole number of pixels" end
 	local background = config.background or DEFAULT_BACKGROUND
 	if
 		type(background) ~= "table"
@@ -87,20 +72,14 @@ local function sheet(config: Config, panels: { Panel }): Result
 	then
 		return refusal "the sheet background must hold r, g, b and a from 0 to 255"
 	end
-	if type(panels) ~= "table" or #panels == 0 then
-		return refusal "the sheet needs at least one panel"
-	end
+	if type(panels) ~= "table" or #panels == 0 then return refusal "the sheet needs at least one panel" end
 	local loaded: { Loaded } = {}
 	local roles: { [string]: boolean } = {}
 	local tallest = 0
 	for index, panel in panels do
 		local role = panel.role
-		if type(role) ~= "string" or role == "" then
-			return refusal(("panel %d names no role"):format(index))
-		end
-		if roles[role] then
-			return refusal(("panel role %q appears twice"):format(role))
-		end
+		if type(role) ~= "string" or role == "" then return refusal(("panel %d names no role"):format(index)) end
+		if roles[role] then return refusal(("panel role %q appears twice"):format(role)) end
 		roles[role] = true
 		local bytes = panel.bytes
 		if bytes == nil then
@@ -111,9 +90,7 @@ local function sheet(config: Config, panels: { Panel }): Result
 			return refusal(("panel %q carries no image bytes; omit bytes for an empty panel"):format(role))
 		end
 		local decoded = config.codec.decode(bytes)
-		if not decoded.ok then
-			return refusal(("panel %q: %s"):format(role, decoded.reason))
-		end
+		if not decoded.ok then return refusal(("panel %q: %s"):format(role, decoded.reason)) end
 		local image = decoded.image
 		if image.channels ~= 3 and image.channels ~= 4 then
 			return refusal(("panel %q is not an RGB or RGBA image"):format(role))
@@ -122,9 +99,7 @@ local function sheet(config: Config, panels: { Panel }): Result
 		table.insert(loaded, { role = role, image = Codec.rgba(image), sha256 = config.digest(bytes) })
 	end
 	local rowHeight = height or tallest
-	if rowHeight < 1 then
-		return refusal "every panel is empty and the sheet declares no height"
-	end
+	if rowHeight < 1 then return refusal "every panel is empty and the sheet declares no height" end
 
 	local placements: { Placement } = {}
 	local sources: { [number]: Codec.Image } = {}
@@ -173,9 +148,7 @@ local function sheet(config: Config, panels: { Panel }): Result
 	end
 	for index, placement in placements do
 		local source = sources[index]
-		if source == nil then
-			continue
-		end
+		if source == nil then continue end
 		for row = 0, placement.height - 1 do
 			for column = 0, placement.width - 1 do
 				local at = ((placement.y + row) * width + placement.x + column) * 4
@@ -194,6 +167,4 @@ local function sheet(config: Config, panels: { Panel }): Result
 	}
 end
 
-return {
-	sheet = sheet,
-}
+return { sheet = sheet }

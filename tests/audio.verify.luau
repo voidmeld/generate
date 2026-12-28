@@ -4,9 +4,7 @@ local Test = require "./harness"
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 local CONFIG: Audio.Config = {
-	digest = function(bytes: string): string
-		return string.format("%064x", #bytes)
-	end,
+	digest = function(bytes: string): string return string.format("%064x", #bytes) end,
 }
 
 local function wave(formatTag: number, channels: number, rate: number, bits: number, samples: string): string
@@ -27,9 +25,7 @@ end
 
 local function measured(bytes: string): Audio.Measurement
 	local result = Audio.measure(CONFIG, bytes)
-	if not result.ok then
-		error(result.reason)
-	end
+	if not result.ok then error(result.reason) end
 	return result.measurement
 end
 
@@ -50,9 +46,7 @@ local function oggChecksum(bytes: string): number
 		for _ = 1, 8 do
 			local carry = bit32.btest(remainder, 0x80000000)
 			remainder = bit32.lshift(remainder, 1)
-			if carry then
-				remainder = bit32.bxor(remainder, 0x04C11DB7)
-			end
+			if carry then remainder = bit32.bxor(remainder, 0x04C11DB7) end
 		end
 	end
 	return remainder
@@ -231,9 +225,7 @@ describe("Audio.measure", function()
 			"4f676753000200000000000000000390d4fa00000000fae2d5da011e0176"
 				.. "6f72626973000000000244ac0000000000000000000000000000bb01",
 			"%x%x",
-			function(digits: string): string
-				return string.char(tonumber(digits, 16) or 0)
-			end
+			function(digits: string): string return string.char(tonumber(digits, 16) or 0) end
 		)
 		expect(refusal(encoded)):toBe "the Ogg stream stops before its last page"
 		expect(refusal((string.gsub(encoded, "vorbis\0", "vorbis\1")))):toContain "checksum"

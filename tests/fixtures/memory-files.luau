@@ -10,9 +10,7 @@ return function(
 	local opened: { [number]: string } = {}
 	local handles = 0
 	local function enter(call: string, path: string)
-		if step then
-			step(call, path)
-		end
+		if step then step(call, path) end
 	end
 	return {
 		exists = function(path)
@@ -24,9 +22,7 @@ return function(
 			local entries: { { name: string, type: string } } = {}
 			local nested: { [string]: boolean } = {}
 			for file in disk do
-				if string.sub(file, 1, #path + 1) ~= path .. "/" then
-					continue
-				end
+				if string.sub(file, 1, #path + 1) ~= path .. "/" then continue end
 				local name = string.sub(file, #path + 2)
 				local inner = string.match(name, "^([^/]+)/")
 				if inner == nil then

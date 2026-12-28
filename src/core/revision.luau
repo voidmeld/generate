@@ -2,6 +2,9 @@
 
 local Canonical = require "./canonical"
 local Types = require "./types"
+local Validation = require "./validation"
+local nonempty = Validation.nonempty "revision"
+local isSha256 = Validation.isSha256
 
 type ArtifactRef = Types.ArtifactRef
 type CandidateRevisionDraft = Types.CandidateRevisionDraft
@@ -31,11 +34,7 @@ export type RevisionLedger = {
 	fingerprint: string,
 }
 
-export type RollDraft = {
-	producer: string,
-	artifacts: { ArtifactRef },
-	supersede: boolean?,
-}
+export type RollDraft = { producer: string, artifacts: { ArtifactRef }, supersede: boolean? }
 
 local OUTCOMES: { [string]: boolean } = {
 	open = true,
@@ -58,13 +57,6 @@ local REVIEW_OUTCOMES: { [string]: RevisionOutcome } = {
 	stale = STALE,
 }
 
-local function nonempty(value: unknown, label: string, level: number): string
-	if type(value) ~= "string" or value == "" then
-		error("Generate revision " .. label .. " must be a non-empty string", level)
-	end
-	return value
-end
-
 local function positiveInteger(value: unknown, label: string, level: number): number
 	if type(value) ~= "number" or value < 1 or value % 1 ~= 0 then
 		error("Generate revision " .. label .. " must be a positive integer", level)
@@ -73,9 +65,7 @@ local function positiveInteger(value: unknown, label: string, level: number): nu
 end
 
 local function outcomeFor(review: ResolvedReview): RevisionOutcome
-	if type(review) ~= "table" then
-		error("Generate.revisionOutcome expects a resolved review", 2)
-	end
+	if type(review) ~= "table" then error("Generate.revisionOutcome expects a resolved review", 2) end
 	local mapped = REVIEW_OUTCOMES[review.disposition]
 	if mapped == nil then
 		error(("Generate revision cannot read review disposition %q"):format(tostring(review.disposition)), 2)
@@ -95,9 +85,7 @@ local function entryFor(review: ResolvedReview): RevisionEntryDraft
 end
 
 local function entry(draft: RevisionEntryDraft, ordinal: number): RevisionEntry
-	if type(draft) ~= "table" then
-		error(("Generate revision entry %d must be a table"):format(ordinal), 3)
-	end
+	if type(draft) ~= "table" then error(("Generate revision entry %d must be a table"):format(ordinal), 3) end
 	if not OUTCOMES[draft.outcome] then
 		error(
 			("Generate revision entry %d outcome must be open, approved, rejected, unresolved, or stale"):format(
@@ -144,9 +132,7 @@ local function ledger(candidateId: string, drafts: { RevisionEntryDraft }): Revi
 		expected += 1
 		table.insert(entries, value)
 	end
-	if #entries == 0 then
-		error("Generate revision ledger must carry at least the first revision", 2)
-	end
+	if #entries == 0 then error("Generate revision ledger must carry at least the first revision", 2) end
 	for index = 1, #entries - 1 do
 		if entries[index].outcome == "open" then
 			error(
@@ -208,21 +194,16 @@ local function roll(current: RevisionLedger, draft: RollDraft): CandidateRevisio
 		if
 			reference.digestAlgorithm ~= "sha256"
 			or type(reference.digest) ~= "string"
-			or #reference.digest ~= 64
-			or string.match(reference.digest, "^[0-9a-f]+$") == nil
+			or not isSha256(reference.digest)
 		then
 			error(("Generate revision artifact %d requires a lowercase SHA-256 digest"):format(index), 2)
 		end
-		if seen[artifactId] then
-			error(("Generate revision artifacts repeat %q"):format(artifactId), 2)
-		end
+		if seen[artifactId] then error(("Generate revision artifacts repeat %q"):format(artifactId), 2) end
 		seen[artifactId] = true
 		local artifact: ArtifactRef = { id = artifactId, digest = reference.digest, digestAlgorithm = "sha256" }
 		table.insert(artifacts, artifact)
 	end
-	if #artifacts == 0 then
-		error("Generate revision roll must bind at least one candidate artifact digest", 2)
-	end
+	if #artifacts == 0 then error("Generate revision roll must bind at least one candidate artifact digest", 2) end
 	return {
 		candidateId = current.candidateId,
 		revision = revision,
@@ -231,9 +212,4 @@ local function roll(current: RevisionLedger, draft: RollDraft): CandidateRevisio
 	}
 end
 
-return {
-	ledger = ledger,
-	entryFor = entryFor,
-	outcomeFor = outcomeFor,
-	roll = roll,
-}
+return { ledger = ledger, entryFor = entryFor, outcomeFor = outcomeFor, roll = roll }

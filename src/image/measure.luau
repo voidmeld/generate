@@ -31,9 +31,7 @@ local function pngDimensions(bytes: string): (number?, number?, string)
 	if #bytes < 24 or string.sub(bytes, 1, 8) ~= PngFile.SIGNATURE then
 		return nil, nil, "the saved file does not carry a PNG signature"
 	end
-	if string.sub(bytes, 13, 16) ~= "IHDR" then
-		return nil, nil, "the saved PNG does not open with an IHDR chunk"
-	end
+	if string.sub(bytes, 13, 16) ~= "IHDR" then return nil, nil, "the saved PNG does not open with an IHDR chunk" end
 	local width, height = string.unpack(">I4I4", bytes, 17)
 	assert(type(width) == "number" and type(height) == "number")
 	return width, height, ""
@@ -41,13 +39,9 @@ end
 
 local function measure(config: Config, bytes: string): Outcome
 	local width, height, malformed = pngDimensions(bytes)
-	if width == nil or height == nil then
-		return { ok = false, diagnostic = malformed }
-	end
+	if width == nil or height == nil then return { ok = false, diagnostic = malformed } end
 	local chunks, damaged = PngFile.chunks(bytes)
-	if chunks == nil then
-		return { ok = false, diagnostic = "the saved PNG is damaged: " .. damaged }
-	end
+	if chunks == nil then return { ok = false, diagnostic = "the saved PNG is damaged: " .. damaged } end
 	local drawn = false
 	for _, entry in chunks do
 		if entry.kind == "IDAT" then
@@ -55,9 +49,7 @@ local function measure(config: Config, bytes: string): Outcome
 			break
 		end
 	end
-	if not drawn then
-		return { ok = false, diagnostic = "the saved PNG is damaged: it carries no IDAT chunk" }
-	end
+	if not drawn then return { ok = false, diagnostic = "the saved PNG is damaged: it carries no IDAT chunk" } end
 	local shortSide, longSide = math.min(width, height), math.max(width, height)
 	if shortSide < config.bounds.minShortSide or longSide > config.bounds.maxLongSide then
 		return {

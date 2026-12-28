@@ -16,17 +16,9 @@ export type Reference = {
 	uri: string,
 }
 
-export type Class = {
-	classId: number,
-	className: string,
-	instanceCount: number,
-}
+export type Class = { classId: number, className: string, instanceCount: number }
 
-export type Script = {
-	className: string,
-	name: string,
-	source: string,
-}
+export type Script = { className: string, name: string, source: string }
 
 export type Semantic = { semanticId: string, className: string, property: string }
 
@@ -49,11 +41,7 @@ export type Instance = {
 	content: { [string]: string },
 }
 
-export type Tree = {
-	ok: boolean,
-	instances: { Instance },
-	diagnostics: { string },
-}
+export type Tree = { ok: boolean, instances: { Instance }, diagnostics: { string } }
 
 local TYPE_STRING = 1
 local TYPE_INT64 = 27
@@ -104,9 +92,7 @@ local function decompressLz4Range(source: buffer, startOffset: number, sourceLen
 	local read = startOffset
 	local written = 0
 	while written < outLength do
-		if read >= limit then
-			error "rbxm: truncated lz4 block"
-		end
+		if read >= limit then error "rbxm: truncated lz4 block" end
 		local token = buffer.readu8(source, read)
 		read += 1
 		local literalLength = bit32.rshift(token, 4)
@@ -115,9 +101,7 @@ local function decompressLz4Range(source: buffer, startOffset: number, sourceLen
 				local extra = buffer.readu8(source, read)
 				read += 1
 				literalLength += extra
-				if extra ~= 255 then
-					break
-				end
+				if extra ~= 255 then break end
 			end
 		end
 		if literalLength > 0 then
@@ -125,23 +109,17 @@ local function decompressLz4Range(source: buffer, startOffset: number, sourceLen
 			read += literalLength
 			written += literalLength
 		end
-		if written >= outLength then
-			break
-		end
+		if written >= outLength then break end
 		local offset = buffer.readu16(source, read)
 		read += 2
-		if offset == 0 or offset > written then
-			error "rbxm: lz4 match offset out of range"
-		end
+		if offset == 0 or offset > written then error "rbxm: lz4 match offset out of range" end
 		local matchLength = bit32.band(token, 15) + 4
 		if bit32.band(token, 15) == 15 then
 			while true do
 				local extra = buffer.readu8(source, read)
 				read += 1
 				matchLength += extra
-				if extra ~= 255 then
-					break
-				end
+				if extra ~= 255 then break end
 			end
 		end
 		local from = written - offset
@@ -163,9 +141,7 @@ end
 
 type Cursor = { data: buffer, at: number }
 
-local function cursor(data: buffer): Cursor
-	return { data = data, at = 0 }
-end
+local function cursor(data: buffer): Cursor return { data = data, at = 0 } end
 
 local function readU8(state: Cursor): number
 	local value = buffer.readu8(state.data, state.at)
@@ -225,9 +201,7 @@ local function readReferents(state: Cursor, count: number): { number }
 	local accumulated = 0
 	for index, raw in values do
 		local delta = bit32.rshift(raw, 1)
-		if bit32.band(raw, 1) == 1 then
-			delta = -delta - 1
-		end
+		if bit32.band(raw, 1) == 1 then delta = -delta - 1 end
 		accumulated += delta
 		values[index] = accumulated
 	end
@@ -248,9 +222,7 @@ local function chunks(bytes: string): { Chunk }
 		local uncompressedLength = buffer.readu32(data, at + 8)
 		at += 16
 		local stored = if compressedLength == 0 then uncompressedLength else compressedLength
-		if at + stored > total then
-			error("rbxm: truncated chunk " .. name)
-		end
+		if at + stored > total then error("rbxm: truncated chunk " .. name) end
 		local payload
 		if compressedLength == 0 then
 			payload = buffer.create(uncompressedLength)
@@ -264,15 +236,11 @@ local function chunks(bytes: string): { Chunk }
 		table.insert(out, { name = name, payload = payload })
 		ended = name == "END"
 	end
-	if not ended then
-		error "rbxm: the file stops before its END chunk"
-	end
+	if not ended then error "rbxm: the file stops before its END chunk" end
 	return out
 end
 
-local function isBinary(bytes: string): boolean
-	return string.sub(bytes, 1, #MAGIC) == MAGIC
-end
+local function isBinary(bytes: string): boolean return string.sub(bytes, 1, #MAGIC) == MAGIC end
 
 local function sharedStrings(payload: buffer, shared: { string })
 	local state = cursor(payload)
@@ -297,14 +265,10 @@ local function idsInUri(uri: string, property: string): ({ number }, boolean)
 	for _, raw in found do
 		push(raw)
 	end
-	if string.lower(uri) == EMPTY_ADDRESS then
-		return ids, false
-	end
+	if string.lower(uri) == EMPTY_ADDRESS then return ids, false end
 	if namesAsset(property) then
 		local digits, unread = References.weigh(uri)
-		if digits ~= nil then
-			push(digits)
-		end
+		if digits ~= nil then push(digits) end
 		malformed = malformed or unread
 	end
 	return ids, malformed
@@ -325,13 +289,9 @@ end
 
 local function read(bytes: string): Document
 	local diagnostics: { string } = {}
-	if not isBinary(bytes) then
-		return refused "rbxm: missing binary signature"
-	end
+	if not isBinary(bytes) then return refused "rbxm: missing binary signature" end
 	local decoded, parsed = pcall(chunks, bytes)
-	if not decoded then
-		return refused(tostring(parsed))
-	end
+	if not decoded then return refused(tostring(parsed)) end
 	local shared: { string } = {}
 	local classes: { [number]: Class } = {}
 	local order: { Class } = {}
@@ -350,9 +310,7 @@ local function read(bytes: string): Document
 				table.insert(order, class)
 			end
 		end)
-		if not ok then
-			return refused(("rbxm: chunk %s refused: %s"):format(chunk.name, tostring(failure)))
-		end
+		if not ok then return refused(("rbxm: chunk %s refused: %s"):format(chunk.name, tostring(failure))) end
 	end
 	local names: { [number]: { string } } = {}
 	local sources: { [number]: { string } } = {}
@@ -369,9 +327,7 @@ local function read(bytes: string): Document
 		uri: string
 	)
 		local key = `{assetId}\0{className}\0{property}\0{kind}`
-		if seenReference[key] then
-			return
-		end
+		if seenReference[key] then return end
 		seenReference[key] = true
 		table.insert(references, {
 			assetId = assetId,
@@ -401,9 +357,7 @@ local function read(bytes: string): Document
 		end
 	end
 	for _, chunk in parsed do
-		if chunk.name ~= "PROP" then
-			continue
-		end
+		if chunk.name ~= "PROP" then continue end
 		local state = cursor(chunk.payload)
 		local classId, property, valueType = 0, "", 0
 		local headed, unheaded = pcall(function()
@@ -427,9 +381,7 @@ local function read(bytes: string): Document
 				for _ = 1, count do
 					table.insert(values, readString(state))
 				end
-				if property == "Name" then
-					names[classId] = values
-				end
+				if property == "Name" then names[classId] = values end
 				if property == "Source" and SCRIPT_CLASSES[class.className] then
 					sources[classId] = values
 					for _, value in values do
@@ -445,9 +397,7 @@ local function read(bytes: string): Document
 			elseif valueType == TYPE_SHARED_STRING then
 				for _, index in readInterleavedU32(state, count) do
 					local value = shared[index + 1]
-					if value == nil then
-						error(("shared string %d is absent"):format(index))
-					end
+					if value == nil then error(("shared string %d is absent"):format(index)) end
 					scan(value, class.className, property, "shared")
 				end
 			elseif valueType == TYPE_INT64 and namesAsset(property) then
@@ -467,14 +417,10 @@ local function read(bytes: string): Document
 				end
 				local consumed = 0
 				for _, origin in origins do
-					if origin ~= CONTENT_SOURCE_URI then
-						continue
-					end
+					if origin ~= CONTENT_SOURCE_URI then continue end
 					consumed += 1
 					local uri = uris[consumed]
-					if uri == nil then
-						error(("content uri %d is absent"):format(consumed))
-					end
+					if uri == nil then error(("content uri %d is absent"):format(consumed)) end
 					scan(uri, class.className, property, "content")
 				end
 			end
@@ -489,25 +435,17 @@ local function read(bytes: string): Document
 	local scripts: { Script } = {}
 	for _, class in order do
 		local held, named = sources[class.classId], names[class.classId]
-		if held == nil then
-			continue
-		end
+		if held == nil then continue end
 		for index, source in held do
 			local name = if named == nil then "" else named[index] or ""
 			table.insert(scripts, { className = class.className, name = name, source = source })
 		end
 	end
 	table.sort(unread)
-	table.sort(order, function(a: Class, b: Class): boolean
-		return a.className < b.className
-	end)
+	table.sort(order, function(a: Class, b: Class): boolean return a.className < b.className end)
 	table.sort(references, function(a: Reference, b: Reference): boolean
-		if a.assetId ~= b.assetId then
-			return a.assetId < b.assetId
-		end
-		if a.className ~= b.className then
-			return a.className < b.className
-		end
+		if a.assetId ~= b.assetId then return a.assetId < b.assetId end
+		if a.className ~= b.className then return a.className < b.className end
 		return a.property < b.property
 	end)
 	local assetIds: { number } = {}
@@ -565,9 +503,7 @@ local function readTree(parsed: { Chunk }): Tree
 			local parents = readReferents(state, count)
 			for index = 1, count do
 				local child = byReferent[children[index]]
-				if child ~= nil then
-					child.parent = parents[index]
-				end
+				if child ~= nil then child.parent = parents[index] end
 			end
 		elseif chunk.name == "PROP" then
 			local state = cursor(chunk.payload)
@@ -580,9 +516,7 @@ local function readTree(parsed: { Chunk }): Tree
 				continue
 			end
 			local wanted = property == "Name" or CONTENT_PROPERTY_NAMES[property] == true
-			if not wanted then
-				continue
-			end
+			if not wanted then continue end
 			local ok, failure = pcall(function()
 				if valueType == TYPE_STRING then
 					for _, referent in referents do
@@ -596,9 +530,7 @@ local function readTree(parsed: { Chunk }): Tree
 				elseif valueType == TYPE_SHARED_STRING then
 					for index, sharedIndex in readInterleavedU32(state, #referents) do
 						local value = shared[sharedIndex + 1]
-						if value == nil then
-							error(("shared string %d is absent"):format(sharedIndex))
-						end
+						if value == nil then error(("shared string %d is absent"):format(sharedIndex)) end
 						byReferent[referents[index]].content[property] = value
 					end
 				elseif valueType == TYPE_CONTENT then
@@ -613,9 +545,7 @@ local function readTree(parsed: { Chunk }): Tree
 						local value = ""
 						if source == CONTENT_SOURCE_URI then
 							consumed += 1
-							if uris[consumed] == nil then
-								error(("content uri %d is absent"):format(consumed))
-							end
+							if uris[consumed] == nil then error(("content uri %d is absent"):format(consumed)) end
 							value = uris[consumed]
 						end
 						byReferent[referents[index]].content[property] = value
@@ -630,9 +560,7 @@ local function readTree(parsed: { Chunk }): Tree
 			end
 		end
 	end
-	table.sort(order, function(a: Instance, b: Instance): boolean
-		return a.referent < b.referent
-	end)
+	table.sort(order, function(a: Instance, b: Instance): boolean return a.referent < b.referent end)
 	table.sort(diagnostics)
 	return { ok = #diagnostics == 0, instances = order, diagnostics = diagnostics }
 end
@@ -641,12 +569,8 @@ local function instances(bytes: string): Tree
 	if not isBinary(bytes) then
 		return { ok = false, instances = {}, diagnostics = { "rbxm: missing binary signature" } }
 	end
-	local ok, result = pcall(function(): Tree
-		return readTree(chunks(bytes))
-	end)
-	if not ok then
-		return { ok = false, instances = {}, diagnostics = { tostring(result) } }
-	end
+	local ok, result = pcall(function(): Tree return readTree(chunks(bytes)) end)
+	if not ok then return { ok = false, instances = {}, diagnostics = { tostring(result) } } end
 	return result
 end
 

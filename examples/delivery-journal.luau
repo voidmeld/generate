@@ -1,6 +1,6 @@
 --!strict
 
-local crypto = require "@lute/crypto"
+local sha256 = require "../tools/lib/sha256"
 local fs = require "@std/fs"
 local json = require "@std/json"
 local task = require "@std/task"
@@ -10,27 +10,14 @@ local Roblox = require "../src/roblox"
 local ROOT = "build/example-deliveries"
 local LISTING_DELAY = 3600
 
-local function sha256(bytes: string): string
-	local digest = crypto.digest(crypto.hash.sha256, bytes)
-	local pieces: { string } = {}
-	for index = 0, buffer.len(digest) - 1 do
-		table.insert(pieces, string.format("%02x", buffer.readu8(digest, index)))
-	end
-	return table.concat(pieces)
-end
-
-if fs.exists(ROOT) then
-	fs.removeDirectory(ROOT, { recursive = true })
-end
+if fs.exists(ROOT) then fs.removeDirectory(ROOT, { recursive = true }) end
 fs.createDirectory(ROOT, { makeParents = true })
 
 local host: Roblox.DeliveryStoreHost = {
 	root = ROOT,
 	fs = fs,
 	json = {
-		encode = function(value: unknown): string
-			return Generate.orderedJson.value(value)
-		end,
+		encode = function(value: unknown): string return Generate.orderedJson.value(value) end,
 		decode = json.deserialize,
 	},
 }
@@ -44,9 +31,7 @@ local function fakeCloud(request: Roblox.DeliveryRequest): Roblox.DeliveryReply
 		posts += 1
 		local digest = string.match(assert(request.body), "sha256:%x+")
 		table.insert(inventory, { assetId = "70001", description = assert(digest), listedAt = clock + 60 })
-		if crash then
-			coroutine.yield()
-		end
+		if crash then coroutine.yield() end
 		return { status = 200, body = host.json.encode { path = "operations/0a1b-2c3d" } }
 	end
 	return {
@@ -67,29 +52,21 @@ local function start(): Roblox.DeliveryConfig
 		store = Roblox.deliveryStore.files(host),
 		sha256 = sha256,
 		json = host.json,
-		headers = function()
-			return { ["x-api-key"] = "example-key" }
-		end,
+		headers = function() return { ["x-api-key"] = "example-key" } end,
 		send = fakeCloud,
-		now = function()
-			return clock
-		end,
+		now = function() return clock end,
 	}
 end
 
 local function findUpload(_: string, record: Roblox.DeliveryRecord): Roblox.DeliveryReference?
 	local digest, startedAt = record.sha256, record.startedAt
-	if digest == nil or startedAt == nil then
-		return nil
-	end
+	if digest == nil or startedAt == nil then return nil end
 	for _, asset in inventory do
 		if asset.listedAt <= clock and asset.description == "sha256:" .. digest then
 			return { assetId = asset.assetId }
 		end
 	end
-	if clock < startedAt + LISTING_DELAY then
-		return nil
-	end
+	if clock < startedAt + LISTING_DELAY then return nil end
 	return { absent = "no listed asset carries the digest, an hour after the only sender ended" }
 end
 
@@ -104,13 +81,9 @@ local upload: Roblox.DeliveryUpload = {
 	review = { by = "example-reviewer", verdict = "complies", shows = "a wooden crate icon", sha256 = digest },
 }
 
-task.spawn(function()
-	Roblox.delivery.upload(start(), upload)
-end)
+task.spawn(function() Roblox.delivery.upload(start(), upload) end)
 for _ = 1, 500 do
-	if posts > 0 then
-		break
-	end
+	if posts > 0 then break end
 	task.wait(0.01)
 end
 assert(posts == 1, "the service took the file, and the first process died before the reply arrived")

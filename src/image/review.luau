@@ -27,9 +27,7 @@ export type Outcome = { ok: true, draft: Generate.ReviewPacketDraft } | { ok: fa
 
 local function contains(values: { string }, wanted: string): boolean
 	for _, value in values do
-		if value == wanted then
-			return true
-		end
+		if value == wanted then return true end
 	end
 	return false
 end
@@ -138,18 +136,8 @@ end
 
 local function runStage(config: Config, request: Request, artifacts: { Generate.Artifact }): Generate.StageOutcome
 	local outcome = stage(config, request, artifacts)
-	if not outcome.ok then
-		return { status = "rejected", detail = outcome.diagnostic }
-	end
-	return {
-		status = "returned",
-		output = { reviewPacket = outcome.draft, decisions = {} },
-	}
+	if not outcome.ok then return { status = "rejected", detail = outcome.diagnostic } end
+	return { status = "returned", output = { reviewPacket = outcome.draft, decisions = {} } }
 end
 
-return {
-	DEFAULT_ADAPTER = DEFAULT_ADAPTER,
-	DEFAULT_CONFIG = DEFAULT_CONFIG,
-	stage = stage,
-	runStage = runStage,
-}
+return { DEFAULT_ADAPTER = DEFAULT_ADAPTER, DEFAULT_CONFIG = DEFAULT_CONFIG, stage = stage, runStage = runStage }

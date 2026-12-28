@@ -14,9 +14,7 @@ export type Host = {
 export type Policy = { contract: string, completed: string, chunkSize: number }
 local Journal = {}
 
-function Journal.namespace(scope: Scope): string
-	return scope.root .. "/" .. scope.source
-end
+function Journal.namespace(scope: Scope): string return scope.root .. "/" .. scope.source end
 
 function Journal.stem(scope: Scope, grantSet: string?): string
 	local base = Journal.namespace(scope) .. "." .. scope.closure:sub(1, 16)
@@ -42,9 +40,7 @@ function Journal.attempts(stem: string, paths: { string }): ({ string }, { strin
 	local ahead, terminals = {}, {}
 	local prefix = stem .. ".attempt-"
 	for _, path in paths do
-		if path:sub(1, #prefix) ~= prefix then
-			continue
-		end
+		if path:sub(1, #prefix) ~= prefix then continue end
 		local suffix = path:sub(#prefix + 1)
 		if suffix:match "^%d+%.write%-ahead%.json$" then
 			table.insert(ahead, path)
@@ -63,9 +59,7 @@ local function check(scope: Scope, policy: Policy, host: Host, path: string, ahe
 	local bytes = host.read(path)
 	local row = host.decode(bytes)
 	if not ahead and row and row.status == "HOLD" then
-		if host.reconciled(path, bytes or "") then
-			return nil
-		end
+		if host.reconciled(path, bytes or "") then return nil end
 		return "chunk was attempted; retry refused: "
 			.. tostring(if row.chunk then Wire.field(row.chunk, "index") else "unknown")
 	end
@@ -73,14 +67,10 @@ local function check(scope: Scope, policy: Policy, host: Host, path: string, ahe
 		local terminal = path:gsub("write%-ahead%.json$", "terminal.json")
 		local outcome = host.read(terminal)
 		if outcome == nil then
-			if host.reconciled(path, bytes or "") then
-				return nil
-			end
+			if host.reconciled(path, bytes or "") then return nil end
 			return "chunk has a write-ahead without a terminal outcome; retry refused: " .. path
 		end
-		if host.reconciled(terminal, outcome) then
-			return nil
-		end
+		if host.reconciled(terminal, outcome) then return nil end
 	end
 	if not row or row.contract ~= policy.contract then
 		return "source commit has legacy mutation state; retry refused"
@@ -89,9 +79,7 @@ local function check(scope: Scope, policy: Policy, host: Host, path: string, ahe
 		return "source commit has changed or malformed mutation state; retry refused"
 	end
 	local full = host.grantMatches
-	if full and not full(row) then
-		return "source commit has changed asset permission state; retry refused"
-	end
+	if full and not full(row) then return "source commit has changed asset permission state; retry refused" end
 	local hash = row.grantSetSha256
 	if type(hash) ~= "string" or #hash ~= 64 or not hash:match "^[a-f0-9]+$" or type(row.patch) ~= "table" then
 		return malformed
@@ -120,24 +108,18 @@ local function check(scope: Scope, policy: Policy, host: Host, path: string, ahe
 		end
 		local pendingIds, grantIds = row.pendingAssetIds, row.grantAssetIds
 		if pendingIds ~= nil then
-			if type(pendingIds) ~= "table" or type(grantIds) ~= "table" then
-				return malformed
-			end
+			if type(pendingIds) ~= "table" or type(grantIds) ~= "table" then return malformed end
 			local granted: { [unknown]: boolean } = {}
 			for _, id in grantIds do
 				granted[id] = true
 			end
 			for _, id in pendingIds do
-				if not granted[id] then
-					return malformed
-				end
+				if not granted[id] then return malformed end
 			end
 		end
 		if full then
 			local ids = row.pendingAssetIds or row.grantAssetIds
-			if type(ids) ~= "table" then
-				return malformed
-			end
+			if type(ids) ~= "table" then return malformed end
 			local ok, chunks = pcall(Request.chunks, ids, policy.chunkSize)
 			if
 				not ok
@@ -164,15 +146,11 @@ function Journal.problem(scope: Scope, roots: { string }, policy: Policy, host: 
 		local rooted: Scope = { root = root, source = scope.source, closure = scope.closure }
 		local prefix = root .. "/" .. scope.source .. "."
 		for _, path in host.list(root) do
-			if path:sub(1, #prefix) ~= prefix then
-				continue
-			end
+			if path:sub(1, #prefix) ~= prefix then continue end
 			local ahead = path:match "%.write%-ahead%.json$" ~= nil
 			if ahead or path:match "%.terminal%.json$" then
 				local problem = check(rooted, policy, host, path, ahead)
-				if problem then
-					return problem
-				end
+				if problem then return problem end
 			end
 		end
 	end

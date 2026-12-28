@@ -2,13 +2,7 @@
 
 local Types = require "./types"
 
-export type Need = {
-	id: string,
-	kind: string,
-	field: string?,
-	node: string?,
-	size: { number }?,
-}
+export type Need = { id: string, kind: string, field: string?, node: string?, size: { number }? }
 
 export type Style = {
 	version: string,
@@ -62,9 +56,7 @@ local function briefs(needs: { Need }, style: Style): Result
 				else { size[1], size[2], size[3] }
 		end
 		local user = need.node or need.field
-		if user and not table.find(held.usedBy, user) then
-			table.insert(held.usedBy, user)
-		end
+		if user and not table.find(held.usedBy, user) then table.insert(held.usedBy, user) end
 	end
 	table.sort(order)
 	local out: { Types.BriefDraft } = {}
@@ -72,9 +64,7 @@ local function briefs(needs: { Need }, style: Style): Result
 		local held = merged[id]
 		table.sort(held.usedBy)
 		local constraints: { [string]: unknown } = { usedBy = held.usedBy }
-		if held.size then
-			constraints.size = held.size
-		end
+		if held.size then constraints.size = held.size end
 		table.insert(out, {
 			id = `{id}.{style.version}`,
 			kind = held.kind,
@@ -100,9 +90,7 @@ local function lookup(
 	local out: { [string]: string } = {}
 	for _, entry in manifest.entries do
 		local value = address(entry)
-		if value ~= nil then
-			out[entry.semanticId] = value
-		end
+		if value ~= nil then out[entry.semanticId] = value end
 	end
 	return out
 end
@@ -117,12 +105,8 @@ local function catalog(
 	end
 	for _, entry in entries do
 		local id, address = entry.semanticId, entry.address
-		if not id:find "%S" then
-			error("Generate catalog requires a semantic ID", 2)
-		end
-		if not address:find "%S" then
-			error(`Generate catalog requires an address for {id}`, 2)
-		end
+		if not id:find "%S" then error("Generate catalog requires a semantic ID", 2) end
+		if not address:find "%S" then error(`Generate catalog requires an address for {id}`, 2) end
 		if out[id] ~= nil and out[id] ~= address then
 			error(`Generate catalog has conflicting addresses for {id}`, 2)
 		end
@@ -137,16 +121,12 @@ local function coverage(needs: { Need }, resolved: { [string]: string }): Covera
 	for _, need in needs do
 		if not wanted[need.id] then
 			wanted[need.id] = true
-			if resolved[need.id] == nil then
-				table.insert(missing, need.id)
-			end
+			if resolved[need.id] == nil then table.insert(missing, need.id) end
 		end
 	end
 	local unused: { string } = {}
 	for id in resolved do
-		if not wanted[id] then
-			table.insert(unused, id)
-		end
+		if not wanted[id] then table.insert(unused, id) end
 	end
 	table.sort(missing)
 	table.sort(unused)

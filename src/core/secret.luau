@@ -16,9 +16,7 @@ local SENSITIVE: { [string]: boolean } = {
 	token = true,
 }
 
-local function normalized(key: string): string
-	return string.lower((string.gsub(key, "[^%w]", "")))
-end
+local function normalized(key: string): string return string.lower((string.gsub(key, "[^%w]", ""))) end
 
 local function validate(value: unknown, label: string)
 	local visiting: { [unknown]: boolean } = {}
@@ -30,16 +28,12 @@ local function validate(value: unknown, label: string)
 			end
 			return
 		end
-		if current == nil or type(current) == "boolean" or type(current) == "string" then
-			return
-		end
+		if current == nil or type(current) == "boolean" or type(current) == "string" then return end
 		if type(current) ~= "table" then
 			error(("%s contains executable or host value at %s"):format(label, path), 3)
 		end
 		local object = current
-		if visiting[object] then
-			error(("%s contains a cycle at %s"):format(label, path), 3)
-		end
+		if visiting[object] then error(("%s contains a cycle at %s"):format(label, path), 3) end
 		visiting[object] = true
 		for key, child in object do
 			if type(key) == "string" and SENSITIVE[normalized(key)] then

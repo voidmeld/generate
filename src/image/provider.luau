@@ -87,42 +87,28 @@ local function failure(
 	return { ok = false, stage = stage, reason = reason, bytes = bytes }
 end
 
-local function text(value: unknown): boolean
-	return type(value) == "string" and value ~= ""
-end
+local function text(value: unknown): boolean return type(value) == "string" and value ~= "" end
 
-local function whole(value: unknown): boolean
-	return type(value) == "number" and value >= 1 and value % 1 == 0
-end
+local function whole(value: unknown): boolean return type(value) == "number" and value >= 1 and value % 1 == 0 end
 
 local function describe(config: Config, request: Request): (Parameters?, string?)
 	if not text(request.provider) or not text(request.model) then
 		return nil, "the request must name the provider and the model"
 	end
-	if not text(request.prompt) then
-		return nil, "the request carries no prompt"
-	end
+	if not text(request.prompt) then return nil, "the request carries no prompt" end
 	if not whole(request.width) or not whole(request.height) then
 		return nil, "the request size must be whole positive numbers"
 	end
-	if request.seed ~= nil and not text(request.seed) then
-		return nil, "the request seed must be a non-empty string"
-	end
+	if request.seed ~= nil and not text(request.seed) then return nil, "the request seed must be a non-empty string" end
 	local inputs: { InputRecord } = {}
 	local roles: { [string]: boolean } = {}
 	for index, input in request.inputs or {} do
-		if not text(input.role) or roles[input.role] then
-			return nil, ("input %d needs a unique role"):format(index)
-		end
-		if not text(input.bytes) then
-			return nil, ("input %q carries no bytes"):format(input.role)
-		end
+		if not text(input.role) or roles[input.role] then return nil, ("input %d needs a unique role"):format(index) end
+		if not text(input.bytes) then return nil, ("input %q carries no bytes"):format(input.role) end
 		roles[input.role] = true
 		table.insert(inputs, { role = input.role, sha256 = config.digest(input.bytes), byteCount = #input.bytes })
 	end
-	table.sort(inputs, function(left: InputRecord, right: InputRecord): boolean
-		return left.role < right.role
-	end)
+	table.sort(inputs, function(left: InputRecord, right: InputRecord): boolean return left.role < right.role end)
 	local parameters: { [string]: string } = {}
 	for key, value in request.parameters or {} do
 		if type(key) ~= "string" or type(value) ~= "string" then
@@ -168,19 +154,13 @@ local function run(config: Config, job: Job): Result
 		return failure("request", "the job must name the artifact id and the locator of its bytes")
 	end
 	local parameters, invalid = describe(config, job.request)
-	if parameters == nil then
-		return failure("request", invalid or "the request is invalid")
-	end
+	if parameters == nil then return failure("request", invalid or "the request is invalid") end
 	local clean, secret = pcall(Secret.validate, parameters, "the provider request")
-	if not clean then
-		return failure("request", tostring(secret))
-	end
+	if not clean then return failure("request", tostring(secret)) end
 	local fingerprint = Generate.fingerprint(parameters)
 
 	local called, reply = pcall(config.generate, copyRequest(job.request))
-	if not called then
-		return failure("provider", tostring(reply))
-	end
+	if not called then return failure("provider", tostring(reply)) end
 	if type(reply) ~= "table" or not text(reply.bytes) then
 		return failure("reply", "the provider returned no image bytes")
 	end
@@ -195,9 +175,7 @@ local function run(config: Config, job: Job): Result
 	if reply.provider ~= parameters.provider then
 		return failure("reply", "the reply names a different provider from the request", bytes)
 	end
-	if not text(reply.model) then
-		return failure("reply", "the reply names no model", bytes)
-	end
+	if not text(reply.model) then return failure("reply", "the reply names no model", bytes) end
 	if reply.seed ~= nil and not text(reply.seed) then
 		return failure("reply", "the reply seed must be a non-empty string", bytes)
 	end
@@ -206,9 +184,7 @@ local function run(config: Config, job: Job): Result
 	end
 
 	local measured = Measure.measure({ digest = config.digest, bounds = config.bounds }, bytes)
-	if not measured.ok then
-		return failure("measure", measured.diagnostic, bytes)
-	end
+	if not measured.ok then return failure("measure", measured.diagnostic, bytes) end
 	local measurement = measured.measurement
 	local artifact = Measure.artifact(
 		{ digest = config.digest, bounds = config.bounds },
@@ -243,9 +219,7 @@ local function run(config: Config, job: Job): Result
 		rights = job.rights,
 	}
 	local recorded, derivation = pcall(Generate.derivation, draft)
-	if not recorded then
-		return failure("record", tostring(derivation), bytes)
-	end
+	if not recorded then return failure("record", tostring(derivation), bytes) end
 	return {
 		ok = true,
 		bytes = bytes,
@@ -256,7 +230,4 @@ local function run(config: Config, job: Job): Result
 	}
 end
 
-return {
-	MEDIA_TYPE = MEDIA_TYPE,
-	run = run,
-}
+return { MEDIA_TYPE = MEDIA_TYPE, run = run }

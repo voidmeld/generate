@@ -52,14 +52,10 @@ local function adler32(data: buffer): number
 	return high * 65536 + low
 end
 
-local function isPng(bytes: string): boolean
-	return string.sub(bytes, 1, #SIGNATURE) == SIGNATURE
-end
+local function isPng(bytes: string): boolean return string.sub(bytes, 1, #SIGNATURE) == SIGNATURE end
 
 local function chunks(bytes: string): ({ Chunk }?, string)
-	if not isPng(bytes) then
-		return nil, "the file does not carry a PNG signature"
-	end
+	if not isPng(bytes) then return nil, "the file does not carry a PNG signature" end
 	local data = buffer.fromstring(bytes)
 	local size = #bytes
 	local found: { Chunk } = {}
@@ -74,21 +70,12 @@ local function chunks(bytes: string): ({ Chunk }?, string)
 		if crc32(data, offset + 4, length + 4) ~= bit32.byteswap(buffer.readu32(data, first + length)) then
 			return nil, ("chunk %s at byte %d does not match its checksum"):format(kind, offset)
 		end
-		if #found == 0 and kind ~= "IHDR" then
-			return nil, "the PNG does not open with an IHDR chunk"
-		end
+		if #found == 0 and kind ~= "IHDR" then return nil, "the PNG does not open with an IHDR chunk" end
 		table.insert(found, { kind = kind, first = first, length = length })
-		if kind == "IEND" then
-			return found, ""
-		end
+		if kind == "IEND" then return found, "" end
 		offset = first + length + 4
 	end
 	return nil, "the PNG stops before its IEND chunk"
 end
 
-return {
-	SIGNATURE = SIGNATURE,
-	crc32 = crc32,
-	adler32 = adler32,
-	chunks = chunks,
-}
+return { SIGNATURE = SIGNATURE, crc32 = crc32, adler32 = adler32, chunks = chunks }

@@ -30,9 +30,7 @@ local MAX_ASSET_ID_DIGITS = 20
 local MAX_SAFE_ASSET_ID = 9007199254740992
 local HEADER_NAMES: { string } = { "Accept", "Content-Type", "x-api-key" }
 
-local function validUniverseId(value: unknown): boolean
-	return type(value) == "number" and value > 0 and value % 1 == 0
-end
+local function validUniverseId(value: unknown): boolean return type(value) == "number" and value > 0 and value % 1 == 0 end
 
 local function validAssetId(value: unknown): boolean
 	if type(value) ~= "string" or #value > MAX_ASSET_ID_DIGITS or string.match(value, "^[1-9][0-9]*$") == nil then
@@ -48,9 +46,7 @@ local function boundedBody(value: string): string
 end
 
 local function orderedAssetIds(assetIds: unknown, level: number): { string }
-	if type(assetIds) ~= "table" then
-		error("Generate universe-use grant requires an array of asset ids", level)
-	end
+	if type(assetIds) ~= "table" then error("Generate universe-use grant requires an array of asset ids", level) end
 	local ordered: { string } = {}
 	local seen: { [string]: boolean } = {}
 	for index, assetId in assetIds do
@@ -60,9 +56,7 @@ local function orderedAssetIds(assetIds: unknown, level: number): { string }
 		if type(assetId) ~= "string" or not validAssetId(assetId) then
 			error("Generate universe-use grant requires positive numeric asset ids", level)
 		end
-		if seen[assetId] then
-			error("Generate universe-use grant refuses a duplicate asset id " .. assetId, level)
-		end
+		if seen[assetId] then error("Generate universe-use grant refuses a duplicate asset id " .. assetId, level) end
 		seen[assetId] = true
 		table.insert(ordered, assetId)
 	end
@@ -118,9 +112,7 @@ local function prepare(encode: Encode, universeId: number, assetIds: { string })
 end
 
 local function confirmedAssetIds(value: unknown): { string }?
-	if type(value) ~= "table" then
-		return nil
-	end
+	if type(value) ~= "table" then return nil end
 	local observed: { string } = {}
 	local seen: { [string]: boolean } = {}
 	local counted = 0
@@ -138,15 +130,11 @@ local function confirmedAssetIds(value: unknown): { string }?
 			return nil
 		end
 		local canonical = ("%.0f"):format(assetId)
-		if seen[canonical] then
-			return nil
-		end
+		if seen[canonical] then return nil end
 		seen[canonical] = true
 		table.insert(observed, canonical)
 	end
-	if counted ~= #value then
-		return nil
-	end
+	if counted ~= #value then return nil end
 	table.sort(observed)
 	return observed
 end
@@ -169,9 +157,7 @@ local function attempt(send: SendAuthorized, decode: Decode, prepared: Request):
 		body = prepared.body,
 	}
 	local sent, response = pcall(send, request)
-	if not sent then
-		return refusal(0, "the permission request did not resolve: " .. tostring(response), "")
-	end
+	if not sent then return refusal(0, "the permission request did not resolve: " .. tostring(response), "") end
 	if type(response) ~= "table" or type(response.status) ~= "number" then
 		return refusal(0, "the transport returned no response this adapter can read", "")
 	end

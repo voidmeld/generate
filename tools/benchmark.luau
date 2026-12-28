@@ -12,20 +12,14 @@ local spec = require "../bench/simple-path"
 local USAGE = "usage: lute run tools/benchmark.luau [--out file] | --compare baseline.json candidate.json"
 local RULE: Benchmark.CompareRule = { ratio = 1.25, floor = 20 }
 
-local function load(path: string): Benchmark.Stored
-	return Benchmark.decode(Lute.parse(fs.readFileToString(path)))
-end
+local function load(path: string): Benchmark.Stored return Benchmark.decode(Lute.parse(fs.readFileToString(path))) end
 
 local args = process.args
 if args[2] == "--compare" then
-	if args[3] == nil or args[4] == nil or args[5] ~= nil then
-		error(USAGE)
-	end
+	if args[3] == nil or args[4] == nil or args[5] ~= nil then error(USAGE) end
 	local report = Benchmark.compare(load(args[3]), load(args[4]), { rule = RULE })
 	print(Verify.format(report))
-	if report.failed > 0 or report.unsupported > 0 then
-		process.exit(1)
-	end
+	if report.failed > 0 or report.unsupported > 0 then process.exit(1) end
 	return
 end
 

@@ -2,10 +2,7 @@
 
 local text = require("./wire").text
 
-export type Files = {
-	read: (path: string) -> string,
-	exists: (path: string) -> boolean,
-}
+export type Files = { read: (path: string) -> string, exists: (path: string) -> boolean }
 
 export type Reference = {
 	committed_source_path: string?,
@@ -107,31 +104,21 @@ local DEFAULT_REQUIRED_REFERENCE_FIELDS: { string } = {
 	"disposition",
 }
 
-local DEFAULT_RECEIPT_FIELDS: { string } = {
-	"lineage_path",
-	"reviewer_verdict_receipt",
-	"image_readback_receipt",
-}
+local DEFAULT_RECEIPT_FIELDS: { string } = { "lineage_path", "reviewer_verdict_receipt", "image_readback_receipt" }
 
 local function hiddenPath(path: string): boolean
 	return string.sub(path, 1, 1) == "." or string.find(path, "/.", 1, true) ~= nil
 end
 
 local function nonEmptyStringList(value: unknown): boolean
-	if type(value) ~= "table" or #value == 0 then
-		return false
-	end
+	if type(value) ~= "table" or #value == 0 then return false end
 	for _, item in value do
-		if type(item) ~= "string" or item == "" then
-			return false
-		end
+		if type(item) ~= "string" or item == "" then return false end
 	end
 	return true
 end
 
-local function positiveId(value: unknown): number?
-	return if type(value) == "number" and value > 0 then value else nil
-end
+local function positiveId(value: unknown): number? return if type(value) == "number" and value > 0 then value else nil end
 
 local function validInput(input: Input): boolean
 	return type(input) == "table"
@@ -155,12 +142,8 @@ end
 
 local function fieldNames(fields: unknown): { [string]: string }
 	local names: { [string]: string } = table.clone(FIELDS)
-	if fields == nil then
-		return names
-	end
-	if type(fields) ~= "table" then
-		error("Generate asset audit fields must map a role to a manifest field name", 3)
-	end
+	if fields == nil then return names end
+	if type(fields) ~= "table" then error("Generate asset audit fields must map a role to a manifest field name", 3) end
 	for role, name in fields do
 		if type(role) ~= "string" or FIELDS[role] == nil or type(name) ~= "string" or name == "" then
 			error(("Generate asset audit fields names unknown role or empty field %q"):format(tostring(role)), 3)
@@ -224,16 +207,10 @@ local function violations(input: Input): { string }
 		local promptPath, prompt, promptDigest =
 			text(reference[F.promptPath]), text(reference[F.prompt]), reference[F.promptDigest]
 		for _, field in requiredFields do
-			if text(reference[field]) == nil then
-				referenceViolation(name, "missing " .. field)
-			end
+			if text(reference[field]) == nil then referenceViolation(name, "missing " .. field) end
 		end
-		if not imageId then
-			referenceViolation(name, "missing " .. F.imageAssetId)
-		end
-		if not nonEmptyStringList(reference[F.verdictIds]) then
-			referenceViolation(name, "missing " .. F.verdictIds)
-		end
+		if not imageId then referenceViolation(name, "missing " .. F.imageAssetId) end
+		if not nonEmptyStringList(reference[F.verdictIds]) then referenceViolation(name, "missing " .. F.verdictIds) end
 		for _, receiptField in receiptFields do
 			local receipt = text(reference[receiptField])
 			if receipt ~= nil then
@@ -270,9 +247,7 @@ local function violations(input: Input): { string }
 			end
 		end
 		if prompt ~= nil and type(promptDigest) == "string" then
-			if digest(prompt) ~= promptDigest then
-				referenceViolation(name, "inline prompt hash drift")
-			end
+			if digest(prompt) ~= promptDigest then referenceViolation(name, "inline prompt hash drift") end
 		end
 		if imageId then
 			local first = seenImageIds[imageId]
@@ -288,9 +263,7 @@ local function violations(input: Input): { string }
 		end
 		local eligible = false
 		for _, field in config.eligibilityFields do
-			if reference[field] == true then
-				eligible = true
-			end
+			if reference[field] == true then eligible = true end
 		end
 		if
 			eligible
@@ -329,9 +302,7 @@ local function violations(input: Input): { string }
 				modelViolation(name, "reference SHA/Image ID pair does not resolve to one reference image")
 			end
 		end
-		if text(model[F.modelPromptDigest]) == nil then
-			modelViolation(name, "missing " .. F.modelPromptDigest)
-		end
+		if text(model[F.modelPromptDigest]) == nil then modelViolation(name, "missing " .. F.modelPromptDigest) end
 		local comparison = text(model[F.comparisonReceipt])
 		if comparison == nil then
 			modelViolation(name, "missing " .. F.comparisonReceipt)
@@ -344,12 +315,8 @@ local function violations(input: Input): { string }
 			modelViolation(name, ("missing %s/%s"):format(F.modelUuid, F.modelAssetId))
 		else
 			local identities: { string } = {}
-			if uuid ~= nil then
-				table.insert(identities, uuid)
-			end
-			if durableId then
-				table.insert(identities, tostring(durableId))
-			end
+			if uuid ~= nil then table.insert(identities, uuid) end
+			if durableId then table.insert(identities, tostring(durableId)) end
 			for _, identity in identities do
 				local first = seenModels[identity]
 				if first ~= nil then
@@ -378,7 +345,4 @@ local function violations(input: Input): { string }
 	return found
 end
 
-return {
-	FIELDS = table.freeze(table.clone(FIELDS)),
-	referenceViolations = violations,
-}
+return { FIELDS = table.freeze(table.clone(FIELDS)), referenceViolations = violations }

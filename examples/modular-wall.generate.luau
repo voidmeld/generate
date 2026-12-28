@@ -5,10 +5,7 @@ local Generate = require "../src/core"
 local brief = Generate.brief {
 	id = "example.wall.straight.v1",
 	kind = "modular-mesh",
-	intent = {
-		role = "A reusable defensive wall module",
-		style = "weathered fieldstone",
-	},
+	intent = { role = "A reusable defensive wall module", style = "weathered fieldstone" },
 	constraints = {
 		triangleBudget = 6000,
 		collision = "simple",
@@ -23,14 +20,8 @@ local brief = Generate.brief {
 		blindness = "required",
 		independence = "required",
 	},
-	provenance = {
-		requireParentLineage = true,
-		requiredRightsFacts = { "source", "owner" },
-	},
-	delivery = {
-		semanticId = "example.wall.straight",
-		target = "example-host",
-	},
+	provenance = { requireParentLineage = true, requiredRightsFacts = { "source", "owner" } },
+	delivery = { semanticId = "example.wall.straight", target = "example-host" },
 }
 
 local plan = Generate.plan(brief, {
@@ -51,7 +42,4 @@ local plan = Generate.plan(brief, {
 print(plan.id)
 print(plan.fingerprint)
 
-return {
-	brief = brief,
-	plan = plan,
-}
+return { brief = brief, plan = plan }

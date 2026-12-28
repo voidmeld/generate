@@ -63,9 +63,7 @@ local function deliverable(
 end
 
 local function create(draft: ReceiptDraft): Receipt
-	if type(draft) ~= "table" then
-		error("Generate.receipt expects a draft", 2)
-	end
+	if type(draft) ~= "table" then error("Generate.receipt expects a draft", 2) end
 	local brief, plan = draft.brief, draft.plan
 	local briefFingerprint = Brief.fingerprint(brief)
 	if plan.briefId ~= brief.id or plan.briefFingerprint ~= briefFingerprint then
@@ -106,23 +104,17 @@ local function create(draft: ReceiptDraft): Receipt
 			derivationsById[derivation.artifactId] = derivation
 		end
 		cost += record.costMicros
-		if status == nil and record.status ~= "returned" then
-			status = STAGE_STATUS[record.status]
-		end
+		if status == nil and record.status ~= "returned" then status = STAGE_STATUS[record.status] end
 	end
 	local reviews: { Types.ResolvedReview } = {}
 	for _, packet in packets do
 		local submitted: { Types.ReviewDecision } = {}
 		for _, decision in decisions do
-			if decision.packetId == packet.id then
-				table.insert(submitted, decision)
-			end
+			if decision.packetId == packet.id then table.insert(submitted, decision) end
 		end
 		local review = Review.resolve(packet, brief.review, submitted)
 		table.insert(reviews, review)
-		if status == nil and review.disposition == "rejected" then
-			status = "rejected"
-		end
+		if status == nil and review.disposition == "rejected" then status = "rejected" end
 	end
 	if status == nil then
 		local delivered = 0
