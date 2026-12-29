@@ -3,9 +3,10 @@
 Generate follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
-## Unreleased
+## 0.22.0
 
-- Reduced the source, tests, examples and tools by sharing validators, types, fixtures and check commands. Existing callers need no changes.
+- Reduced the source, tests, examples and tools by sharing validators, types, fixtures and check commands (`27,592 -> 23,251` lines) and lowered `tools/bloat.policy` ceilings. Existing callers need no changes.
+- Updated development dependency to Verify 0.32.0.
 
 ## 0.21.2
 
