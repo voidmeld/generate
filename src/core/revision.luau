@@ -3,12 +3,9 @@
 local Canonical = require "./canonical"
 local Types = require "./types"
 local Validation = require "./validation"
-local nonempty = Validation.nonempty "revision"
+local fields = Validation.fields "revision"
+local nonempty, omittable, positiveInteger = fields.nonempty, fields.omittable, fields.positiveInteger
 local isSha256 = Validation.isSha256
-
-type ArtifactRef = Types.ArtifactRef
-type CandidateRevisionDraft = Types.CandidateRevisionDraft
-type ResolvedReview = Types.ResolvedReview
 
 local SCHEMA_VERSION = 1
 
@@ -34,37 +31,20 @@ export type RevisionLedger = {
 	fingerprint: string,
 }
 
-export type RollDraft = { producer: string, artifacts: { ArtifactRef }, supersede: boolean? }
+export type RollDraft = { producer: string, artifacts: { Types.ArtifactRef }, supersede: boolean? }
 
-local OUTCOMES: { [string]: boolean } = {
-	open = true,
-	approved = true,
-	rejected = true,
-	unresolved = true,
-	stale = true,
-}
-
-local APPROVED: RevisionOutcome = "approved"
-local REJECTED: RevisionOutcome = "rejected"
-local UNRESOLVED: RevisionOutcome = "unresolved"
-local STALE: RevisionOutcome = "stale"
+local OUTCOMES: { [string]: boolean } =
+	{ open = true, approved = true, rejected = true, unresolved = true, stale = true }
 
 local REVIEW_OUTCOMES: { [string]: RevisionOutcome } = {
-	approved = APPROVED,
-	rejected = REJECTED,
-	unresolved = UNRESOLVED,
-	incomplete = UNRESOLVED,
-	stale = STALE,
+	approved = "approved",
+	rejected = "rejected",
+	unresolved = "unresolved",
+	incomplete = "unresolved",
+	stale = "stale",
 }
 
-local function positiveInteger(value: unknown, label: string, level: number): number
-	if type(value) ~= "number" or value < 1 or value % 1 ~= 0 then
-		error("Generate revision " .. label .. " must be a positive integer", level)
-	end
-	return value
-end
-
-local function outcomeFor(review: ResolvedReview): RevisionOutcome
+local function outcomeFor(review: Types.ResolvedReview): RevisionOutcome
 	if type(review) ~= "table" then error("Generate.revisionOutcome expects a resolved review", 2) end
 	local mapped = REVIEW_OUTCOMES[review.disposition]
 	if mapped == nil then
@@ -73,15 +53,14 @@ local function outcomeFor(review: ResolvedReview): RevisionOutcome
 	return mapped
 end
 
-local function entryFor(review: ResolvedReview): RevisionEntryDraft
-	local draft: RevisionEntryDraft = {
+local function entryFor(review: Types.ResolvedReview): RevisionEntryDraft
+	return {
 		revision = positiveInteger(review.candidateRevision, "entry revision", 3),
 		producer = nonempty(review.producer, "entry producer", 3),
 		outcome = outcomeFor(review),
 		packetId = review.packetId,
 		candidateFingerprint = review.candidateFingerprint,
 	}
-	return draft
 end
 
 local function entry(draft: RevisionEntryDraft, ordinal: number): RevisionEntry
@@ -94,20 +73,17 @@ local function entry(draft: RevisionEntryDraft, ordinal: number): RevisionEntry
 			3
 		)
 	end
-	local value: RevisionEntry = {
+	return {
 		revision = positiveInteger(draft.revision, ("entry %d revision"):format(ordinal), 4),
 		producer = nonempty(draft.producer, ("entry %d producer"):format(ordinal), 4),
 		outcome = draft.outcome,
-		packetId = draft.packetId,
-		candidateFingerprint = draft.candidateFingerprint,
+		packetId = omittable(draft.packetId, ("entry %d packetId"):format(ordinal), 4),
+		candidateFingerprint = omittable(
+			draft.candidateFingerprint,
+			("entry %d candidateFingerprint"):format(ordinal),
+			4
+		),
 	}
-	if value.packetId ~= nil and value.packetId == "" then
-		error(("Generate revision entry %d packetId must be omitted or non-empty"):format(ordinal), 3)
-	end
-	if value.candidateFingerprint ~= nil and value.candidateFingerprint == "" then
-		error(("Generate revision entry %d candidateFingerprint must be omitted or non-empty"):format(ordinal), 3)
-	end
-	return value
 end
 
 local function ledger(candidateId: string, drafts: { RevisionEntryDraft }): RevisionLedger
@@ -144,21 +120,17 @@ local function ledger(candidateId: string, drafts: { RevisionEntryDraft }): Revi
 		end
 	end
 	local head = entries[#entries]
-	local settled = head.outcome == "approved"
-	local partial = {
+	return Canonical.sealed {
 		schemaVersion = SCHEMA_VERSION,
 		candidateId = id,
 		entries = entries,
 		head = head,
-		settled = settled,
+		settled = head.outcome == "approved",
 		nextRevision = if head.outcome == "open" then nil else head.revision + 1,
 	}
-	local result = table.clone(partial)
-	result.fingerprint = Canonical.fingerprint(partial)
-	return result
 end
 
-local function roll(current: RevisionLedger, draft: RollDraft): CandidateRevisionDraft
+local function roll(current: RevisionLedger, draft: RollDraft): Types.CandidateRevisionDraft
 	if type(current) ~= "table" or current.schemaVersion ~= SCHEMA_VERSION then
 		error("Generate.rollCandidate expects a revision ledger", 2)
 	end
@@ -184,7 +156,7 @@ local function roll(current: RevisionLedger, draft: RollDraft): CandidateRevisio
 			2
 		)
 	end
-	local artifacts: { ArtifactRef } = {}
+	local artifacts: { Types.ArtifactRef } = {}
 	local seen: { [string]: boolean } = {}
 	for index, reference in draft.artifacts do
 		if type(reference) ~= "table" then
@@ -198,10 +170,11 @@ local function roll(current: RevisionLedger, draft: RollDraft): CandidateRevisio
 		then
 			error(("Generate revision artifact %d requires a lowercase SHA-256 digest"):format(index), 2)
 		end
-		if seen[artifactId] then error(("Generate revision artifacts repeat %q"):format(artifactId), 2) end
-		seen[artifactId] = true
-		local artifact: ArtifactRef = { id = artifactId, digest = reference.digest, digestAlgorithm = "sha256" }
-		table.insert(artifacts, artifact)
+		Validation.once(seen, artifactId, "Generate revision artifacts repeat", 3)
+		table.insert(
+			artifacts,
+			{ id = artifactId, digest = reference.digest, digestAlgorithm = reference.digestAlgorithm }
+		)
 	end
 	if #artifacts == 0 then error("Generate revision roll must bind at least one candidate artifact digest", 2) end
 	return {

@@ -5,6 +5,8 @@ release may change a public contract.
 
 ## Unreleased
 
+- Reduced the source, tests, examples and tools by sharing validators, types, fixtures and check commands. Existing callers need no changes.
+
 ## 0.21.2
 
 - The repository gate now runs a `bloat` check, which limits file and directory sizes and refuses dated entries in timeless documents. Existing callers need no changes.

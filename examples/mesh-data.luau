@@ -22,10 +22,5 @@ assert(Mesh.data.emit(geometry.primitives) == source, "the same geometry gives t
 local refused = Mesh.glb.read("not a model", json.deserialize)
 assert(not refused.ok and refused.reason ~= "", "bytes that are not binary glTF are refused with a reason")
 
-print(
-	("mesh data example: %d triangles in %d primitives became %d bytes of Luau"):format(
-		reading.triangles,
-		#reading.primitives,
-		#source
-	)
-)
+local triangles, primitives = reading.triangles, #reading.primitives
+print(`mesh data example: {triangles} triangles in {primitives} primitives became {#source} bytes of Luau`)

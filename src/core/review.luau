@@ -4,21 +4,8 @@ local Canonical = require "./canonical"
 local Secret = require "./secret"
 local Types = require "./types"
 local Validation = require "./validation"
-local nonempty = Validation.nonempty "review"
-local isSha256 = Validation.isSha256
-
-type ArtifactRef = Types.ArtifactRef
-type CandidateRevision = Types.CandidateRevision
-type EvidenceRef = Types.EvidenceRef
-type ExcludedDecision = Types.ExcludedDecision
-type ReviewStaleness = Types.ReviewStaleness
-type ResolvedReview = Types.ResolvedReview
-type ReviewContract = Types.ReviewContract
-type ReviewDecision = Types.ReviewDecision
-type ReviewDecisionDraft = Types.ReviewDecisionDraft
-type ReviewPacket = Types.ReviewPacket
-type ReviewPacketDraft = Types.ReviewPacketDraft
-type RubricIdentity = Types.RubricIdentity
+local fields = Validation.fields "review"
+local nonempty, omittable = fields.nonempty, fields.omittable
 
 local SCHEMA_VERSION = 1
 
@@ -26,136 +13,98 @@ local CERTAINTY: { [string]: boolean } = { high = true, medium = true, low = tru
 local VERDICT: { [string]: boolean } = { approved = true, rejected = true, abstained = true }
 local CONTEXT: { [string]: boolean } = { independent = true, shared = true }
 
-local function rubric(identity: RubricIdentity, label: string, level: number): RubricIdentity
+local function rubric(identity: Types.RubricIdentity, label: string, level: number): Types.RubricIdentity
 	if type(identity) ~= "table" then
 		error("Generate review " .. label .. " must be a rubric identity table", level)
 	end
-	local value: RubricIdentity = {
+	return {
 		id = nonempty(identity.id, label .. ".id", level + 1),
 		fingerprint = nonempty(identity.fingerprint, label .. ".fingerprint", level + 1),
-		version = identity.version,
+		version = omittable(identity.version, label .. ".version", level + 1),
 	}
-	if value.version ~= nil and value.version == "" then
-		error("Generate review " .. label .. ".version must be omitted or non-empty", level)
-	end
-	return value
 end
 
-local function artifactRef(reference: ArtifactRef, label: string, level: number): ArtifactRef
+local function artifactRef(reference: Types.ArtifactRef, label: string, level: number): Types.ArtifactRef
 	if type(reference) ~= "table" then
 		error("Generate review " .. label .. " must be an artifact reference table", level)
 	end
 	local id = nonempty(reference.id, label .. ".id", level + 1)
-	if reference.digestAlgorithm ~= "sha256" or not isSha256(reference.digest or "") then
+	if reference.digestAlgorithm ~= "sha256" or not Validation.isSha256(reference.digest or "") then
 		error("Generate review " .. label .. " requires a lowercase SHA-256 digest", level)
 	end
 	return { id = id, digest = reference.digest, digestAlgorithm = "sha256" }
 end
 
-local function candidateFingerprint(candidate: {
-	candidateId: string,
-	revision: number,
-	producer: string,
-	artifacts: { ArtifactRef },
-}): string
-	return Canonical.fingerprint {
-		candidateId = candidate.candidateId,
-		revision = candidate.revision,
-		producer = candidate.producer,
-		artifacts = candidate.artifacts,
-	}
+local function texts(values: { string }, label: string): { string }
+	local result: { string } = {}
+	for index, value in values do
+		table.insert(result, nonempty(value, label:format(index), 4))
+	end
+	return result
 end
 
-local function evidenceFingerprint(evidence: { EvidenceRef }): string return Canonical.fingerprint(evidence) end
-
-local function packet(draft: ReviewPacketDraft, binding: Types.PacketBinding): ReviewPacket
+local function packet(draft: Types.ReviewPacketDraft, binding: Types.PacketBinding): Types.ReviewPacket
 	if type(draft) ~= "table" or type(binding) ~= "table" then
 		error("Generate.reviewPacket expects a draft and its plan binding", 2)
 	end
 	local candidateDraft = draft.candidate
 	if type(candidateDraft) ~= "table" then error("Generate review packet requires an exact candidate revision", 2) end
-	if type(candidateDraft.revision) ~= "number" or candidateDraft.revision < 1 or candidateDraft.revision % 1 ~= 0 then
-		error("Generate review packet candidate revision must be a positive integer", 2)
-	end
-	local artifacts: { ArtifactRef } = {}
+	fields.positiveInteger(candidateDraft.revision, "packet candidate revision", 3)
+	local artifacts: { Types.ArtifactRef } = {}
 	local seenArtifact: { [string]: boolean } = {}
 	for index, reference in candidateDraft.artifacts do
 		local value = artifactRef(reference, ("packet candidate artifact %d"):format(index), 3)
-		if seenArtifact[value.id] then
-			error(("Generate review packet repeats candidate artifact %q"):format(value.id), 2)
-		end
-		seenArtifact[value.id] = true
+		Validation.once(seenArtifact, value.id, "Generate review packet repeats candidate artifact", 3)
 		table.insert(artifacts, value)
 	end
 	if #artifacts == 0 then error("Generate review packet must bind at least one candidate artifact digest", 2) end
-	local evidence: { EvidenceRef } = {}
+	local evidence: { Types.EvidenceRef } = {}
 	local seenEvidence: { [string]: boolean } = {}
 	for index, reference in draft.evidence do
-		local base = artifactRef(reference, ("packet evidence %d"):format(index), 3)
-		local view = nonempty(reference.view, ("packet evidence %d view"):format(index), 3)
-		local role = nonempty(reference.role, ("packet evidence %d role"):format(index), 3)
-		if seenEvidence[base.id] then
-			error(("Generate review packet repeats evidence artifact %q"):format(base.id), 2)
-		end
-		seenEvidence[base.id] = true
-		local entry: EvidenceRef = {
-			id = base.id,
-			digest = base.digest,
-			digestAlgorithm = "sha256",
-			view = view,
-			role = role,
-		}
+		local label = ("packet evidence %d"):format(index)
+		local base = artifactRef(reference, label, 3)
+		local view = nonempty(reference.view, label .. " view")
+		local role = nonempty(reference.role, label .. " role")
+		Validation.once(seenEvidence, base.id, "Generate review packet repeats evidence artifact", 3)
+		local entry: Types.EvidenceRef =
+			{ id = base.id, digest = base.digest, digestAlgorithm = "sha256", view = view, role = role }
 		table.insert(evidence, entry)
 	end
 	if #evidence == 0 then error("Generate review packet must bind at least one evidence artifact digest", 2) end
 	local views: { string } = {}
 	local seenView: { [string]: boolean } = {}
 	for index, view in draft.requestedViews do
-		local value = nonempty(view, ("packet requestedViews %d"):format(index), 3)
-		if seenView[value] then error(("Generate review packet repeats requested view %q"):format(value), 2) end
-		seenView[value] = true
-		table.insert(views, value)
+		nonempty(view, ("packet requestedViews %d"):format(index))
+		Validation.once(seenView, view, "Generate review packet repeats requested view", 3)
+		table.insert(views, view)
 	end
 	if #views == 0 then error("Generate review packet must name the requested canonical views", 2) end
-	local environment: Types.StringMap = draft.captureEnvironment or {}
-	local capture = table.clone(environment)
+	local capture = table.clone(draft.captureEnvironment or {})
 	Secret.validate(capture, "Generate review packet captureEnvironment")
 	if next(capture) == nil then error("Generate review packet must record the capture environment it bound", 2) end
-	local candidate: CandidateRevision = {
-		candidateId = nonempty(candidateDraft.candidateId, "packet candidate candidateId", 3),
+	local candidate: Types.CandidateRevision = Canonical.sealed {
+		candidateId = nonempty(candidateDraft.candidateId, "packet candidate candidateId"),
 		revision = candidateDraft.revision,
-		producer = nonempty(candidateDraft.producer, "packet candidate producer", 3),
+		producer = nonempty(candidateDraft.producer, "packet candidate producer"),
 		artifacts = artifacts,
-		fingerprint = "",
 	}
-	candidate.fingerprint = candidateFingerprint(candidate)
-	local partial = {
+	return Canonical.sealed {
 		schemaVersion = SCHEMA_VERSION,
-		id = nonempty(draft.id, "packet id", 3),
-		briefId = nonempty(binding.briefId, "packet binding briefId", 3),
-		briefFingerprint = nonempty(binding.briefFingerprint, "packet binding briefFingerprint", 3),
-		planFingerprint = nonempty(binding.planFingerprint, "packet binding planFingerprint", 3),
-		stageId = nonempty(binding.stageId, "packet binding stageId", 3),
+		id = nonempty(draft.id, "packet id"),
+		briefId = nonempty(binding.briefId, "packet binding briefId"),
+		briefFingerprint = nonempty(binding.briefFingerprint, "packet binding briefFingerprint"),
+		planFingerprint = nonempty(binding.planFingerprint, "packet binding planFingerprint"),
+		stageId = nonempty(binding.stageId, "packet binding stageId"),
 		candidate = candidate,
 		evidence = evidence,
-		evidenceFingerprint = evidenceFingerprint(evidence),
+		evidenceFingerprint = Canonical.fingerprint(evidence),
 		rubric = rubric(draft.rubric, "packet rubric", 3),
 		requestedViews = views,
 		captureEnvironment = capture,
 	}
-	local result = table.clone(partial)
-	result.fingerprint = Canonical.fingerprint(partial)
-	return result
 end
 
-local function optionalFamily(value: string?, name: string): string?
-	if value ~= nil and value == "" then
-		error(("Generate review decision %s must be omitted or non-empty"):format(name), 3)
-	end
-	return value
-end
-
-local function decision(draft: ReviewDecisionDraft): ReviewDecision
+local function decision(draft: Types.ReviewDecisionDraft): Types.ReviewDecision
 	if type(draft) ~= "table" then error("Generate.reviewDecision expects a table", 2) end
 	if not CERTAINTY[draft.certainty] then
 		error("Generate review decision certainty must be high, medium, or low", 2)
@@ -167,35 +116,25 @@ local function decision(draft: ReviewDecisionDraft): ReviewDecision
 	if type(draft.blind) ~= "boolean" then
 		error("Generate review decision must state whether the reviewer was blind", 2)
 	end
-	local reasons: { string } = {}
-	for index, reason in draft.reasons do
-		table.insert(reasons, nonempty(reason, ("decision reason %d"):format(index), 3))
-	end
+	local reasons = texts(draft.reasons, "decision reason %d")
 	if draft.verdict ~= "approved" and #reasons == 0 then
 		error("Generate review decision must give at least one reason when it does not approve", 2)
 	end
-	local modelFamily = optionalFamily(draft.modelFamily, "modelFamily")
-	local providerFamily = optionalFamily(draft.providerFamily, "providerFamily")
+	local modelFamily = omittable(draft.modelFamily, "decision modelFamily", 3)
+	local providerFamily = omittable(draft.providerFamily, "decision providerFamily", 3)
 	if draft.score ~= nil and (type(draft.score) ~= "number" or draft.score < 0 or draft.score > 10) then
 		error("Generate review decision score must be omitted or a number between 0 and 10", 2)
 	end
-	local refusals: { string }? = nil
-	if draft.refusals ~= nil then
-		local values: { string } = {}
-		for index, value in draft.refusals do
-			table.insert(values, nonempty(value, ("decision refusal %d"):format(index), 3))
-		end
-		refusals = values
-	end
-	local partial = {
+	local refusals = if draft.refusals ~= nil then texts(draft.refusals, "decision refusal %d") else nil
+	return Canonical.sealed {
 		schemaVersion = SCHEMA_VERSION,
-		packetId = nonempty(draft.packetId, "decision packetId", 3),
-		packetFingerprint = nonempty(draft.packetFingerprint, "decision packetFingerprint", 3),
-		candidateFingerprint = nonempty(draft.candidateFingerprint, "decision candidateFingerprint", 3),
-		evidenceFingerprint = nonempty(draft.evidenceFingerprint, "decision evidenceFingerprint", 3),
+		packetId = nonempty(draft.packetId, "decision packetId"),
+		packetFingerprint = nonempty(draft.packetFingerprint, "decision packetFingerprint"),
+		candidateFingerprint = nonempty(draft.candidateFingerprint, "decision candidateFingerprint"),
+		evidenceFingerprint = nonempty(draft.evidenceFingerprint, "decision evidenceFingerprint"),
 		rubric = rubric(draft.rubric, "decision rubric", 3),
-		actor = nonempty(draft.actor, "decision actor", 3),
-		role = nonempty(draft.role, "decision role", 3),
+		actor = nonempty(draft.actor, "decision actor"),
+		role = nonempty(draft.role, "decision role"),
 		context = draft.context,
 		blind = draft.blind,
 		modelFamily = modelFamily,
@@ -206,117 +145,85 @@ local function decision(draft: ReviewDecisionDraft): ReviewDecision
 		score = draft.score,
 		refusals = refusals,
 	}
-	local result = table.clone(partial)
-	result.fingerprint = Canonical.fingerprint(partial)
-	return result
-end
-
-local function exclusion(value: ReviewDecision, reason: Types.ExclusionReason, detail: string): ExcludedDecision
-	return { packetId = value.packetId, actor = value.actor, reason = reason, detail = detail }
 end
 
 local function ineligibility(
-	value: ReviewDecision,
-	target: ReviewPacket,
-	contract: ReviewContract,
+	value: Types.ReviewDecision,
+	target: Types.ReviewPacket,
+	contract: Types.ReviewContract,
 	seenActor: { [string]: boolean }
-): ExcludedDecision?
+): (Types.ExclusionReason?, string)
 	if value.packetId ~= target.id then
-		return exclusion(
-			value,
-			"unknown-packet",
-			("decision names packet %q, review resolves %q"):format(value.packetId, target.id)
-		)
+		local detail = ("decision names packet %q, review resolves %q"):format(value.packetId, target.id)
+		return "unknown-packet", detail
 	end
-	if value.rubric.fingerprint ~= target.rubric.fingerprint or value.rubric.id ~= target.rubric.id then
-		return exclusion(
-			value,
-			"rubric-drift",
+	local judged, bound = value.rubric, target.rubric
+	if judged.fingerprint ~= bound.fingerprint or judged.id ~= bound.id then
+		return "rubric-drift",
 			("reviewer judged rubric %q/%s, packet bound %q/%s"):format(
-				value.rubric.id,
-				value.rubric.fingerprint,
-				target.rubric.id,
-				target.rubric.fingerprint
+				judged.id,
+				judged.fingerprint,
+				bound.id,
+				bound.fingerprint
 			)
-		)
 	end
 	if value.evidenceFingerprint ~= target.evidenceFingerprint then
-		return exclusion(
-			value,
-			"evidence-drift",
-			"reviewer judged evidence that is not the evidence bound by this packet"
-		)
+		return "evidence-drift", "reviewer judged evidence that is not the evidence bound by this packet"
 	end
 	if value.candidateFingerprint ~= target.candidate.fingerprint then
-		return exclusion(
-			value,
-			"candidate-drift",
-			"reviewer judged a candidate revision other than the one this packet binds"
-		)
+		return "candidate-drift", "reviewer judged a candidate revision other than the one this packet binds"
 	end
 	if value.packetFingerprint ~= target.fingerprint then
-		return exclusion(value, "packet-drift", "decision does not bind this exact review packet")
+		return "packet-drift", "decision does not bind this exact review packet"
 	end
-	if contract.independence == "required" and value.actor == target.candidate.producer then
-		return exclusion(
-			value,
-			"producer-self-review",
-			("actor %q produced the candidate it reviewed"):format(value.actor)
-		)
+	local actor, independent = value.actor, contract.independence == "required"
+	if independent and actor == target.candidate.producer then
+		return "producer-self-review", ("actor %q produced the candidate it reviewed"):format(actor)
 	end
-	if seenActor[value.actor] then
-		return exclusion(
-			value,
-			"duplicate-actor",
-			("actor %q already submitted a decision for this packet"):format(value.actor)
-		)
+	if seenActor[actor] then
+		return "duplicate-actor", ("actor %q already submitted a decision for this packet"):format(actor)
 	end
 	if contract.blindness == "required" and not value.blind then
-		return exclusion(
-			value,
-			"blindness-required",
-			("reviewer %q reported without blindness the contract requires"):format(value.actor)
-		)
+		return "blindness-required", ("reviewer %q reported without blindness the contract requires"):format(actor)
 	end
-	if contract.independence == "required" and value.context ~= "independent" then
-		return exclusion(
-			value,
-			"independence-required",
-			("reviewer %q reported from a shared review context"):format(value.actor)
-		)
+	if independent and value.context ~= "independent" then
+		return "independence-required", ("reviewer %q reported from a shared review context"):format(actor)
 	end
-	return nil
+	return nil, ""
 end
 
 local function resolve(
-	target: ReviewPacket,
-	contract: ReviewContract,
-	decisions: { ReviewDecision },
-	staleness: ReviewStaleness?
-): ResolvedReview
+	target: Types.ReviewPacket,
+	contract: Types.ReviewContract,
+	decisions: { Types.ReviewDecision },
+	staleness: Types.ReviewStaleness?
+): Types.ResolvedReview
 	if type(target) ~= "table" or type(contract) ~= "table" then
 		error("Generate.resolveReview expects a review packet and its review contract", 2)
 	end
 	if contract.independence ~= "required" and contract.independence ~= "optional" then
 		error("Generate.resolveReview requires a declared independence", 2)
 	end
-	local stale: ReviewStaleness = staleness or { stale = false, reason = nil }
-	local counted: { ReviewDecision } = {}
-	local excluded: { ExcludedDecision } = {}
+	local stale: Types.ReviewStaleness = staleness or { stale = false }
+	local counted: { Types.ReviewDecision } = {}
+	local excluded: { Types.ExcludedDecision } = {}
 	local seenActor: { [string]: boolean } = {}
 	local submitted = 0
 	for _, value in decisions do
 		if value.packetId == target.id then
 			submitted += 1
 		end
-		local excludedDecision = ineligibility(value, target, contract, seenActor)
-		if excludedDecision ~= nil then
-			table.insert(excluded, excludedDecision)
-			continue
+		local reason, detail = ineligibility(value, target, contract, seenActor)
+		if reason ~= nil then
+			local exclusion: Types.ExcludedDecision =
+				{ packetId = value.packetId, actor = value.actor, reason = reason, detail = detail }
+			table.insert(excluded, exclusion)
+		else
+			seenActor[value.actor] = true
+			table.insert(counted, value)
 		end
-		seenActor[value.actor] = true
-		table.insert(counted, value)
 	end
+	local verdict = if #counted > 0 then counted[1].verdict else nil
 	local disposition: Types.ReviewDisposition
 	local reasons: { string }
 	if stale.stale then
@@ -328,18 +235,15 @@ local function resolve(
 	elseif submitted ~= 1 then
 		disposition = "unresolved"
 		reasons = { "review requires exactly one submitted decision from an eligible reviewer" }
-	elseif counted[1].verdict == "rejected" then
-		disposition = "rejected"
-		reasons = Canonical.sortedStrings(counted[1].reasons)
-	elseif counted[1].verdict == "approved" then
-		disposition = "approved"
+	elseif verdict == "approved" or verdict == "rejected" then
+		disposition = verdict
 		reasons = Canonical.sortedStrings(counted[1].reasons)
 	else
 		disposition = "unresolved"
 		reasons = { "the reviewer abstained" }
 	end
 
-	local partial = {
+	return Canonical.sealed {
 		schemaVersion = SCHEMA_VERSION,
 		id = target.id .. "/review",
 		packetId = target.id,
@@ -357,16 +261,20 @@ local function resolve(
 		resolution = ("submitted=%d eligible=%d excluded=%d"):format(submitted, #counted, #excluded),
 		reasons = reasons,
 	}
-	local result = table.clone(partial)
-	result.fingerprint = Canonical.fingerprint(partial)
-	return result
 end
 
-local function binds(review: ResolvedReview, artifactId: string, digest: string): boolean
+local function binds(review: Types.ResolvedReview, artifactId: string, digest: string): boolean
 	for _, reference in review.candidateArtifacts do
 		if reference.id == artifactId and reference.digest == digest then return true end
 	end
 	return false
 end
 
-return { packet = packet, decision = decision, resolve = resolve, binds = binds }
+local function approval(reviews: { Types.ResolvedReview }, artifact: Types.Artifact): Types.ResolvedReview?
+	for _, review in reviews do
+		if review.disposition == "approved" and binds(review, artifact.id, artifact.digest) then return review end
+	end
+	return nil
+end
+
+return { packet = packet, decision = decision, resolve = resolve, binds = binds, approval = approval }

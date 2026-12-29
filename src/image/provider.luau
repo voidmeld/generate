@@ -68,22 +68,15 @@ export type Success = {
 	derivation: Generate.Derivation,
 }
 
-export type Failure = {
-	ok: false,
-	stage: "request" | "provider" | "reply" | "measure" | "record",
-	reason: string,
-	bytes: string?,
-}
+type Stage = "request" | "provider" | "reply" | "measure" | "record"
+
+export type Failure = { ok: false, stage: Stage, reason: string, bytes: string? }
 
 export type Result = Success | Failure
 
 local MEDIA_TYPE = Measure.MEDIA_TYPE
 
-local function failure(
-	stage: "request" | "provider" | "reply" | "measure" | "record",
-	reason: string,
-	bytes: string?
-): Result
+local function failure(stage: Stage, reason: string, bytes: string?): Result
 	return { ok = false, stage = stage, reason = reason, bytes = bytes }
 end
 
@@ -165,34 +158,22 @@ local function run(config: Config, job: Job): Result
 		return failure("reply", "the provider returned no image bytes")
 	end
 	local bytes = reply.bytes
+	local function refuse(reason: string): Result return failure("reply", reason, bytes) end
 	if reply.mediaType ~= MEDIA_TYPE then
-		return failure(
-			"reply",
-			("the provider returned %s; measurement needs %s"):format(tostring(reply.mediaType), MEDIA_TYPE),
-			bytes
-		)
+		return refuse(`the provider returned {reply.mediaType}; measurement needs {MEDIA_TYPE}`)
 	end
 	if reply.provider ~= parameters.provider then
-		return failure("reply", "the reply names a different provider from the request", bytes)
+		return refuse "the reply names a different provider from the request"
 	end
-	if not text(reply.model) then return failure("reply", "the reply names no model", bytes) end
-	if reply.seed ~= nil and not text(reply.seed) then
-		return failure("reply", "the reply seed must be a non-empty string", bytes)
-	end
+	if not text(reply.model) then return refuse "the reply names no model" end
+	if reply.seed ~= nil and not text(reply.seed) then return refuse "the reply seed must be a non-empty string" end
 	if reply.costMicros ~= nil and (type(reply.costMicros) ~= "number" or reply.costMicros < 0) then
-		return failure("reply", "the reply cost must be a non-negative number", bytes)
+		return refuse "the reply cost must be a non-negative number"
 	end
 
-	local measured = Measure.measure({ digest = config.digest, bounds = config.bounds }, bytes)
+	local measured = Measure.measure(config, bytes)
 	if not measured.ok then return failure("measure", measured.diagnostic, bytes) end
 	local measurement = measured.measurement
-	local artifact = Measure.artifact(
-		{ digest = config.digest, bounds = config.bounds },
-		job.artifactId,
-		job.locator,
-		measurement,
-		job.semanticId
-	)
 	local inputDigests: { string } = {}
 	for _, input in parameters.inputs do
 		table.insert(inputDigests, input.sha256)
@@ -225,7 +206,7 @@ local function run(config: Config, job: Job): Result
 		bytes = bytes,
 		parameters = parameters,
 		measurement = measurement,
-		artifact = artifact,
+		artifact = Measure.artifact(config, job.artifactId, job.locator, measurement, job.semanticId),
 		derivation = derivation,
 	}
 end

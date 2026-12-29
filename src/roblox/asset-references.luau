@@ -1,4 +1,5 @@
 --!strict
+local Wire = require "./wire"
 
 export type ReferenceKind = "uri" | "field" | "call" | "semantic" | "instance"
 export type Reference = {
@@ -9,19 +10,16 @@ export type Reference = {
 	semanticId: string?,
 	text: string,
 }
-export type Rules = { field: ((name: string) -> boolean)?, call: ((name: string) -> boolean)? }
+export type Rules = { field: Named?, call: Named? }
 
 type Syntax = "luau" | "data" | "plain" | "prose"
 type Span = { first: number, last: number }
-type Found = {
-	at: number,
-	pass: number,
-	kind: "uri" | "field" | "call" | "semantic" | "computed",
-	raw: string,
-	text: string,
-}
+type Found = { at: number, pass: number, kind: ReferenceKind?, raw: string, text: string }
+type Add = (at: number, pass: number, kind: ReferenceKind?, raw: string?, text: string?) -> ()
+type Take = (raw: string) -> ()
+type Named = (name: string) -> boolean
+type Cell = { at: number, value: string, quoted: boolean }
 
-local MAX_SAFE_ID = 9007199254740992
 local SYNTAX: { [string]: Syntax } = {
 	luau = "luau",
 	lua = "luau",
@@ -38,48 +36,43 @@ local SYNTAX: { [string]: Syntax } = {
 }
 local MARKUP: { [string]: boolean } = { rbxmx = true, rbxlx = true }
 local DELIMITERS: { [string]: { string } } = { csv = { ",", ";", "\t", "|" }, tsv = { "\t", ",", ";", "|" } }
-local ASSET_PREFIX = "rbxassetid://"
-local THUMBNAIL_PREFIX = "rbxthumb:" .. "//"
-local PROVENANCE = "SourceAssetId"
-local CDATA = "<![CDATA["
-local QUERY = "^[^\"'`%s<>\\]*"
-local CALL_SUFFIXES: { string } = { "Asset", "AssetAsync", "AssetId" }
-local ID_SUFFIXES: { string } =
-	{ "assetid", "meshid", "textureid", "animationid", "soundid", "imageid", "modelid", "cageid" }
-local ID_STEMS: { string } = { "asset", "mesh", "texture", "animation", "sound", "image", "model", "cage" }
-local ID_FIELD = "^i_*d_*s?_*%d*()[\"']?%s*%]?%s*[%.%+]*()[=:]"
-local ANY_FIELD = "()[%w_]()[\"']?%s*%]?%s*[%.%+]*()[=:]"
-local NOTHING: { [string]: boolean } =
-	{ [""] = true, ["nil"] = true, ["null"] = true, ["none"] = true, ["~"] = true, ["true"] = true, ["false"] = true }
-local HANGING: { [string]: boolean } =
-	{ ["or"] = true, ["and"] = true, ["if"] = true, ["then"] = true, ["else"] = true, ["elseif"] = true }
+local ASSET_PREFIX, THUMB_PREFIX, PROVENANCE, CDATA = "rbxassetid://", "rbxthumb:" .. "//", "SourceAssetId", "<![CDATA["
+local ADDRESSES = {
+	{ pattern = ASSET_PREFIX, label = ASSET_PREFIX },
+	{ pattern = "asset/?%?", label = "asset?id=" },
+	{ pattern = THUMB_PREFIX, label = "thumbnail type=asset id=" },
+}
+local CALL_SUFFIXES = { "Asset", "AssetAsync", "AssetId" }
+local ID_STEMS = { "asset", "mesh", "texture", "animation", "sound", "image", "model", "cage" }
+local NOTHING = Wire.wordSet "nil null none ~ true false"
+NOTHING[""] = true
+local HANGING = Wire.wordSet "or and if then else elseif"
 local ENTITIES: { [string]: string } = { quot = '"', apos = "'", lt = "<", gt = ">", amp = "&" }
-local OPERATOR = "^%s*[%+%-%*/%%%^%.<>~]"
 
-local function extensionOf(path: string): string return string.lower(string.match(path, "%.([%w]+)$") or "") end
-
-local function syntaxOf(path: string): Syntax? return SYNTAX[extensionOf(path)] end
+local function extOf(path: string): string return (path:match "%.([%w]+)$" or ""):lower() end
+local function syntaxOf(path: string): Syntax? return SYNTAX[extOf(path)] end
+local function trim(v: string): string return v:match "^%s*(.-)%s*$" or "" end
 
 local function classify(raw: string): (string?, boolean)
-	local unpadded = string.gsub(string.gsub(raw, "_", ""), "^0+", "")
-	if string.match(raw, "^[%d_]+$") == nil or unpadded == "" then return nil, false end
+	local unpadded = (raw:gsub("_", "")):gsub("^0+", "")
+	if not raw:match "^[%d_]+$" or unpadded == "" then return nil, false end
 	local value = tonumber(unpadded)
-	if #unpadded > 16 or value == nil or value >= MAX_SAFE_ID then return nil, true end
-	return string.format("%.0f", value), false
+	if #unpadded > 16 or value == nil or value >= Wire.MAX_SAFE_ID then return nil, true end
+	return ("%.0f"):format(value), false
 end
 
 local function assetCall(name: string): boolean
-	for _, suffix in CALL_SUFFIXES do
-		if string.sub(name, -#suffix) == suffix then return true end
+	for _, s in CALL_SUFFIXES do
+		if name:sub(-#s) == s then return true end
 	end
 	return false
 end
 
 local function contentField(name: string): boolean
-	local lower = string.gsub(string.lower(name), "[^%w]", "")
-	lower = string.gsub(string.gsub(lower, "%d+$", ""), "ids$", "id")
-	for _, suffix in ID_SUFFIXES do
-		if string.sub(lower, -#suffix) == suffix then return true end
+	local l = ((name:lower():gsub("[^%w]", "")):gsub("%d+$", "")):gsub("ids$", "id")
+	for _, stem in ID_STEMS do
+		local s = stem .. "id"
+		if l:sub(-#s) == s then return true end
 	end
 	return false
 end
@@ -87,23 +80,17 @@ end
 local function property(name: string): boolean return name ~= PROVENANCE and contentField(name) end
 
 local function fieldNames(lower: string, any: boolean): () -> (number?, number?)
-	local from = 1
-	local joined, split = 0, 0
+	if any then return lower:gmatch "[%w_]()[\"']?%s*%]?%s*[%.%+]*()[=:]" end
+	local from, joined, split = 1, 0, 0
 	return function(): (number?, number?)
-		while any do
-			local first, _, _, after, separator = string.find(lower, ANY_FIELD, from)
-			if first == nil or type(after) ~= "number" or type(separator) ~= "number" then return nil, nil end
-			from = after
-			return after, separator
-		end
 		while true do
-			if joined < from then joined = string.find(lower, "id", from, true) or math.huge end
-			if split < from then split = string.find(lower, "i_", from, true) or math.huge end
+			if joined < from then joined = lower:find("id", from, true) or math.huge end
+			if split < from then split = lower:find("i_", from, true) or math.huge end
 			local at = math.min(joined, split)
 			if at == math.huge then return nil, nil end
 			from = at + 1
-			local after, separator = string.match(lower, ID_FIELD, at)
-			if type(after) == "number" and type(separator) == "number" then return after, separator end
+			local after, sep = lower:match("^i_*d_*s?_*%d*()[\"']?%s*%]?%s*[%.%+]*()[=:]", at)
+			if type(after) == "number" and type(sep) == "number" then return after, sep end
 		end
 	end
 end
@@ -111,93 +98,78 @@ end
 local function holdsAssetText(lower: string, rules: Rules?): boolean
 	if rules ~= nil and (rules.field ~= nil or rules.call ~= nil) then return true end
 	for _, stem in ID_STEMS do
-		if string.find(lower, stem, 1, true) ~= nil then return true end
+		if lower:find(stem, 1, true) then return true end
 	end
 	return false
 end
 
-local function trim(value: string): string return string.match(value, "^%s*(.-)%s*$") or "" end
-
-local function quoted(source: string, index: number, quote: string): number
-	local stop = "[\\\n" .. quote .. "]"
-	local cursor = index + 1
+local function quoted(src: string, index: number, quote: string): number
+	local stop, cur = "[\\\n" .. quote .. "]", index + 1
 	while true do
-		local at = string.find(source, stop, cursor)
-		if at == nil then return #source end
-		if string.sub(source, at, at) ~= "\\" then return at end
-		local escaped = string.match(source, "^z%s*()", at + 1) or string.match(source, "^\r\n()", at + 1)
-		cursor = if type(escaped) == "number" then escaped else at + 2
+		local at = src:find(stop, cur)
+		if at == nil then return #src end
+		if src:sub(at, at) ~= "\\" then return at end
+		local esc = src:match("^z%s*()", at + 1) or src:match("^\r\n()", at + 1)
+		cur = if type(esc) == "number" then esc else at + 2
 	end
 end
 
-local function spans(source: string): ({ Span }, { Span })
-	local comments: { Span } = {}
-	local literals: { Span } = {}
-	local size = #source
-	local code: (index: number, nested: boolean) -> number
+local function closing(src: string, first: number, close: string): (number, number, number)
+	local stop, last = src:find(close, first, true)
+	return first, stop or #src + 1, last or #src
+end
 
-	local function closeLong(from: number, level: number): number
-		local _, finish = string.find(source, "]" .. string.rep("=", level) .. "]", from, true)
-		return finish or size
+local function longBracket(src: string, at: number): (number?, number, number)
+	local level = src:match("^%[(=*)%[", at)
+	if level == nil then return nil, at, at end
+	return closing(src, at + 2 + #level, "]" .. level .. "]")
+end
+
+local function spans(src: string): ({ Span }, { Span })
+	local comments: { Span }, literals: { Span }, size = {}, {}, #src
+	local code: (number, boolean) -> number
+	local function mark(target: { Span }, first: number, last: number): number
+		table.insert(target, { first = first, last = last })
+		return last + 1
 	end
-	local function interpolated(index: number): number
-		local first, cursor = index, index + 1
+	local function interpolated(first: number): number
+		local cur = first + 1
 		while true do
-			local at = string.find(source, "[\\`{]", cursor)
-			if at == nil then
-				table.insert(literals, { first = first, last = size })
-				return size
+			local at = src:find("[\\`{]", cur) or size + 1
+			local ch = src:sub(at, at)
+			if ch == "\\" then
+				local _, escaped = src:find("^\\u{%x*}", at)
+				cur = (escaped or at + 1) + 1
+				continue
 			end
-			local character = string.sub(source, at, at)
-			if character == "\\" then
-				local _, unicode = string.find(source, "^\\u{%x*}", at)
-				cursor = (unicode or at + 1) + 1
-			elseif character == "`" then
-				table.insert(literals, { first = first, last = at })
-				return at
-			else
-				table.insert(literals, { first = first, last = at })
-				first = code(at + 1, true)
-				cursor = first + 1
-			end
+			local after = mark(literals, first, math.min(at, size))
+			if ch ~= "{" then return after end
+			first = code(after, true)
+			cur = first + 1
 		end
 	end
-
 	code = function(index: number, nested: boolean): number
-		local special = if nested then "[%-\"'`%[{}]" else "[%-\"'`%[]"
-		local depth = 0
+		local pat, depth = if nested then "[%-\"'`%[{}]" else "[%-\"'`%[]", 0
 		while true do
-			local at = string.find(source, special, index)
+			local at = src:find(pat, index)
 			if at == nil then return size end
-			local character = string.sub(source, at, at)
+			local ch = src:sub(at, at)
 			index = at + 1
-			if character == "-" then
-				if string.sub(source, index, index) == "-" then
-					local level = string.match(source, "^%[(=*)%[", at + 2)
-					local finish = if level
-						then closeLong(at + 4 + #level, #level)
-						else (string.find(source, "\n", at, true) or size + 1) - 1
-					table.insert(comments, { first = at, last = finish })
-					index = finish + 1
-				end
-			elseif character == "[" then
-				local level = string.match(source, "^%[(=*)%[", at)
-				if level then
-					local finish = closeLong(at + 2 + #level, #level)
-					table.insert(literals, { first = at, last = finish })
-					index = finish + 1
-				end
-			elseif character == "{" then
+			if ch == "-" and src:sub(index, index) == "-" then
+				local long, _, last = longBracket(src, at + 2)
+				index = mark(comments, at, if long then last else (src:find("\n", at, true) or size + 1) - 1)
+			elseif ch == "[" then
+				local long, _, last = longBracket(src, at)
+				if long then index = mark(literals, at, last) end
+			elseif ch == "{" then
 				depth += 1
-			elseif character == "}" then
+			elseif ch == "}" then
 				if depth == 0 then return at end
 				depth -= 1
-			elseif character == "`" then
-				index = interpolated(at) + 1
-			else
-				local finish = quoted(source, at, character)
-				table.insert(literals, { first = at, last = finish })
-				index = finish + 1
+			elseif ch == "`" then
+				index = interpolated(at)
+			elseif ch ~= "-" then
+				index = mark(literals, at, quoted(src, at, ch))
 			end
 		end
 	end
@@ -205,193 +177,173 @@ local function spans(source: string): ({ Span }, { Span })
 	return comments, literals
 end
 
-local function blank(source: string, ranges: { Span }): string
-	if #ranges == 0 then return source end
-	local out: { string } = {}
-	local from = 1
-	for _, range in ranges do
-		table.insert(out, string.sub(source, from, range.first - 1))
-		table.insert(out, (string.gsub(string.sub(source, range.first, range.last), "[^\n]", " ")))
-		from = range.last + 1
+local function blank(src: string, ranges: { Span }): string
+	if #ranges == 0 then return src end
+	local out: { string }, from = {}, 1
+	for _, r in ranges do
+		table.insert(out, src:sub(from, r.first - 1))
+		table.insert(out, (src:sub(r.first, r.last):gsub("[^\n]", " ")))
+		from = r.last + 1
 	end
-	table.insert(out, string.sub(source, from))
+	table.insert(out, src:sub(from))
 	return table.concat(out)
 end
 
-local function wordBefore(text: string, last: number, class: string): number
+local function wordBefore(t: string, last: number, cls: string): number
 	local first = last + 1
-	while first > 1 and string.find(string.sub(text, first - 1, first - 1), class) ~= nil do
+	while first > 1 and t:sub(first - 1, first - 1):find(cls) ~= nil do
 		first -= 1
 	end
 	return first
 end
 
-local function addresses(text: string, syntax: Syntax, add: (Found) -> (), preLower: string?)
-	local lower = preLower or string.lower(text)
-	local literal = syntax == "luau" or syntax == "data"
-	local function record(first: number, pass: number, digits: string, following: number, label: string)
-		local partial = digits == ""
-			or (string.find(lower, "^%.?[%w_{]", following) ~= nil and string.sub(
-				lower,
-				following,
-				following + #ASSET_PREFIX - 1
-			) ~= ASSET_PREFIX and string.sub(lower, following, following + #THUMBNAIL_PREFIX - 1) ~= THUMBNAIL_PREFIX and string.find(
-				lower,
-				"^https?:",
-				following
-			) == nil)
-			or (
-				syntax == "luau"
-				and string.find(lower, "^[\"'`]%s*%.%.", following) ~= nil
-				and string.find(lower, "^[\"'`]%s*%.%.%s*[\"'][^%d]", following) == nil
-			)
-		if partial then
-			add { at = first, pass = pass, kind = "computed", raw = "", text = "" }
-			return
-		end
-		add { at = first, pass = pass, kind = "uri", raw = digits, text = label .. digits }
-		if literal and string.find(lower, "^%s*[,;|]%s*%d+%s*[\"'`,;|]", following) ~= nil then
-			add { at = first, pass = pass, kind = "computed", raw = "", text = "" }
-		end
-	end
-	local from = 1
-	while true do
-		local first, last = string.find(lower, ASSET_PREFIX, from, true)
-		if first == nil or last == nil then break end
-		local digits = string.match(lower, "^%d+", last + 1) or ""
-		record(first, 1, digits, last + 1 + #digits, ASSET_PREFIX)
-		from = last + 1
-	end
-	local function query(first: number, start: number, finish: number, pass: number, label: string): number?
-		local at = string.find(string.sub(lower, start, finish), "[%?&;]id=")
-		if at == nil then return nil end
-		local digits = string.match(lower, "^%d+", start + at + 3) or ""
-		local following = start + at + 3 + #digits
-		record(first, pass, digits, following, label)
-		return following
-	end
-	from = 1
-	while true do
-		local first, last = string.find(lower, "asset/?%?", from)
-		if first == nil or last == nil then break end
-		local _, finish = string.find(lower, QUERY, last)
-		from = query(first, last, finish or last, 2, "asset?id=") or last + 1
-	end
-	from = 1
-	while true do
-		local first, last = string.find(lower, THUMBNAIL_PREFIX, from, true)
-		if first == nil or last == nil then break end
-		local _, finish = string.find(lower, QUERY, last + 1)
-		local again = string.find(lower, THUMBNAIL_PREFIX, last + 1, true)
-		finish = math.min(finish or last, (again or math.huge) - 1)
-		local address = "&" .. string.sub(lower, last + 1, finish) .. "&"
-		if string.find(address, "[?&;]type=asset&") ~= nil then
-			if string.find(lower, "^id=", last + 1) ~= nil then
-				local digits = string.match(lower, "^%d+", last + 4) or ""
-				record(first, 3, digits, last + 4 + #digits, "thumbnail type=asset id=")
-			elseif query(first, last + 1, finish, 3, "thumbnail type=asset id=") == nil then
-				add { at = first, pass = 3, kind = "computed", raw = "", text = "" }
+local function addresses(lower: string, syntax: Syntax, add: Add)
+	for pass, address in ADDRESSES do
+		local from = 1
+		while true do
+			local first, last = lower:find(address.pattern, from)
+			if not first or not last then break end
+			from = last + 1
+			local base: number? = from
+			if pass > 1 then
+				local _, stop = lower:find("^[^\"'`%s<>\\]*", from)
+				local fin = stop or last
+				if pass == 3 then
+					fin = math.min(fin, (lower:find(THUMB_PREFIX, from, true) or math.huge) - 1)
+					if not ("&" .. lower:sub(from, fin) .. "&"):find "[?&;]type=asset&" then continue end
+				end
+				local at = ("?" .. lower:sub(from, fin)):find "[%?&;]id="
+				base = if at then last + at + 3 else nil
 			end
+			if base == nil then
+				if pass == 3 then add(first, pass) end
+				continue
+			end
+			local digits = lower:match("^%d+", base) or ""
+			from = base + #digits
+			local glued = lower:find("^%.?[%w_{]", from)
+				and not lower:find("^" .. ASSET_PREFIX, from)
+				and not lower:find("^" .. THUMB_PREFIX, from)
+				and not lower:find("^https?:", from)
+			local joined = syntax == "luau"
+				and lower:find("^[\"'`]%s*%.%.", from)
+				and not lower:find("^[\"'`]%s*%.%.%s*[\"'][^%d]", from)
+			if digits == "" or glued or joined then
+				add(first, pass)
+				continue
+			end
+			add(first, pass, "uri", digits, address.label .. digits)
+			local literal = syntax == "luau" or syntax == "data"
+			if literal and lower:find("^%s*[,;|]%s*%d+%s*[\"'`,;|]", from) then add(first, pass) end
 		end
-		from = last + 1
 	end
 end
 
 local function uris(text: string): ({ string }, boolean)
-	local ids: { string } = {}
-	local malformed = false
-	addresses(text, "data", function(entry: Found)
-		if entry.kind == "computed" then
-			malformed = true
+	local ids: { string }, bad = {}, false
+	addresses(text:lower(), "data", function(_, _, _, raw)
+		if raw then
+			table.insert(ids, raw)
 		else
-			table.insert(ids, entry.raw)
+			bad = true
 		end
 	end)
-	return ids, malformed
+	return ids, bad
 end
 
-local function weigh(value: string): (string?, boolean)
-	if string.find(value, "^%d+$") ~= nil then return value, false end
-	local lower = string.lower(value)
-	local thumbnail = string.match(lower, "^" .. THUMBNAIL_PREFIX .. ".-type=(%a+)")
+local function weigh(val: string): (string?, boolean)
+	if val:find "^%d+$" then return val, false end
+	local l = val:lower()
+	local thumb = l:match("^" .. THUMB_PREFIX .. ".-type=(%a+)")
 	if
-		NOTHING[trim(lower)]
-		or (string.find(value, "^[%a_]+$") ~= nil and contentField(value))
-		or string.find(lower, "^rbxasset://") ~= nil
-		or (thumbnail ~= nil and thumbnail ~= "asset")
+		NOTHING[trim(l)]
+		or (val:find "^[%a_]+$" and contentField(val))
+		or l:find "^rbxasset://"
+		or (thumb and thumb ~= "asset")
 	then
 		return nil, false
 	end
-	local ids, malformed = uris(value)
-	if #ids == 0 and not malformed and string.find(value, "^asset:%S") == nil then return nil, true end
-	return nil, string.find("," .. value .. ",", "[,;|%s]%d+[,;|%s]") ~= nil
+	local ids, bad = uris(val)
+	if #ids == 0 and not bad and not val:find "^asset:%S" then return nil, true end
+	return nil, ("," .. val .. ","):find "[,;|%s]%d+[,;|%s]" ~= nil
 end
 
-local function expression(text: string, from: number): string
-	local depth, cursor = 0, from
+local function boundary(text: string, from: number, annotation: boolean): number?
+	if annotation and not text:find("^%s*[%a_{%(\"'%[]", from) then return nil end
+	local pat, depth, cur = if annotation then "[%(%){}%[%]<>,;=\n\"'`]" else "[%(%){}%[%],;\n\"'`]", 0, from
 	while true do
-		local at = string.find(text, "[%(%){}%[%],;\n\"'`]", cursor)
-		if at == nil then return string.sub(text, from) end
-		local character = string.sub(text, at, at)
-		cursor = at + 1
-		if string.find(character, "[\"'`]") ~= nil then
-			cursor = quoted(text, at, character) + 1
-		elseif string.find(character, "[%({%[]") ~= nil then
+		local at = text:find(pat, cur)
+		if at == nil then return nil end
+		local ch, prev = text:sub(at, at), text:sub(at - 1, at - 1)
+		local stop = if annotation then nil else at - 1
+		cur = at + 1
+		if ch:find "[\"'`]" then
+			cur = quoted(text, at, ch) + 1
+		elseif ch:find "[%({%[<]" then
+			if ch == "<" and not prev:find "[%w_]" then return nil end
 			depth += 1
+		elseif ch == ">" and prev == "-" then
+			continue
 		elseif depth > 0 then
-			if string.find(character, "[%)}%]]") ~= nil then
+			if ch:find "[%)}%]>]" then
 				depth -= 1
 			end
-		elseif character ~= "\n" then
-			return string.sub(text, from, at - 1)
+		elseif ch == "=" then
+			return if text:sub(cur, cur) == "=" or prev == "~" then nil else cur
+		elseif ch ~= "\n" then
+			return stop
+		elseif annotation then
+			local before = text:sub(math.max(from, at - 8), at - 1)
+			local hangs = text:find("^%s*[|&=]", at) or before:find "[|&:]%s*$"
+			if not hangs and text:sub(from, at - 1):find "%S" then return stop end
 		else
-			local before = string.sub(text, math.max(from, at - 16), at - 1)
-			local hanging = HANGING[string.match(text, "^%s*(%a+)", at) or ""]
-				or HANGING[string.match(before, "(%a+)%s*$") or ""]
-				or string.find(text, "^%s*%.%.", at) ~= nil
-				or string.find(before, "%.%.%s*$") ~= nil
-			if not hanging then return string.sub(text, from, at - 1) end
+			local before = text:sub(math.max(from, at - 16), at - 1)
+			local hangs = HANGING[text:match("^%s*(%a+)", at) or ""] or HANGING[before:match "(%a+)%s*$" or ""]
+			if not hangs and not text:find("^%s*%.%.", at) and not before:find "%.%.%s*$" then return stop end
 		end
 	end
 end
 
+local function expression(t: string, from: number): string return t:sub(from, boundary(t, from, false) or #t) end
+
 local function holdsOperand(text: string): boolean
-	for at, token in string.gmatch(text, "()%f[%w_%.](%d[%w_%.]*)") do
-		if type(at) ~= "number" or type(token) ~= "string" or string.find(token, "^[0_%.]+$") ~= nil then continue end
-		local before = string.match(string.sub(text, math.max(1, at - 16), at - 1), "([%a%.%(]*)%s*[\"'`]?$") or ""
-		if string.sub(before, -1) == "(" then
-			if string.find(text, "^[\"'`]?%s*%)", at + #token) ~= nil then return true end
-		elseif string.sub(before, -2) == ".." or HANGING[string.match(before, "%a+$") or ""] then
+	for at, tok in text:gmatch "()%f[%w_%.](%d[%w_%.]*)" do
+		if type(at) ~= "number" or type(tok) ~= "string" or tok:find "^[0_%.]+$" then continue end
+		local before = text:sub(math.max(1, at - 16), at - 1):match "([%a%.%(]*)%s*[\"'`]?$" or ""
+		if before:sub(-1) == "(" then
+			if text:find("^[\"'`]?%s*%)", at + #tok) then return true end
+		elseif before:sub(-2) == ".." or HANGING[before:match "%a+$" or ""] then
 			return true
 		end
 	end
-	for word, inner in string.gmatch(text, "(%a+)%s*(%b{})") do
-		if HANGING[word or ""] and string.find(inner or "", "%f[%w_%.]%d*[1-9]") ~= nil then return true end
+	for word, inner in text:gmatch "(%a+)%s*(%b{})" do
+		if HANGING[word or ""] and (inner or ""):find "%f[%w_%.]%d*[1-9]" then return true end
 	end
 	return false
 end
 
-local function entries(whole: string, isField: (string) -> boolean, take: (string) -> ()): boolean
+local function entries(whole: string, isField: Named, take: Take): boolean
 	local unread = false
-	for address in string.gmatch(whole, "%a+://[^%s\"'`<>]*") do
-		if string.find(address, "%d") == nil then continue end
-		local _, refused = weigh((string.gsub(address, "[%]%)},;]+$", "")))
-		unread = unread or refused
+	for addr in whole:gmatch "%a+://[^%s\"'`<>]*" do
+		if addr:find "%d" then
+			local _, ref = weigh((addr:gsub("[%]%)},;]+$", "")))
+			unread = unread or ref
+		end
 	end
-	local inner = string.gsub(whole, "%a+://[^%s\"'`<>]*", "")
-	for first, token, last in string.gmatch(inner, "()%f[%w_%.](%d[%w_%.]*)()") do
-		if type(first) ~= "number" or type(token) ~= "string" or type(last) ~= "number" then continue end
-		local before = string.sub(inner, math.max(1, first - 64), first - 1)
-		local key = string.match(before, "([%w_][%w_%-%. ]*)[\"']?%s*%]?%s*[=:]%s*[\"'`]?$")
-		local index = string.sub(before, -1) == "[" and string.find(inner, "^%]%s*=", last) ~= nil
-		if index or string.find(token, "^[0_%.]+$") ~= nil or (key ~= nil and isField(key)) then continue end
+	local inner = whole:gsub("%a+://[^%s\"'`<>]*", "")
+	for first, tok, last in inner:gmatch "()%f[%w_%.](%d[%w_%.]*)()" do
+		if not first or not tok or not last then continue end
+		local before = inner:sub(math.max(1, first - 64), first - 1)
+		local key = before:match "([%w_][%w_%-%. ]*)[\"']?%s*%]?%s*[=:]%s*[\"'`]?$"
+		local idx = before:sub(-1) == "[" and inner:find("^%]%s*=", last) ~= nil
+		if idx or tok:find "^[0_%.]+$" or (key ~= nil and isField(key)) then continue end
 		if
 			key == nil
-			and string.find(before, "[{%[,;]%s*[\"'`]?$") ~= nil
-			and string.find(token, "^%d+$") ~= nil
-			and string.find(inner, "^[\"'`]?%s*[,;}%]]", last) ~= nil
+			and before:find "[{%[,;]%s*[\"'`]?$"
+			and tok:find "^%d+$"
+			and inner:find("^[\"'`]?%s*[,;}%]]", last)
 		then
-			take(token)
+			take(tok)
 		else
 			unread = true
 		end
@@ -399,647 +351,474 @@ local function entries(whole: string, isField: (string) -> boolean, take: (strin
 	return unread
 end
 
-local function list(text: string, at: number, isField: (string) -> boolean, take: (string) -> ()): boolean
-	local whole = string.match(text, if string.sub(text, at, at) == "{" then "^%b{}" else "^%b[]", at)
+local function list(text: string, at: number, isField: Named, take: Take): boolean
+	local whole = text:match(if text:sub(at, at) == "{" then "^%b{}" else "^%b[]", at)
 	return whole == nil or entries(whole, isField, take)
 end
 
-local function bare(scalar: string, take: (string) -> ()): boolean
-	local plain = if string.find(scalar, "^%d[%d_]*$") ~= nil then string.gsub(scalar, "_", "") else scalar
-	local digits, unread = weigh(plain)
-	if digits ~= nil then take(digits) end
+local function weighed(content: string, take: Take): boolean
+	local digits, unread = weigh(content)
+	if digits then take(digits) end
 	return unread
 end
 
-local function uncommented(text: string, at: number): string
-	return trim((string.gsub(string.match(text, "^[^\r\n]*", at) or "", "%s*#.*$", "")))
+local function bare(scalar: string, take: Take): boolean
+	return weighed(if scalar:find "^%d[%d_]*$" then (scalar:gsub("_", "")) else scalar, take)
 end
 
-local function plainValue(text: string, at: number, isField: (string) -> boolean, take: (string) -> ()): boolean
-	local rest = uncommented(text, at)
+local function uncommented(t: string, at: number): string
+	return trim(((t:match("^[^\r\n]*", at) or ""):gsub("%s*#.*$", "")))
+end
+
+local function plainValue(t: string, at: number, isField: Named, take: Take): boolean
+	local rest = uncommented(t, at)
 	if rest ~= "" then
-		local head, tail = string.match(rest, "^([^,}%]]*)(.*)$")
-		return bare(trim(head or ""), take) or string.find(tail or "", "^,%s*%d") ~= nil
+		local head, tail = rest:match "^([^,}%]]*)(.*)$"
+		return bare(trim(head or ""), take) or (tail or ""):find "^,%s*%d" ~= nil
 	end
-	local margin = #(string.match(text, "^[ \t%-]*", wordBefore(text, at - 1, "[^\n]")) or "")
-	local unread = false
-	local newline = string.find(text, "\n", at, true)
-	while newline ~= nil do
-		local indent = #(string.match(text, "^[ \t]*", newline + 1) or "")
-		local first = newline + 1 + indent
-		local scalar = uncommented(text, first)
-		newline = string.find(text, "\n", first, true)
-		if scalar == "" then continue end
-		local item = string.find(scalar, "^%-%s") ~= nil or scalar == "-"
-		if indent < margin or (indent == margin and not item) then
-			break
-		elseif string.find(scalar, "^[%[{]") ~= nil then
-			return list(text, first, isField, take) or unread
+	local margin, unread, nl =
+		#(t:match("^[ \t%-]*", wordBefore(t, at - 1, "[^\n]")) or ""), false, t:find("\n", at, true)
+	while nl ~= nil do
+		local indent = #(t:match("^[ \t]*", nl + 1) or "")
+		local first = nl + 1 + indent
+		local sc = uncommented(t, first)
+		nl = t:find("\n", first, true)
+		if sc == "" then continue end
+		local item = sc:find "^%-%s" ~= nil or sc == "-"
+		if indent < margin or (indent == margin and not item) then break end
+		if sc:find "^[%[{]" then return list(t, first, isField, take) or unread end
+		while item and sc:find "^%-%s" do
+			sc = trim(sc:sub(2))
 		end
-		while item and string.find(scalar, "^%-%s") ~= nil do
-			scalar = trim(string.sub(scalar, 2))
-		end
-		if string.find(scalar .. " ", "^[\"']?[%w_][%w_%-%. ]*[\"']?%s*:%s") ~= nil then
-			unread = entries(scalar, isField, take) or unread
-		elseif scalar ~= "-" then
-			local _, content = string.match(scalar, "^([\"'])(.*)%1$")
-			unread = bare(content or scalar, take) or unread
+		if (sc .. " "):find "^[\"']?[%w_][%w_%-%. ]*[\"']?%s*:%s" then
+			unread = entries(sc, isField, take) or unread
+		elseif sc ~= "-" then
+			local _, c = sc:match "^([\"'])(.*)%1$"
+			unread = bare(c or sc, take) or unread
 		end
 	end
 	return unread
 end
 
-local function value(
-	text: string,
-	from: number,
-	syntax: Syntax,
-	isField: (string) -> boolean,
-	take: (string) -> ()
-): boolean
-	local literal = syntax == "luau" or syntax == "data"
-	local at = from + #(string.match(text, if literal then "^%s*" else "^[ \t]*", from) or "")
-	if syntax == "luau" then
-		local nested = string.match(text, "^[%(%s]*(){", at) or string.match(text, "^[%w_%.]*[fF]reeze[%(%s]*(){", at)
-		at = if type(nested) == "number" then nested else at
+local function value(t: string, from: number, syn: Syntax, isField: Named, take: Take): boolean
+	local at = from + #(t:match(if syn == "luau" or syn == "data" then "^%s*" else "^[ \t]*", from) or "")
+	if syn == "luau" then
+		local n = t:match("^[%(%s]*(){", at) or t:match("^[%w_%.]*[fF]reeze[%(%s]*(){", at)
+		at = if type(n) == "number" then n else at
 	end
-	while syntax == "data" do
-		local after = string.match(text, "^/%*.-%*/%s*()", at) or string.match(text, "^//[^\n]*%s*()", at)
+	while syn == "data" do
+		local after = t:match("^/%*.-%*/%s*()", at) or t:match("^//[^\n]*%s*()", at)
 		if type(after) ~= "number" then break end
 		at = after
 	end
-	local opening = string.sub(text, at, at)
-	local content: string? = nil
-	local following = at
-	if opening == '"' or opening == "'" or (opening == "`" and syntax == "luau") then
-		local triple = string.rep(opening, 3)
-		if syntax == "plain" and string.sub(text, at, at + 2) == triple then
-			local first, last = string.find(text, triple, at + 3, true)
-			content = string.sub(text, at + 3, (first or #text + 1) - 1)
-			following = (last or #text) + 1
+	local open = t:sub(at, at)
+	local first: number?, stop: number, last: number = nil, at, at
+	if open == '"' or open == "'" or (open == "`" and syn == "luau") then
+		local triple = string.rep(open, 3)
+		if syn == "plain" and t:sub(at, at + 2) == triple then
+			first, stop, last = closing(t, at + 3, triple)
 		else
-			local finish = quoted(text, at, opening)
-			local closed = finish > at and string.sub(text, finish, finish) == opening
-			content = string.sub(text, at + 1, if closed then finish - 1 else finish)
-			following = finish + 1
+			first = at + 1
+			last = quoted(t, at, open)
+			stop = if last > at and t:sub(last, last) == open then last else last + 1
 		end
-	elseif syntax == "luau" then
-		local level = string.match(text, "^%[(=*)%[", at)
-		if level ~= nil then
-			local first, last = string.find(text, "]" .. level .. "]", at, true)
-			content = string.sub(text, at + 2 + #level, (first or #text + 1) - 1)
-			following = (last or #text) + 1
-		end
+	elseif syn == "luau" then
+		first, stop, last = longBracket(t, at)
 	end
-	if content ~= nil then
-		if syntax == "luau" and string.find(text, "^%s*%.%.", following) ~= nil then return true end
-		local digits, unread = weigh(content)
-		if digits ~= nil then take(digits) end
-		return unread or (syntax == "luau" and holdsOperand(expression(text, following)))
+	if first then
+		if syn == "luau" and t:find("^%s*%.%.", last + 1) then return true end
+		return weighed(t:sub(first, stop - 1), take) or (syn == "luau" and holdsOperand(expression(t, last + 1)))
 	end
-	if opening == "{" or (opening == "[" and syntax ~= "luau") then return list(text, at, isField, take) end
-	if syntax == "plain" then
-		return plainValue(text, at, isField, take)
-	elseif syntax == "data" then
-		return bare(string.match(text, "^[%w_%.%+%-]*", at) or "", take)
-	elseif syntax == "prose" then
-		local scalar = string.match(text, "^[%w_%.%+%-:/]*", at) or ""
-		return bare((string.gsub(scalar, "[%.:]$", "")), take)
-	end
-	local digits = string.match(text, "^%d[%d_]*", at)
-	if digits == nil then return string.find(text, "^[%-%.]%s*%d", at) ~= nil or holdsOperand(expression(text, at)) end
-	local finish = at + #digits
-	if string.find(text, "^[%w_%.]", finish) ~= nil or string.find(text, OPERATOR, finish) ~= nil then return true end
+	if open == "{" or (open == "[" and syn ~= "luau") then return list(t, at, isField, take) end
+	if syn == "plain" then return plainValue(t, at, isField, take) end
+	if syn == "data" then return bare(t:match("^[%w_%.%+%-]*", at) or "", take) end
+	if syn == "prose" then return bare(((t:match("^[%w_%.%+%-:/]*", at) or ""):gsub("[%.:]$", "")), take) end
+	local digits = t:match("^%d[%d_]*", at)
+	if digits == nil then return t:find("^[%-%.]%s*%d", at) ~= nil or holdsOperand(expression(t, at)) end
+	local fin = at + #digits
+	if t:find("^[%w_%.]", fin) or t:find("^%s*[%+%-%*/%%%^%.<>~]", fin) then return true end
 	take(digits)
-	return holdsOperand(expression(text, finish))
+	return holdsOperand(expression(t, fin))
 end
 
-local function annotation(text: string, from: number): number?
-	if string.find(text, "^%s*[%a_{%(\"'%[]", from) == nil then return nil end
-	local depth, cursor = 0, from
-	while true do
-		local at = string.find(text, "[%(%){}%[%]<>,;=\n\"'`]", cursor)
-		if at == nil then return nil end
-		local character = string.sub(text, at, at)
-		local before = string.sub(text, at - 1, at - 1)
-		cursor = at + 1
-		if string.find(character, "[\"'`]") ~= nil then
-			cursor = quoted(text, at, character) + 1
-		elseif string.find(character, "[%({%[]") ~= nil then
-			depth += 1
-		elseif character == "<" then
-			if string.find(before, "[%w_]") == nil then return nil end
-			depth += 1
-		elseif character == ">" and before == "-" then
-			continue
-		elseif depth > 0 then
-			if string.find(character, "[%)}%]>]") ~= nil then
-				depth -= 1
-			end
-		elseif character == "=" then
-			local compared = string.sub(text, at + 1, at + 1) == "=" or before == "~"
-			return if compared then nil else at + 1
-		elseif character ~= "\n" then
-			return nil
-		elseif
-			string.find(text, "^%s*[|&=]", at) == nil
-			and string.find(string.sub(text, math.max(from, at - 8), at - 1), "[|&:]%s*$") == nil
-			and string.find(string.sub(text, from, at - 1), "%S") ~= nil
-		then
-			return nil
-		end
-	end
-end
-
-local function fields(
-	text: string,
-	syntax: Syntax,
-	within: (number) -> boolean,
-	rules: Rules?,
-	add: (Found) -> (),
-	preLower: string?
-)
+local function fields(t: string, syn: Syntax, within: (number) -> boolean, rules: Rules?, add: Add, lower: string)
 	local custom = if rules then rules.field else nil
 	local isField = custom or contentField
-	local lower = preLower or string.lower(text)
-
-	local function read(name: string, start: number, at: number, form: number, strict: boolean, outer: number?)
+	local function readVal(name: string, start: number, at: number, form: number, strict: boolean, outer: number?)
 		local taken: { string } = {}
 		local function take(raw: string) table.insert(taken, raw) end
-		local unread = value(text, at, syntax, isField, take)
-		if unread and syntax == "luau" and within(outer or at - 1) then
+		local unread = value(t, at, syn, isField, take)
+		if unread and syn == "luau" and within(outer or at - 1) then
 			table.clear(taken)
-			strict = false
-			unread = value(text, at, "data", isField, take)
+			strict, unread = false, value(t, at, "data", isField, take)
 		end
-		if unread and (strict or string.find(text, "^%s*[\"'`]?%s*%-?%d", at) ~= nil) then
-			add { at = start, pass = form, kind = "computed", raw = "", text = "" }
-		end
+		if unread and (strict or t:find("^%s*[\"'`]?%s*%-?%d", at)) then add(start, form) end
 		for _, raw in taken do
-			add { at = start, pass = form, kind = "field", raw = raw, text = name .. " = " .. raw }
+			add(start, form, "field", raw, name .. " = " .. raw)
 		end
 	end
-
 	local assigned: { [number]: boolean } = {}
 	local function assignments(inside: number): boolean
-		local first = wordBefore(text, inside, "[^\n]")
-		local names, at = string.match(text, "^[ \t]*([%w_%.,\t ]*,[%w_%.,\t ]*)=()", first)
-		if type(names) ~= "string" or type(at) ~= "number" or string.sub(text, at, at) == "=" then return false end
+		local first = wordBefore(t, inside, "[^\n]")
+		local names, at = t:match("^[ \t]*([%w_%.,\t ]*,[%w_%.,\t ]*)=()", first)
+		if type(names) ~= "string" or type(at) ~= "number" or t:sub(at, at) == "=" then return false end
 		if assigned[first] then return true end
 		assigned[first] = true
-		local places: { number } = {}
-		local cursor = at
+		local places: { number }, cur = {}, at
 		while true do
-			cursor += #(string.match(text, "^%s*", cursor) or "")
-			table.insert(places, cursor)
-			cursor += #expression(text, cursor) + 1
-			if string.sub(text, cursor - 1, cursor - 1) ~= "," then break end
+			cur += #(t:match("^%s*", cur) or "")
+			table.insert(places, cur)
+			cur += #expression(t, cur) + 1
+			if t:sub(cur - 1, cur - 1) ~= "," then break end
 		end
-		local index = 0
-		for path in string.gmatch(names, "[^,]+") do
-			index += 1
-			local name = string.match(path, "([%w_]+)%s*$") or ""
-			if isField(name) then read(name, first, places[math.min(index, #places)], 4, true, at - 1) end
+		local idx = 0
+		for path in names:gmatch "[^,]+" do
+			idx += 1
+			local name = path:match "([%w_]+)%s*$" or ""
+			if isField(name) then readVal(name, first, places[math.min(idx, #places)], 4, true, at - 1) end
 		end
 		return true
 	end
-
-	for after, separator in fieldNames(lower, custom ~= nil) do
-		if after == nil or separator == nil then break end
-		local quote = string.sub(text, after, after)
-		local keyed = quote == '"' or quote == "'"
-		local class = if keyed then "[%w_%-%. ]" elseif syntax == "plain" then "[%w_%-]" else "[%w_]"
-		local start = wordBefore(text, after - 1, class)
+	for after, sep in fieldNames(lower, custom ~= nil) do
+		if after == nil or sep == nil then break end
+		local q = t:sub(after, after)
+		local keyed = q == '"' or q == "'"
+		local cls = if keyed then "[%w_%-%. ]" elseif syn == "plain" then "[%w_%-]" else "[%w_]"
+		local start = wordBefore(t, after - 1, cls)
 		if keyed then
-			if string.sub(text, start - 1, start - 1) ~= quote then continue end
+			if t:sub(start - 1, start - 1) ~= q then continue end
 		else
-			start += #(string.match(string.sub(text, start, after - 1), "^%d+") or "")
+			start += #(t:sub(start, after - 1):match "^%d+" or "")
 		end
-		if start >= after or not isField(string.sub(text, start, after - 1)) then continue end
-		local name = string.sub(text, start, after - 1)
-		local equals = string.sub(text, separator, separator) == "="
-		local bracketed = string.find(string.sub(text, after, separator - 1), "]", 1, true) ~= nil
-		if (equals or not keyed) and string.find(text, if equals then "^==" else "^://", separator) ~= nil then
+		local name = t:sub(start, after - 1)
+		if start >= after or not isField(name) then continue end
+		local eq, brk = t:sub(sep, sep) == "=", t:sub(after, sep - 1):find("]", 1, true) ~= nil
+		if (eq or not keyed) and t:find(if eq then "^==" else "^://", sep) then continue end
+		if t:sub(sep - 1, sep - 1):find "[%.%+]" then
+			if syn == "luau" and eq and not within(sep) then add(start, 4) end
 			continue
-		elseif string.find(string.sub(text, separator - 1, separator - 1), "[%.%+]") ~= nil then
-			if syntax == "luau" and equals and not within(separator) then
-				add { at = start, pass = 4, kind = "computed", raw = "", text = "" }
-			end
-		elseif keyed then
-			if equals and (bracketed or syntax == "plain") then
-				read(name, start, separator + 1, 6, syntax == "luau" or syntax == "plain")
-			elseif not equals and not bracketed then
-				read(name, start, separator + 1, 7, syntax == "data" or syntax == "plain")
-			end
-		elseif bracketed then
+		end
+		if keyed and eq then
+			if not brk and syn ~= "plain" then continue end
+		elseif brk then
 			continue
-		elseif equals then
-			local preceding = string.sub(text, math.max(1, start - 80), start - 1)
-			if syntax ~= "luau" then
-				read(name, start, separator + 1, 4, syntax == "plain")
-			elseif string.find(preceding, "%f[%w_]type%s+$") ~= nil then
-				continue
-			elseif string.find(preceding, ",[%w_%.\t ]*$") == nil or not assignments(start) then
-				read(name, start, separator + 1, 4, true)
-			end
-		elseif syntax == "plain" or syntax == "prose" then
-			read(name, start, separator + 1, 7, syntax == "plain")
+		end
+		if eq and not keyed and syn == "luau" then
+			local pre = t:sub(math.max(1, start - 80), start - 1)
+			if pre:find "%f[%w_]type%s+$" then continue end
+			if pre:find ",[%w_%.\t ]*$" and assignments(start) then continue end
+		end
+		if eq then
+			readVal(name, start, sep + 1, if keyed then 6 else 4, syn == "luau" or syn == "plain")
+		elseif keyed or syn == "plain" or syn == "prose" then
+			readVal(name, start, sep + 1, 7, syn == "data" or syn == "plain")
 		else
-			local typed = annotation(text, separator + 1)
-			if typed ~= nil then read(name, start, typed, 5, syntax == "luau") end
+			local typed = boundary(t, sep + 1, true)
+			if typed ~= nil then readVal(name, start, typed, 5, syn == "luau") end
 		end
 	end
-	if syntax == "luau" then
-		for after in string.gmatch(lower, "id_*s?_*%d*()[ \t]*,[%w_%.,\t ]*=") do
+	if syn == "luau" then
+		for after in lower:gmatch "id_*s?_*%d*()[ \t]*,[%w_%.,\t ]*=" do
 			if type(after) == "number" then assignments(after - 1) end
 		end
-		for start, name, at in string.gmatch(text, "()SetAttribute%s*%(%s*[\"']([^\"'\n]+)[\"']%s*,()") do
+		for start, name, at in t:gmatch "()SetAttribute%s*%(%s*[\"']([^\"'\n]+)[\"']%s*,()" do
 			if type(start) == "number" and type(name) == "string" and type(at) == "number" and isField(name) then
-				read(name, start, at, 6, true)
+				readVal(name, start, at, 6, true)
 			end
 		end
 	end
 end
 
-local function sections(text: string, isField: (string) -> boolean, add: (Found) -> ())
-	local function names(path: string): boolean
-		for part in string.gmatch(path, "[^%.]+") do
-			if isField(trim((string.gsub(part, "[\"']", "")))) then return true end
+local function sections(t: string, isField: Named, add: Add)
+	local function hasName(path: string): boolean
+		for part in path:gmatch "[^%.]+" do
+			if isField(trim((part:gsub("[\"']", "")))) then return true end
 		end
 		return false
 	end
 	local owned, nested = false, false
-	for at, line in string.gmatch(text, "()([^\n]+)") do
+	for at, line in t:gmatch "()([^\n]+)" do
 		if type(at) ~= "number" or type(line) ~= "string" then continue end
-		local content = uncommented(line, 1)
-		local header = string.match(content, "^%[%[?([^%[%],=]*%a[^%[%],=]*)%]%]?$")
-		local key = string.match(content, "^([%w_%-%.\"' ]+)=")
-		if header ~= nil then
-			owned, nested = names(header), false
-		elseif key ~= nil then
-			nested = owned or names(string.match(key, "^(.*)%.") or "")
+		local c = uncommented(line, 1)
+		local hdr, key = c:match "^%[%[?([^%[%],=]*%a[^%[%],=]*)%]%]?$", c:match "^([%w_%-%.\"' ]+)="
+		if hdr then
+			owned, nested = hasName(hdr), false
+		elseif key then
+			nested = owned or hasName(key:match "^(.*)%." or "")
 		end
 		local unread = nested
-			and entries(
-				content,
-				isField,
-				function(raw: string)
-					add { at = at, pass = 4, kind = "field", raw = raw, text = trim(key or "") .. " = " .. raw }
-				end
-			)
-		if unread then add { at = at, pass = 4, kind = "computed", raw = "", text = "" } end
+			and entries(c, isField, function(raw: string) add(at, 4, "field", raw, trim(key or "") .. " = " .. raw) end)
+		if unread then add(at, 4) end
 	end
 end
 
-type Cell = { at: number, value: string, quoted: boolean }
-
-local function row(text: string, from: number, delimiter: string): ({ Cell }, number)
-	local boundary = "[" .. string.gsub(delimiter, "%p", "%%%0") .. "\r\n]"
-	local cells: { Cell } = {}
-	local size = #text
-	local at = from
+local function row(t: string, from: number, delim: string): ({ Cell }, number)
+	local bound, cells: { Cell }, size, at = "[" .. delim:gsub("%p", "%%%0") .. "\r\n]", {}, #t, from
 	while true do
-		local first = at
-		local last: number? = nil
-		if string.sub(text, at, at) == '"' then
+		local first, last: number? = at, nil
+		if t:sub(at, at) == '"' then
 			first = at + 1
-			local cursor = first
+			local cur = first
 			while true do
-				local closing = string.find(text, '"', cursor, true) or size + 1
-				last = closing - 1
-				at = closing + 1
-				if string.sub(text, at, at) ~= '"' then break end
-				cursor = at + 1
+				local cl = t:find('"', cur, true) or size + 1
+				last, at = cl - 1, cl + 1
+				if t:sub(at, at) ~= '"' then break end
+				cur = at + 1
 			end
 		end
-		local ending = string.find(text, boundary, at) or size + 1
-		local content = trim(string.sub(text, first, last or ending - 1))
-		table.insert(cells, { at = first, value = content, quoted = last ~= nil })
-		if string.sub(text, ending, ending) ~= delimiter then
-			local _, final = string.find(text, "^\r?\n", ending)
-			return cells, (final or ending) + 1
+		local ending = t:find(bound, at) or size + 1
+		table.insert(cells, { at = first, value = trim(t:sub(first, last or ending - 1)), quoted = last ~= nil })
+		if t:sub(ending, ending) ~= delim then
+			local _, fin = t:find("^\r?\n", ending)
+			return cells, (fin or ending) + 1
 		end
 		at = ending + 1
 	end
 end
 
-local function columns(text: string, delimiters: { string }, rules: Rules?, add: (Found) -> ())
-	local custom = if rules then rules.field else nil
-	local size = #text
-	local at = if string.sub(text, 1, 3) == "\239\187\191" then 4 else 1
-	local delimiter = delimiters[1]
-	local wanted: { [number]: string } = {}
-
+local function columns(t: string, delims: { string }, rules: Rules?, add: Add)
+	local custom, size = if rules then rules.field else nil, #t
+	local at, delim, wanted: { [number]: string } = if t:sub(1, 3) == "\239\187\191" then 4 else 1, delims[1], {}
 	local function names(cell: Cell): boolean
 		if custom ~= nil then return custom(cell.value) end
-		for _, other in delimiters do
-			if not cell.quoted and other ~= delimiter and string.find(cell.value, other, 1, true) ~= nil then
-				return false
-			end
+		for _, o in delims do
+			if not cell.quoted and o ~= delim and cell.value:find(o, 1, true) then return false end
 		end
-		return string.find(cell.value, "://", 1, true) == nil
-			and contentField((string.gsub(string.gsub(cell.value, "%b()", ""), ":.*$", "")))
+		return not cell.value:find("://", 1, true) and contentField(((cell.value:gsub("%b()", "")):gsub(":.*$", "")))
 	end
-	local function unread(place: number) add { at = place, pass = 6, kind = "computed", raw = "", text = "" } end
-
 	while at <= size and next(wanted) == nil do
-		local line = string.match(text, "^[^\r\n]*", at) or ""
-		local declared = string.match(line, '^"?[sS][eE][pP]=(.)')
-		if declared ~= nil then delimiters = { declared } end
-		for _, candidate in delimiters do
-			delimiter = candidate
-			for column, cell in (row(text, at, delimiter)) do
-				if declared == nil and names(cell) then wanted[column] = cell.value end
+		local line = t:match("^[^\r\n]*", at) or ""
+		local decl = line:match '^"?[sS][eE][pP]=(.)'
+		if decl then delims = { decl } end
+		for _, cand in delims do
+			delim = cand
+			for col, cell in (row(t, at, delim)) do
+				if not decl and names(cell) then wanted[col] = cell.value end
 			end
 			if next(wanted) ~= nil then break end
 		end
-		local passed = declared ~= nil or string.find(line, "^[%s,;|]*$") ~= nil or string.find(line, "^%s*[#/]") ~= nil
-		if next(wanted) == nil and not passed then break end
-		local _, following = row(text, at, delimiter)
-		at = following
+		if next(wanted) == nil and not (decl or line:find "^[%s,;|]*$" or line:find "^%s*[#/]") then break end
+		local _, nxt = row(t, at, delim)
+		at = nxt
 	end
-
 	local above: { [number]: number } = {}
 	if next(wanted) == nil then
-		delimiter = delimiters[1]
-		for _, candidate in delimiters do
-			if string.find(string.match(text, "^[^\r\n]*", at) or "", candidate, 1, true) ~= nil then
-				delimiter = candidate
+		delim = delims[1]
+		for _, cand in delims do
+			if (t:match("^[^\r\n]*", at) or ""):find(cand, 1, true) then
+				delim = cand
 				break
 			end
 		end
 	end
 	while at <= size do
-		local cells, following = row(text, at, delimiter)
+		local cells, nxt = row(t, at, delim)
 		local named: { [number]: number } = {}
-		for column, cell in cells do
-			local heading = wanted[column]
-			if heading ~= nil then
-				local digits, refused = weigh(cell.value)
-				if digits ~= nil then
-					local label = heading .. " = " .. digits
-					add { at = cell.at, pass = 6, kind = "field", raw = digits, text = label }
-				elseif refused then
-					unread(cell.at)
+		for col, cell in cells do
+			local hdr = wanted[col]
+			if hdr ~= nil then
+				local d, ref = weigh(cell.value)
+				if d then
+					add(cell.at, 6, "field", d, hdr .. " = " .. d)
+				elseif ref then
+					add(cell.at, 6)
 				end
-			elseif string.find(cell.value, "^'?%d") ~= nil then
-				local source = above[column] or named[column - 1]
-				if source ~= nil then unread(source) end
-			elseif string.find(cell.value, "[iI][dD]") ~= nil and names(cell) then
-				named[column] = cell.at
+			elseif cell.value:find "^'?%d" then
+				local s = above[col] or named[col - 1]
+				if s then add(s, 6) end
+			elseif cell.value:find "[iI][dD]" and names(cell) then
+				named[col] = cell.at
 			end
 		end
-		above = named
-		at = following
+		above, at = named, nxt
 	end
 end
 
-local function calls(text: string, code: string, rules: Rules?, add: (Found) -> ())
+local function calls(t: string, code: string, rules: Rules?, add: Add)
 	local isCall = if rules and rules.call then rules.call else assetCall
-	for first, name, opening in string.gmatch(code, "()%f[%w_]([%w_]+)%s*()%(") do
-		if type(first) ~= "number" or type(name) ~= "string" or type(opening) ~= "number" or not isCall(name) then
-			continue
-		end
+	for first, name, open in code:gmatch "()%f[%w_]([%w_]+)%s*()%(" do
+		if not first or not name or not open or not isCall(name) then continue end
 		local owner = wordBefore(code, wordBefore(code, first - 1, "[%w_%.:]") - 1, "%s")
-		if
-			owner < first
-			and string.find(string.sub(code, math.max(1, owner - 9), owner - 1), "%f[%w_]function$") ~= nil
-		then
+		if owner < first and code:sub(math.max(1, owner - 9), owner - 1):find "%f[%w_]function$" then continue end
+		local d = t:match("^%(%s*(%d[%d_]*)%s*%)", open) or t:match("^%(%s*[\"'`](%d+)[\"'`]%s*%)", open)
+		if d ~= nil then
+			add(first, 8, "call", d, name .. "(" .. d .. ")")
 			continue
 		end
-		local digits = string.match(text, "^%(%s*(%d[%d_]*)%s*%)", opening)
-			or string.match(text, "^%(%s*[\"'`](%d+)[\"'`]%s*%)", opening)
-		if digits ~= nil then
-			add { at = first, pass = 8, kind = "call", raw = digits, text = name .. "(" .. digits .. ")" }
-			continue
+		local args = (code:match("^%b()", open) or ""):sub(2, -2)
+		for _, n in { "%b()", "%b{}", "%b[]", "%f[%w_]function%f[^%w_].*$" } do
+			args = args:gsub(n, "")
 		end
-		local arguments = string.sub(string.match(code, "^%b()", opening) or "", 2, -2)
-		for _, nested in { "%b()", "%b{}", "%b[]", "%f[%w_]function%f[^%w_].*$" } do
-			arguments = string.gsub(arguments, nested, "")
-		end
-		for argument in string.gmatch(arguments, "[^,]+") do
-			if string.find(argument, "^%s*%-?%.?%d[%w_%.%+%-]*%s*$") ~= nil then
-				add { at = first, pass = 8, kind = "computed", raw = "", text = "" }
+		for arg in args:gmatch "[^,]+" do
+			if arg:find "^%s*%-?%.?%d[%w_%.%+%-]*%s*$" then
+				add(first, 8)
 				break
 			end
 		end
 	end
 end
 
-local function semantics(text: string, syntax: Syntax, add: (Found) -> ())
-	local bareText = syntax == "plain" or syntax == "prose"
-	local from = 1
+local function semantics(t: string, syn: Syntax, add: Add)
+	local bareT, from = syn == "plain" or syn == "prose", 1
 	while true do
-		local first, last = string.find(text, "asset:", from, true)
-		if first == nil or last == nil then break end
+		local first, last = t:find("asset:", from, true)
+		if not first or not last then break end
 		from = last + 1
-		local before = if first > 1 then string.sub(text, first - 1, first - 1) else ""
-		local quote = if string.find(before, "[\"'`]") ~= nil then before else nil
-		if syntax == "data" and before == ">" then
-			quote = "<"
-		elseif syntax == "luau" and before == "[" then
-			quote = "]"
-		end
-		if quote == nil and (not bareText or string.find(before, "[^%s,;=:%[{%(|]") ~= nil) then continue end
-		local id = string.match(text, "^%w[%w%._%-:]*", from) or ""
-		local following = string.sub(text, from + #id, from + #id)
-		local joined = syntax == "luau" and string.find(text, "^%s*%.%.", from + #id + 1) ~= nil
-		local ended = if quote
-			then following == quote and not joined
-			else following == "" or string.find(following, "[%s,;%]}%)|]") ~= nil
-		if ended and id ~= "" and string.sub(id, -1) ~= ":" then
-			add { at = first, pass = 9, kind = "semantic", raw = id, text = "asset:" .. id }
-		elseif
-			id == ""
-			and (following == "" or string.find(following, "^%s") ~= nil or (following == quote and not joined))
-		then
-			continue
-		else
-			add { at = first, pass = 9, kind = "computed", raw = "", text = "" }
+		local before = if first > 1 then t:sub(first - 1, first - 1) else ""
+		local q = if before:find "[\"'`]"
+			then before
+			elseif syn == "data" and before == ">" then "<"
+			elseif syn == "luau" and before == "[" then "]"
+			else nil
+		if q == nil and (not bareT or before:find "[^%s,;=:%[{%(|]") then continue end
+		local id = t:match("^%w[%w%._%-:]*", from) or ""
+		local follow = t:sub(from + #id, from + #id)
+		local joined = syn == "luau" and t:find("^%s*%.%.", from + #id + 1) ~= nil
+		local ended = if q then follow == q and not joined else follow == "" or follow:find "[%s,;%]}%)|]" ~= nil
+		if ended and id ~= "" and id:sub(-1) ~= ":" then
+			add(first, 9, "semantic", id, "asset:" .. id)
+		elseif id ~= "" or not (follow == "" or follow:find "^%s" or (follow == q and not joined)) then
+			add(first, 9)
 		end
 	end
 end
 
 local function read(path: string, source: string, rules: Rules?): ({ Reference }, { string }, { string })
-	local references: { Reference } = {}
-	local computed: { string } = {}
-	local diagnostics: { string } = {}
-	local extension = extensionOf(path)
-	local isField = if rules ~= nil and rules.field ~= nil then rules.field else contentField
-	local found: { Found } = {}
-	local lowered = string.lower(source)
-	if not holdsAssetText(lowered, rules) then return references, computed, diagnostics end
-
-	local function gather(raw: string, syntax: Syntax, place: ((number) -> number)?)
-		local function add(entry: Found)
-			if place ~= nil then entry.at = place(entry.at) end
-			table.insert(found, entry)
-		end
-		local text = raw
-		local literals: { Span }? = nil
-		local function strings(): { Span }
-			local known = literals
-			if known == nil then
-				local comments, held = spans(raw)
-				text = blank(raw, comments)
-				literals = held
-				return held
-			end
-			return known
+	local refs: { Reference }, computed: { string }, diags: { string }, found: { Found } = {}, {}, {}, {}
+	local ext, isField, lowered = extOf(path), (rules and rules.field) or contentField, source:lower()
+	if not holdsAssetText(lowered, rules) then return refs, computed, diags end
+	local function add(at: number, pass: number, kind: ReferenceKind?, raw: string?, text: string?)
+		table.insert(found, { at = at, pass = pass, kind = kind, raw = raw or "", text = text or "" })
+	end
+	local function gather(raw: string, syn: Syntax, place: ((number) -> number)?)
+		local text, lits: { Span }? = raw, nil
+		local emit: Add = if place
+			then function(at, pass, kind, digits, label) add(place(at), pass, kind, digits, label) end
+			else add
+		local function getLits(): { Span }
+			if lits then return lits end
+			local comments, held = spans(raw)
+			text, lits = blank(raw, comments), held
+			return held
 		end
 		local function within(at: number): boolean
-			local held = strings()
-			local low, high = 1, #held
-			while low <= high do
-				local middle = (low + high) // 2
-				local span = held[middle]
-				if at < span.first then
-					high = middle - 1
-				elseif at > span.last then
-					low = middle + 1
+			local held = getLits()
+			local lo, hi = 1, #held
+			while lo <= hi do
+				local mid = (lo + hi) // 2
+				if at >= held[mid].first and at <= held[mid].last then return true end
+				if at < held[mid].first then
+					hi = mid - 1
 				else
-					return true
+					lo = mid + 1
 				end
 			end
 			return false
 		end
-		if syntax == "luau" then
-			local opening = if rules ~= nil and rules.call ~= nil then "%(" else "Asset%a*%s*%("
-			local called = string.find(raw, opening .. "[^%)]*%d") ~= nil
-			if called or string.find(raw, "--", 1, true) ~= nil then
-				local held = strings()
-				if called then calls(text, blank(text, held), rules, add) end
+		if syn == "luau" then
+			local open = if rules and rules.call then "%(" else "Asset%a*%s*%("
+			local called = raw:find(open .. "[^%)]*%d") ~= nil
+			if called or raw:find("--", 1, true) then
+				local held = getLits()
+				if called then calls(text, blank(text, held), rules, emit) end
 			end
 		end
-		local lowerText = if text == source then lowered else string.lower(text)
-		addresses(text, syntax, add, lowerText)
-		fields(text, syntax, within, rules, add, lowerText)
-		semantics(text, syntax, add)
+		local lt = if text == source then lowered else text:lower()
+		addresses(lt, syn, emit)
+		fields(text, syn, within, rules, emit, lt)
+		semantics(text, syn, emit)
 	end
-
-	local text = source
-	local syntax: Syntax = SYNTAX[extension] or "data"
-	if DELIMITERS[extension] ~= nil then
-		columns(source, DELIMITERS[extension], rules, function(entry: Found) table.insert(found, entry) end)
-	elseif MARKUP[extension] then
-		local bodies: { Span } = {}
-		local cursor = 1
+	local text, syn: Syntax = source, SYNTAX[ext] or "data"
+	if DELIMITERS[ext] ~= nil then
+		columns(source, DELIMITERS[ext], rules, add)
+	elseif MARKUP[ext] then
+		local bodies: { Span }, cur = {}, 1
 		while true do
-			local _, last, tag, name = string.find(source, '<(%w+)%s+name="([^"]*)"%s*>', cursor)
-			if last == nil or type(tag) ~= "string" or type(name) ~= "string" then break end
-			local marked = string.sub(source, last + 1, last + #CDATA) == CDATA
+			local _, last, tag, name = source:find('<(%w+)%s+name="([^"]*)"%s*>', cur)
+			if not last or type(tag) ~= "string" or type(name) ~= "string" then break end
+			local marked = source:sub(last + 1, last + #CDATA) == CDATA
 			local first = last + 1 + (if marked then #CDATA else 0)
-			local closing = string.find(source, if marked then "]]>" else "</" .. tag .. ">", first, true)
-			local finish = (closing or #source + 1) - 1
-			local body = string.sub(source, first, finish)
-			cursor = finish + 1
+			local cl = source:find(if marked then "]]>" else "</" .. tag .. ">", first, true)
+			local fin = (cl or #source + 1) - 1
+			local body = source:sub(first, fin)
+			cur = fin + 1
 			if name ~= PROVENANCE and (isField(name) or tag == "Content") then
-				local address = trim((string.gsub(string.gsub(body, "^%s*<ur[li]>", ""), "</ur[li]>%s*$", "")))
-				local digits, unread = weigh(address)
-				local kind: "computed" | "field" = if unread then "computed" else "field"
-				if (digits ~= nil or unread) and string.find(address, "^<null") == nil then
-					table.insert(found, {
-						at = first,
-						pass = 4,
-						kind = kind,
-						raw = digits or "",
-						text = name .. " = " .. (digits or ""),
-					})
+				local addr = trim(((body:gsub("^%s*<ur[li]>", "")):gsub("</ur[li]>%s*$", "")))
+				local d, unread = weigh(addr)
+				if (d or unread) and not addr:find "^<null" then
+					add(first, 4, if unread then nil else "field", d, name .. " = " .. (d or ""))
 				end
 			end
-			if name == "Source" or string.find(body, "&[qalg][upt]") ~= nil then
-				table.insert(bodies, { first = first, last = finish })
-				local decoded = if marked
-					then body
-					else string.gsub(
-						body,
-						"&(%a+);",
-						function(entity: string): string return ENTITIES[entity] or "&" .. entity .. ";" end
-					)
-				gather(decoded, if name == "Source" then "luau" else "data", function(at: number): number
-					local _, lines = string.gsub(string.sub(decoded, 1, at - 1), "\n", "")
-					local line = first
-					for _ = 1, lines do
-						line = (string.find(source, "\n", line, true) or line) + 1
+			if name == "Source" or body:find "&[qalg][upt]" then
+				table.insert(bodies, { first = first, last = fin })
+				local dec = if marked then body else body:gsub("&(%a+);", ENTITIES)
+				gather(dec, if name == "Source" then "luau" else "data", function(at: number): number
+					local _, n = dec:sub(1, at - 1):gsub("\n", "")
+					local l = first
+					for _ = 1, n do
+						l = (source:find("\n", l, true) or l) + 1
 					end
-					return line
+					return l
 				end)
 			end
 		end
 		text = blank(source, bodies)
-	elseif syntax == "data" then
-		text = string.gsub(source, '\\([/"])', "%1")
-		text = string.gsub(
-			text,
+	elseif syn == "data" then
+		text = source:gsub('\\([/"])', "%1"):gsub(
 			'"%s*/%*[^"]-%*/%s*:',
-			function(between: string): string return '"' .. string.gsub(string.sub(between, 2, -2), "[^\n]", " ") .. ":" end
+			function(b: string) return '"' .. b:sub(2, -2):gsub("[^\n]", " ") .. ":" end
 		)
 	end
-	gather(text, syntax)
-	if extension == "toml" then sections(text, isField, function(entry: Found) table.insert(found, entry) end) end
-	table.sort(found, function(left: Found, right: Found): boolean return left.at < right.at end)
-
-	local line, from = 1, 1
-	local lines: { { Found } } = {}
-	local numbers: { number } = {}
-	for _, entry in found do
+	gather(text, syn)
+	if ext == "toml" then sections(text, isField, add) end
+	table.sort(found, function(a: Found, b: Found) return a.at < b.at end)
+	local line, from, groups: { { line: number, found: { Found } } } = 1, 1, {}
+	for _, e in found do
 		while true do
-			local newline = string.find(text, "\n", from, true)
-			if newline == nil or newline >= entry.at then break end
-			line += 1
-			from = newline + 1
+			local nl = text:find("\n", from, true)
+			if not nl or nl >= e.at then break end
+			line, from = line + 1, nl + 1
 		end
-		if numbers[#numbers] ~= line then
+		if #groups == 0 or groups[#groups].line ~= line then
 			local started: { Found } = {}
-			table.insert(numbers, line)
-			table.insert(lines, started)
+			table.insert(groups, { line = line, found = started })
 		end
-		table.insert(lines[#lines], entry)
+		table.insert(groups[#groups].found, e)
 	end
-	for index, entries in lines do
-		local number = numbers[index]
-		local place = ("%s:%d"):format(path, number)
+	for _, g in groups do
+		local place, seen: { [string]: boolean }, assembled = ("%s:%d"):format(path, g.line), {}, false
 		table.sort(
-			entries,
-			function(left: Found, right: Found): boolean
-				return if left.pass ~= right.pass then left.pass < right.pass else left.at < right.at
-			end
+			g.found,
+			function(a: Found, b: Found) return if a.pass ~= b.pass then a.pass < b.pass else a.at < b.at end
 		)
-		local seen: { [string]: boolean } = {}
-		local assembled = false
-		for _, entry in entries do
-			local kind = entry.kind
-			if kind == "computed" then
+		for _, e in g.found do
+			if e.kind == nil then
 				assembled = true
-			elseif kind == "semantic" then
-				if not seen[entry.text] then
-					seen[entry.text] = true
-					table.insert(
-						references,
-						{ path = path, line = number, kind = kind, semanticId = entry.raw, text = entry.text }
-					)
-				end
-			else
-				local assetId, outOfRange = classify(entry.raw)
-				if outOfRange then
-					table.insert(diagnostics, ("%s: asset id out of range: %s"):format(place, entry.raw))
-				elseif assetId ~= nil and not seen[assetId] then
-					seen[assetId] = true
-					table.insert(
-						references,
-						{ path = path, line = number, kind = kind, assetId = assetId, text = entry.text }
-					)
-				end
+				continue
+			end
+			local semanticId, assetId: string?, outOfRange = if e.kind == "semantic" then e.raw else nil, nil, false
+			if semanticId == nil then
+				assetId, outOfRange = classify(e.raw)
+			end
+			local key = if semanticId then e.text else assetId
+			if outOfRange then
+				table.insert(diags, ("%s: asset id out of range: %s"):format(place, e.raw))
+			elseif key and not seen[key] then
+				seen[key] = true
+				local reference: Reference = { path = path, line = g.line, kind = e.kind, text = e.text }
+				reference.assetId, reference.semanticId = assetId, semanticId
+				table.insert(refs, reference)
 			end
 		end
 		if assembled then table.insert(computed, place) end
 	end
-	return references, computed, diagnostics
+	return refs, computed, diags
 end
 
 local function addressId(address: string): string?
-	local found, malformed = uris(address)
-	if #found == 1 and not malformed then return (classify(found[1])) end
-	return if string.match(address, "^%d+$") ~= nil then (classify(address)) else nil
+	local found, bad = uris(address)
+	if #found == 1 and not bad then return (classify(found[1])) end
+	return if address:match "^%d+$" then (classify(address)) else nil
 end
 
 return table.freeze {

@@ -6,15 +6,14 @@ local function mountOf(value: unknown): (string?, boolean)
 	return if type(path) == "string" then path else nil, true
 end
 
-local function collectMounts(value: unknown, out: { string }, optional: { [string]: boolean }?)
+local function collectMounts(value: unknown, out: { string }, optional: { [string]: boolean }?, childrenOnly: boolean?)
 	if type(value) ~= "table" then return end
 	for key, child in value do
 		if key ~= "$path" then
 			collectMounts(child, out, optional)
-			continue
-		end
-		local path, mayBeAbsent = mountOf(child)
-		if path ~= nil then
+		elseif not childrenOnly then
+			local path, mayBeAbsent = mountOf(child)
+			if path == nil then continue end
 			table.insert(out, path)
 			if optional ~= nil then optional[path] = mayBeAbsent and optional[path] ~= false end
 		end
@@ -22,23 +21,15 @@ local function collectMounts(value: unknown, out: { string }, optional: { [strin
 end
 
 local function projectMounts(project: unknown, out: { string }, optional: { [string]: boolean }?)
-	local tree = Wire.field(project, "tree")
-	local ignores = Wire.field(project, "globIgnorePaths")
+	local tree, ignores = Wire.field(project, "tree"), Wire.field(project, "globIgnorePaths")
 	local excludesRoot, includesChildren = false, false
-	if type(ignores) == "table" then
-		for key, pattern in ignores do
-			if key == 1 then excludesRoot = pattern == "*" end
-			if key == 2 then includesChildren = pattern == "!*/*" end
-		end
+	for key, pattern in if type(ignores) == "table" then ignores else {} do
+		excludesRoot = excludesRoot or (key == 1 and pattern == "*")
+		includesChildren = includesChildren or (key == 2 and pattern == "!*/*")
 	end
-	if type(tree) == "table" and excludesRoot and includesChildren and Wire.field(tree, "$path") == "." then
-		for key, child in tree do
-			if key ~= "$path" then collectMounts(child, out, optional) end
-		end
-		return
-	end
-	collectMounts(tree, out, optional)
+	collectMounts(tree, out, optional, excludesRoot and includesChildren and Wire.field(tree, "$path") == ".")
 end
+
 local function reachable(
 	projectPath: string,
 	project: unknown,
@@ -46,11 +37,8 @@ local function reachable(
 	directories: { [string]: boolean }?,
 	excluded: (string) -> boolean
 ): ({ string }, { string })
-	local paths: { string } = { projectPath }
-	local diagnostics: { string } = {}
-	local seen: { [string]: boolean } = { [projectPath] = true }
-	local mounts: { string } = {}
-	local optional: { [string]: boolean } = {}
+	local paths: { string }, diagnostics: { string }, mounts: { string } = { projectPath }, {}, {}
+	local seen: { [string]: boolean }, optional: { [string]: boolean } = { [projectPath] = true }, {}
 	projectMounts(project, mounts, optional)
 	table.sort(mounts)
 	local function include(path: string)

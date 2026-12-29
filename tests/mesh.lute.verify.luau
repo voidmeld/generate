@@ -12,30 +12,25 @@ describe("binary glTF meshes", function()
 		local result = Mesh.glb.read(HOUSE, json.deserialize)
 		assert(result.ok, "the fixture did not read")
 		local reading = result.reading
-		expect(reading.triangles):toBe(40)
-		expect(reading.vertices):toBe(72)
-		expect(#reading.primitives):toBe(2)
-		expect(#reading.materials):toBe(2)
+		expect({ reading.triangles, reading.vertices }):toEqual { 40, 72 }
+		expect({ #reading.primitives, #reading.materials }):toEqual { 2, 2 }
 		expect(reading.bounds.min.x):toBe(-2)
 		expect(math.abs(reading.bounds.max.y - 3.5) < 1e-4):toBe(true)
 	end)
 
 	it("refuses bytes that are not a version 2 binary glTF", function()
-		local notGlb = Mesh.glb.read("not a mesh at all", json.deserialize)
-		expect(notGlb.ok):toBe(false)
-		local truncated = Mesh.glb.read(string.sub(HOUSE, 1, 40), json.deserialize)
-		expect(truncated.ok):toBe(false)
+		expect(Mesh.glb.read("not a mesh at all", json.deserialize).ok):toBe(false)
+		expect(Mesh.glb.read(string.sub(HOUSE, 1, 40), json.deserialize).ok):toBe(false)
 	end)
 
 	it("decodes geometry and emits runtime mesh data with colours, positions and indices", function()
 		local result = Mesh.glb.geometry(HOUSE, json.deserialize)
 		assert(result.ok, "the fixture geometry did not decode")
 		local wall = result.primitives[1]
-		expect(#wall.positions):toBe(72)
-		expect(#wall.indices):toBe(36)
+		expect({ #wall.positions, #wall.indices }):toEqual { 72, 36 }
 		expect(wall.color):toEqual { 0.8799999952316284, 0.8399999737739563, 0.75 }
 		local source = Mesh.data.emit(result.primitives)
-		expect(string.find(source, "color = { 0.88, 0.84, 0.75 },", 1, true) ~= nil):toBe(true)
+		expect(source):toContain "color = { 0.88, 0.84, 0.75 },"
 		expect(string.sub(source, 1, 9)):toBe "--!strict"
 		expect(Mesh.data.emit(result.primitives)):toBe(source)
 	end)

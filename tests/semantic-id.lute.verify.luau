@@ -3,10 +3,12 @@
 local json = require "@std/json"
 local Generate = require "../src/core"
 local Roblox = require "../src/roblox"
+local Briefs = require "./fixtures/briefs"
 local Test = require "./harness"
 
 local describe, it, expect = Test.describe, Test.it, Test.expect
 local DIGEST = string.rep("a", 64)
+local URI = "rbxassetid" .. "://"
 local STYLE: Generate.NeedStyle = {
 	version = "v1",
 	role = "An interface icon",
@@ -41,69 +43,9 @@ local function manifestFor(id: string): Generate.DeliveryManifest
 		origin = "original",
 		invocation = { tool = "fixture", toolVersion = "1", parametersFingerprint = "fixture", deterministic = true },
 	}
-	local packet = Generate.reviewPacket({
-		id = id .. "/review",
-		candidate = {
-			candidateId = id,
-			revision = 1,
-			producer = "producer",
-			artifacts = { { id = artifact.id, digest = DIGEST, digestAlgorithm = "sha256" } },
-		},
-		evidence = {
-			{ id = artifact.id, digest = DIGEST, digestAlgorithm = "sha256", view = "front", role = "capture" },
-		},
-		rubric = brief.review.rubric,
-		requestedViews = { "front" },
-		captureEnvironment = { renderer = "fixture" },
-	}, {
-		briefId = brief.id,
-		briefFingerprint = Generate.briefFingerprint(brief),
-		planFingerprint = plan.fingerprint,
-		stageId = "candidate",
-	})
-	local receipt = Generate.receipt {
-		id = id .. ".run",
-		brief = brief,
-		plan = plan,
-		host = "fixture",
-		environment = { tool = "1" },
-		startedMicros = 0,
-		durationMicros = 1,
-		stages = {
-			{
-				id = "candidate",
-				operation = "generate",
-				status = "returned",
-				startedMicros = 0,
-				durationMicros = 1,
-				inputArtifacts = {},
-				artifacts = { artifact },
-				invocations = {},
-				reviewPacket = packet,
-				decisions = {
-					Generate.reviewDecision {
-						packetId = packet.id,
-						packetFingerprint = packet.fingerprint,
-						candidateFingerprint = packet.candidate.fingerprint,
-						evidenceFingerprint = packet.evidenceFingerprint,
-						rubric = packet.rubric,
-						actor = "reviewer",
-						role = "art",
-						context = "independent",
-						blind = true,
-						certainty = "high",
-						verdict = "approved",
-						reasons = { "it matches the brief" },
-					},
-				},
-				derivations = { derivation },
-				idempotencyKey = id .. ".candidate",
-				costMicros = 0,
-				metadata = {},
-			},
-		},
-	}
-	assert(receipt.status == "accepted", "the receipt was not accepted")
+	local stage = Briefs.reviewedStage(brief, plan, artifact, derivation, "approved")
+	local receipt = Briefs.receipt(brief, plan, { stage })
+	expect(receipt.status):toBe "accepted"
 	return Generate.manifest(receipt, { artifact.id })
 end
 
@@ -113,29 +55,23 @@ describe("semantic IDs", function()
 			local manifest = manifestFor(id)
 			expect(manifest.entries[1].semanticId):toBe(id)
 			local stored = json.deserialize(Generate.orderedJson.value(manifest))
-			local link = assert((Roblox.delivery.provenance(stored, id)))
-			expect(link.semanticId):toBe(id)
-			expect(link.receiptFingerprint):toBe(manifest.receiptFingerprint)
+			local link = { semanticId = id, receiptFingerprint = manifest.receiptFingerprint }
+			Briefs.expectFields(Roblox.delivery.provenance(stored, id), link)
 
-			local addresses = Generate.needs.catalog(
-				{ { semanticId = "icon.other", address = "rbxassetid" .. "://55" } },
-				Generate.needs.lookup(
-					manifest,
-					function(entry: Generate.DeliveryEntry): string?
-						return if entry.semanticId == id then "rbxassetid" .. "://77" else nil
-					end
-				)
-			)
+			local function address(entry: Generate.DeliveryEntry): string?
+				return if entry.semanticId == id then URI .. "77" else nil
+			end
+			local held = { { semanticId = "icon.other", address = URI .. "55" } }
+			local addresses = Generate.needs.catalog(held, Generate.needs.lookup(manifest, address))
 			local source = ('return { icon = "asset:%s", other = "asset:icon.other" }'):format(id)
 			local scan = Roblox.assetClosure.scan { ["ui/Bar.luau"] = source }
 			expect(scan.semanticIds):toEqual(if id < "icon.other" then { id, "icon.other" } else { "icon.other", id })
 			expect(scan.computed):toEqual {}
 			local needs: { Generate.Need } = {}
-			for _, semanticId in scan.semanticIds do
-				table.insert(needs, { id = semanticId, kind = "image" })
+			for index, semanticId in scan.semanticIds do
+				needs[index] = { id = semanticId, kind = "image" }
 			end
-			local coverage = Generate.needs.coverage(needs, addresses)
-			expect({ coverage.missing, coverage.unused }):toEqual { {}, {} }
+			expect(Generate.needs.coverage(needs, addresses)):toEqual { missing = {}, unused = {} }
 			expect(Generate.needs.coverage(needs, {}).missing):toEqual(scan.semanticIds)
 		end)
 	end

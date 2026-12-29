@@ -46,17 +46,11 @@ export type SheetSuccess = Sheet.Success
 
 return {
 	codec = Codec,
-	png = { decode = Png.decode, encodeRgba = Png.encodeRgba, sample = Png.sample },
+	png = Png,
 	deliver = { run = Deliver.run },
-	measure = {
-		MEDIA_TYPE = Measure.MEDIA_TYPE,
-		pngDimensions = Measure.pngDimensions,
-		measure = Measure.measure,
-		artifact = Measure.artifact,
-		runStage = Measure.runStage,
-	},
+	measure = Measure,
 	metrics = Metrics,
-	provider = { MEDIA_TYPE = Provider.MEDIA_TYPE, run = Provider.run },
+	provider = Provider,
 	review = { DEFAULT_CONFIG = Review.DEFAULT_CONFIG, stage = Review.stage, runStage = Review.runStage },
 	sheet = Sheet.sheet,
 }

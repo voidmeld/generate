@@ -21,8 +21,7 @@ describe("asset closure scan compared with " .. History.release, function()
 	it("finds what that release found, apart from the changes that are named", function()
 		local kept, changed = 0, 0
 		for _, case in History.cases() do
-			local actual = found(case.path, case.source)
-			expect(case.source .. " -> " .. actual):toBe(case.source .. " -> " .. case.now)
+			expect({ case.source, found(case.path, case.source) }):toEqual { case.source, case.now }
 			if case.now == case.before then
 				kept += 1
 			else

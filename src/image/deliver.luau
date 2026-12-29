@@ -30,78 +30,46 @@ local function sinc(x: number): number
 end
 
 local function lanczos(x: number): number
-	if x == 0 then return 1 end
 	if x <= -LANCZOS_WINDOW or x >= LANCZOS_WINDOW then return 0 end
 	return sinc(x) * sinc(x / LANCZOS_WINDOW)
 end
 
-export type Contribution = { index: number, weight: number }
+type Weights = { starts: { number }, indices: { number }, factors: { number }, filter: string }
 
-local createWeights: (number, { Contribution }?) -> { { Contribution } } = table.create
-
-local function axisWeights(srcSize: number, dstSize: number): ({ { Contribution } }, string)
-	local weights = createWeights(dstSize)
-	if dstSize == srcSize then
-		for index = 0, dstSize - 1 do
-			weights[index + 1] = { { index = index, weight = 1 } }
-		end
-		return weights, "identity"
-	end
+local function axisWeights(srcSize: number, dstSize: number): Weights
+	local starts, indices, factors = { 1 }, {}, {}
 	local scale = srcSize / dstSize
-	local downsample = dstSize < srcSize
+	local averages = dstSize <= srcSize
 	for index = 0, dstSize - 1 do
 		local lo, hi = index * scale, (index + 1) * scale
 		local center = (index + 0.5) * scale - 0.5
-		local first = if downsample then math.floor(lo) else math.floor(center - LANCZOS_WINDOW) + 1
-		local last = if downsample
-			then math.min(srcSize - 1, math.ceil(hi) - 1)
-			else math.floor(center + LANCZOS_WINDOW)
-		local contributions: { Contribution } = {}
+		local first = if averages then math.floor(lo) else math.floor(center - LANCZOS_WINDOW) + 1
+		local last = if averages then math.min(srcSize - 1, math.ceil(hi) - 1) else math.floor(center + LANCZOS_WINDOW)
 		local total = 0
 		for source = first, last do
-			local weight = if downsample
-				then math.max(0, math.min(hi, source + 1) - math.max(lo, source))
+			local weight = if averages
+				then math.min(hi, source + 1) - math.max(lo, source)
 				else lanczos(source - center)
 			if weight ~= 0 then
-				local clamped = math.clamp(source, 0, srcSize - 1)
-				table.insert(contributions, { index = clamped, weight = weight })
+				table.insert(indices, math.clamp(source, 0, srcSize - 1))
+				table.insert(factors, weight)
 				total += weight
 			end
 		end
-		if total == 0 then
-			local nearest = if downsample then first else math.floor(center + 0.5)
-			contributions = { { index = math.clamp(nearest, 0, srcSize - 1), weight = 1 } }
-		else
-			for _, contribution in contributions do
-				contribution.weight /= total
-			end
+		for slot = starts[index + 1], #factors do
+			factors[slot] /= total
 		end
-		weights[index + 1] = contributions
+		starts[index + 2] = #factors + 1
 	end
-	return weights, if downsample then "area" else "lanczos3"
-end
-
-local function flatten(weights: { { Contribution } }): ({ number }, { number }, { number })
-	local starts: { number }, indices: { number }, factors: { number } = {}, {}, {}
-	local count = 0
-	for slot, contributions in weights do
-		starts[slot] = count + 1
-		for _, contribution in contributions do
-			count += 1
-			indices[count] = contribution.index
-			factors[count] = contribution.weight
-		end
-	end
-	starts[#weights + 1] = count + 1
-	return starts, indices, factors
+	local filter = if dstSize == srcSize then "identity" elseif averages then "area" else "lanczos3"
+	return { starts = starts, indices = indices, factors = factors, filter = filter }
 end
 
 local function resize(image: Codec.Image, dstWidth: number, dstHeight: number): (Codec.Image, string, string)
 	local srcWidth, srcHeight = image.width, image.height
-	local columnWeights, widthFilter = axisWeights(srcWidth, dstWidth)
-	local rowWeights, heightFilter = axisWeights(srcHeight, dstHeight)
-	local columnStarts, columns, columnFactors = flatten(columnWeights)
-	local rowStarts, rows, rowFactors = flatten(rowWeights)
+	local across, down = axisWeights(srcWidth, dstWidth), axisWeights(srcHeight, dstHeight)
+	local columnStarts, columns, columnFactors = across.starts, across.indices, across.factors
+	local rowStarts, rows, rowFactors = down.starts, down.indices, down.factors
 	local source = image.pixels
 	local horizontal = table.create(dstWidth * srcHeight * 4, 0)
 	for y = 0, srcHeight - 1 do
@@ -143,7 +111,11 @@ local function resize(image: Codec.Image, dstWidth: number, dstHeight: number): 
 			buffer.writeu8(pixels, out + 3, math.clamp(math.floor(a + 0.5), 0, 255))
 		end
 	end
-	return { width = dstWidth, height = dstHeight, channels = 4, pixels = pixels }, widthFilter, heightFilter
+	return { width = dstWidth, height = dstHeight, channels = 4, pixels = pixels }, across.filter, down.filter
+end
+
+local function whole(value: unknown, minimum: number): boolean
+	return type(value) == "number" and value % 1 == 0 and value >= minimum
 end
 
 local function facts(image: Codec.Image): Facts
@@ -152,14 +124,7 @@ local function facts(image: Codec.Image): Facts
 end
 
 local function run(config: Config, bytes: string, declaredWidth: number, declaredHeight: number): Result
-	if
-		type(declaredWidth) ~= "number"
-		or type(declaredHeight) ~= "number"
-		or declaredWidth < 1
-		or declaredHeight < 1
-		or declaredWidth % 1 ~= 0
-		or declaredHeight % 1 ~= 0
-	then
+	if not whole(declaredWidth, 1) or not whole(declaredHeight, 1) then
 		return { ok = false, reason = "deliver requires whole positive declared width and height" }
 	end
 	local decoded = config.codec.decode(bytes)
@@ -189,4 +154,4 @@ local function run(config: Config, bytes: string, declaredWidth: number, declare
 	}
 end
 
-return { run = run, resize = resize }
+return { run = run, resize = resize, whole = whole }

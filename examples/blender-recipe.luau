@@ -30,32 +30,27 @@ local recipe: Blender.Recipe = {
 assert(Blender.validate(recipe) == nil, "the recipe is valid")
 
 local config: Blender.Config = { binary = "blender", scratch = "tmp/example", host = fakeHost }
-local result = Blender.run(config, {
+local job: Blender.Job = {
 	artifactId = "example.house.v1",
 	locator = "out/house.glb",
 	semanticId = "example.house",
 	recipe = recipe,
 	budget = { triangles = 100, size = { 6, 6, 6 } },
-})
+}
+local result = Blender.run(config, job)
 assert(result.ok, "the run was refused")
 assert(#commands == 2 and commands[2][2] == "--background", "Blender runs headless after the version read")
 assert(result.artifact.mediaType == Blender.MEDIA_TYPE, "the artifact is a binary glTF")
 local invocation = assert(result.derivation.invocation)
 assert(invocation.tool == "blender" and invocation.toolVersion == "5.1.2", "the derivation names the tool version")
 
-local over = Blender.run(config, {
-	artifactId = "example.house.v2",
-	locator = "out/house.glb",
-	recipe = recipe,
-	budget = { triangles = 10 },
-})
+local tight = table.clone(job)
+tight.artifactId = "example.house.v2"
+tight.budget = { triangles = 10 }
+local over = Blender.run(config, tight)
 assert(not over.ok and over.stage == "budget", "a model over its triangle budget is refused")
 
-local invalid = Blender.validate { parts = {} }
-assert(invalid ~= nil, "an empty recipe names its problem")
+assert(Blender.validate { parts = {} } ~= nil, "an empty recipe names its problem")
 
-print(
-	("blender recipe example: %d triangles recorded with a derivation; an over-budget run refused"):format(
-		result.reading.triangles
-	)
-)
+local triangles = result.reading.triangles
+print(`blender recipe example: {triangles} triangles recorded with a derivation; an over-budget run refused`)

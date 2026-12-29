@@ -13,13 +13,11 @@ local LISTING_DELAY = 3600
 if fs.exists(ROOT) then fs.removeDirectory(ROOT, { recursive = true }) end
 fs.createDirectory(ROOT, { makeParents = true })
 
+local function encode(value: unknown): string return Generate.orderedJson.value(value) end
 local host: Roblox.DeliveryStoreHost = {
 	root = ROOT,
 	fs = fs,
-	json = {
-		encode = function(value: unknown): string return Generate.orderedJson.value(value) end,
-		decode = json.deserialize,
-	},
+	json = { encode = encode, decode = json.deserialize },
 }
 
 type Listed = { assetId: string, description: string, listedAt: number }
@@ -102,10 +100,5 @@ local fresh = Roblox.delivery.reconcile(start())
 assert(fresh.counts.approved == 1 and posts == 1, "a later process reads the proof from the files alone")
 fs.removeDirectory(ROOT, { recursive = true })
 
-print(
-	("delivery journal example: %d record settled as %s after a crash, %d create sent"):format(
-		#later.rows,
-		later.rows[1].state,
-		posts
-	)
-)
+local state = later.rows[1].state
+print(`delivery journal example: {#later.rows} record settled as {state} after a crash, {posts} create sent`)

@@ -6,13 +6,9 @@ local Provenance = require "./provenance"
 local Review = require "./review"
 local Types = require "./types"
 
-type DeliveryEntry = Types.DeliveryEntry
-type DeliveryManifest = Types.DeliveryManifest
-type Receipt = Types.Receipt
-
 local SCHEMA_VERSION = 1
 
-local function create(receipt: Receipt, artifactIds: { string }): DeliveryManifest
+local function create(receipt: Types.Receipt, artifactIds: { string }): Types.DeliveryManifest
 	if receipt.status ~= "accepted" then error("Generate manifest requires an accepted receipt", 2) end
 	if receipt.fingerprint ~= ReceiptModel.fingerprint(receipt) then
 		error("Generate manifest refuses a receipt changed after execution", 2)
@@ -28,7 +24,7 @@ local function create(receipt: Receipt, artifactIds: { string }): DeliveryManife
 	end
 	local seenArtifacts: { [string]: boolean } = {}
 	local seenSemantic: { [string]: boolean } = {}
-	local entries: { DeliveryEntry } = {}
+	local entries: { Types.DeliveryEntry } = {}
 	for _, artifactId in artifactIds do
 		local artifact = artifactsById[artifactId]
 		if artifact == nil then
@@ -42,14 +38,8 @@ local function create(receipt: Receipt, artifactIds: { string }): DeliveryManife
 			error(("Generate manifest repeats semantic identity %q"):format(artifact.semanticId), 2)
 		end
 
-		local bound: Types.ResolvedReview? = nil
-		for _, review in receipt.reviews do
-			if review.disposition == "approved" and Review.binds(review, artifact.id, artifact.digest) then
-				bound = review
-				break
-			end
-		end
-		if bound == nil then
+		local review = Review.approval(receipt.reviews, artifact)
+		if review == nil then
 			error(
 				("Generate manifest artifact %q carries no resolved approval bound to its exact digest"):format(
 					artifactId
@@ -57,15 +47,10 @@ local function create(receipt: Receipt, artifactIds: { string }): DeliveryManife
 				2
 			)
 		end
-		local review = bound
-		local faults = Provenance.requirementFaults(
-			derivationsById[artifact.id],
-			receipt.provenanceContract,
-			derivationsById,
-			artifact.id
-		)
-		if #faults > 0 then error(("Generate manifest refuses unknown required history: %s"):format(faults[1]), 2) end
 		local derivation = derivationsById[artifact.id]
+		local faults =
+			Provenance.requirementFaults(derivation, receipt.provenanceContract, derivationsById, artifact.id)
+		if #faults > 0 then error(("Generate manifest refuses unknown required history: %s"):format(faults[1]), 2) end
 		seenArtifacts[artifactId] = true
 		seenSemantic[artifact.semanticId] = true
 		table.insert(entries, {
@@ -83,17 +68,14 @@ local function create(receipt: Receipt, artifactIds: { string }): DeliveryManife
 			metadata = table.clone(artifact.metadata),
 		})
 	end
-	table.sort(entries, function(a: DeliveryEntry, b: DeliveryEntry) return a.semanticId < b.semanticId end)
-	local partial = {
+	table.sort(entries, function(a: Types.DeliveryEntry, b: Types.DeliveryEntry) return a.semanticId < b.semanticId end)
+	return Canonical.sealed {
 		schemaVersion = SCHEMA_VERSION,
 		id = receipt.briefId .. "/delivery",
 		receiptId = receipt.id,
 		receiptFingerprint = receipt.fingerprint,
 		entries = entries,
 	}
-	local result = table.clone(partial)
-	result.fingerprint = Canonical.fingerprint(partial)
-	return result
 end
 
 export type ManifestSections = { [string]: { [string]: number | string } }

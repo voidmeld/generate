@@ -65,39 +65,31 @@ local function jvalue(value: unknown, depth: number?): string
 		visiting[current] = true
 		local count = 0
 		local keys: { string } = {}
-		local named: { [string]: unknown } = {}
-		local indexed: { [number]: unknown } = {}
+		local children: { [unknown]: unknown } = {}
 		for key, child in current do
 			count += 1
 			if type(key) == "string" then
 				table.insert(keys, key)
-				named[key] = child
-			elseif type(key) == "number" and key >= 1 and key % 1 == 0 then
-				indexed[key] = child
-			else
+			elseif type(key) ~= "number" or key < 1 or key % 1 ~= 0 then
 				error("ordered JSON objects require string keys", 0)
 			end
+			children[key] = child
 		end
-		local out: string
+		local items: { string } = {}
 		if #keys == 0 then
-			local items: { string } = {}
 			for index = 1, count do
-				local child = indexed[index]
-				if child == nil then error("ordered JSON arrays must be dense", 0) end
-				items[index] = render(child, level + 1)
+				if children[index] == nil then error("ordered JSON arrays must be dense", 0) end
+				items[index] = render(children[index], level + 1)
 			end
-			out = jarray(items, level)
 		else
 			if #keys ~= count then error("ordered JSON values may not mix array items and named fields", 0) end
 			table.sort(keys)
-			local items: { string } = {}
 			for index, name in keys do
-				items[index] = jstring(name) .. ": " .. render(named[name], level + 1)
+				items[index] = jstring(name) .. ": " .. render(children[name], level + 1)
 			end
-			out = jsonBlock(items, level, "{", "}")
 		end
 		visiting[current] = nil
-		return out
+		return if #keys == 0 then jarray(items, level) else jsonBlock(items, level, "{", "}")
 	end
 	return render(value, depth or 0)
 end

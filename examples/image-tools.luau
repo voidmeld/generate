@@ -7,11 +7,8 @@ local measure: Image.MeasureConfig = {
 	bounds = { minShortSide = 32, maxLongSide = 2048 },
 }
 
-local saved = Image.png.encodeRgba(
-	64,
-	64,
-	function(x: number, y: number): Image.Rgba return { r = x * 4, g = y * 4, b = 96, a = 255 } end
-)
+local function pixel(x: number, y: number): Image.Rgba return { r = x * 4, g = y * 4, b = 96, a = 255 } end
+local saved = Image.png.encodeRgba(64, 64, pixel)
 local measured = Image.measure.measure(measure, saved)
 assert(measured.ok, "a 64 square PNG sits inside the declared envelope")
 local artifact =

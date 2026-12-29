@@ -1,14 +1,16 @@
 --!strict
 
+local Generate = require "../src/core"
+local Destination = require "../src/roblox/destination"
 local Test = require "./harness"
+local iconBrief = require "./fixtures/icon-brief"
 
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
-local Generate = require "../src/core"
-local Destination = require "../src/roblox/destination"
+type Fields = { [string]: unknown }
 
-local function lawful(overrides: { [string]: unknown }): { [string]: unknown }
-	local draft: { [string]: unknown } = {
+local function lawful(overrides: Fields): Fields
+	local draft: Fields = {
 		creator = { type = "group", id = "123456" },
 		assetType = "Image",
 		credentialName = "FIXTURE_PUBLISH_KEY",
@@ -19,78 +21,64 @@ local function lawful(overrides: { [string]: unknown }): { [string]: unknown }
 	return draft
 end
 
-local iconBrief = require "./fixtures/icon-brief"
+local function declare(overrides: Fields): Destination.DestinationFields
+	return Destination.read(Destination.create(lawful(overrides)))
+end
+
+local function refuses(message: string, ...: Fields)
+	for _, overrides in { ... } do
+		expect(function() Destination.create(lawful(overrides)) end):toThrow(message)
+	end
+end
 
 describe("Roblox publication destination", function()
 	it("normalizes a destination into the opaque descriptor of the Roblox adapter", function()
 		local declared = Destination.create(lawful {})
 		expect(declared.adapter):toEqual "roblox"
-		expect(declared.descriptor):toEqual {
-			creator = { type = "group", id = "123456" },
-			assetType = "Image",
-			visibility = "private",
-			credentialName = "FIXTURE_PUBLISH_KEY",
-			verifyDependencies = false,
-		}
+		expect(declared.descriptor):toEqual(lawful { visibility = "private", verifyDependencies = false })
 		local plain = iconBrief("roblox", nil, nil)
 		local branded = iconBrief("roblox", declared, nil)
 		expect(Generate.briefFingerprint(branded)).never:toEqual(Generate.briefFingerprint(plain))
 		expect(Destination.read(assert(branded.delivery.destination)).visibility):toEqual "private"
-		local named = Destination.create(lawful { displayName = "Fixture Icon", description = "A fixture icon" })
-		expect(Destination.read(named).displayName):toEqual "Fixture Icon"
-		expect(Destination.read(named).description):toEqual "A fixture icon"
-		local update = Destination.read(Destination.create(lawful { visibility = "restricted", assetId = "555" }))
+		local named = declare { displayName = "Fixture Icon", description = "A fixture icon" }
+		expect({ named.displayName, named.description }):toEqual { "Fixture Icon", "A fixture icon" }
+		local update = declare { visibility = "restricted", assetId = "555" }
 		expect(update.assetId):toEqual "555"
 		expect(update.visibility):toEqual "restricted"
-		local granting = Destination.create(lawful { grantUniverses = { 111, 222 } })
-		expect(Destination.read(granting).grantUniverses):toEqual { 111, 222 }
-		local verifying = Destination.create(lawful { grantUniverses = { 111 }, verifyDependencies = true })
-		expect(Destination.read(verifying).verifyDependencies):toEqual(true)
-		expect(function() Destination.create(lawful { verifyDependencies = true }) end):toThrow "requires grantUniverses"
-		expect(function() Destination.create(lawful { grantUniverses = { 111 }, verifyDependencies = "yes" }) end):toThrow "must be a boolean"
+		expect(declare({ grantUniverses = { 111, 222 } }).grantUniverses):toEqual { 111, 222 }
+		expect(declare({ grantUniverses = { 111 }, verifyDependencies = true }).verifyDependencies):toEqual(true)
+		refuses("requires grantUniverses", { verifyDependencies = true })
+		refuses("must be a boolean", { grantUniverses = { 111 }, verifyDependencies = "yes" })
 	end)
 
 	it("reads back only the normalized roblox descriptor", function()
-		expect(function() Destination.read { adapter = "other", descriptor = {} } end):toThrow "roblox adapter"
-		expect(
-			function() Destination.read { adapter = "roblox", descriptor = { creator = { type = "group", id = "1" } } } end
-		):toThrow "assetType"
-		expect(
-			function()
-				Destination.read {
-					adapter = "roblox",
-					descriptor = {
-						creator = { type = "group", id = "123456" },
-						assetType = "Image",
-						credentialName = "FIXTURE_PUBLISH_KEY",
-					},
-				}
-			end
-		):toThrow "normalized descriptor"
+		local function unreadable(message: string, adapter: string, descriptor: Fields)
+			expect(function() Destination.read { adapter = adapter, descriptor = descriptor } end):toThrow(message)
+		end
+		unreadable("roblox adapter", "other", {})
+		unreadable("assetType", "roblox", { creator = { type = "group", id = "1" } })
+		unreadable("normalized descriptor", "roblox", lawful {})
 	end)
 
 	it("refuses a malformed grantUniverses", function()
-		expect(function() Destination.create(lawful { grantUniverses = {} }) end):toThrow "non-empty"
-		expect(function() Destination.create(lawful { grantUniverses = { 0 } }) end):toThrow "grantUniverses"
-		expect(function() Destination.create(lawful { grantUniverses = { -1 } }) end):toThrow "grantUniverses"
-		expect(function() Destination.create(lawful { grantUniverses = { 1.5 } }) end):toThrow "grantUniverses"
-		expect(function() Destination.create(lawful { grantUniverses = { "111" } }) end):toThrow "grantUniverses"
-		expect(function() Destination.create(lawful { grantUniverses = { 111, 111 } }) end):toThrow "repeat"
-		expect(function() Destination.create(lawful { grantUniverses = "111" }) end):toThrow "grantUniverses"
+		refuses("non-empty", { grantUniverses = {} })
+		refuses("repeat", { grantUniverses = { 111, 111 } })
+		for _, universes in { { 0 }, { -1 }, { 1.5 }, { "111" }, "111" } do
+			refuses("grantUniverses", { grantUniverses = universes })
+		end
 	end)
 
 	it("refuses a credential value, public visibility, an unowned creator, and unknown fields", function()
-		expect(function() Destination.create(lawful { credentialName = "sk-live-0123456789abcdef" }) end):toThrow "environment variable"
-		expect(function() Destination.create(lawful { credentialName = "lowercase_name" }) end):toThrow "environment variable"
-		expect(function() Destination.create(lawful { visibility = "public" }) end):toThrow "private or restricted"
-		expect(function() Destination.create(lawful { creator = { type = "studio", id = "1" } }) end):toThrow "creator"
-		expect(function() Destination.create(lawful { creator = { type = "group", id = "" } }) end):toThrow "creator"
-		expect(function() Destination.create(lawful { assetType = "" }) end):toThrow "assetType"
-		expect(function() Destination.create(lawful { assetId = "" }) end):toThrow "assetId"
-		expect(function() Destination.create(lawful { displayName = "Fixture Icon" }) end):toThrow "displayName and description"
-		expect(function() Destination.create(lawful { displayName = "", description = "Fixture description" }) end):toThrow "displayName and description"
-		expect(function() Destination.create(lawful { apiKey = "smuggled" }) end):toThrow "unknown field"
-		expect(function() Destination.create(lawful { creator = { type = "group", id = "1", token = "smuggled" } }) end):toThrow "unknown field"
+		local smuggled = { type = "group", id = "1", token = "smuggled" }
+		refuses("environment variable", { credentialName = "sk-live-0123456789abcdef" })
+		refuses("environment variable", { credentialName = "lowercase_name" })
+		refuses("private or restricted", { visibility = "public" })
+		refuses("creator", { creator = { type = "studio", id = "1" } }, { creator = { type = "group", id = "" } })
+		refuses("assetType", { assetType = "" })
+		refuses("assetId", { assetId = "" })
+		refuses("displayName and description", { displayName = "Fixture Icon" })
+		refuses("displayName and description", { displayName = "", description = "Fixture description" })
+		refuses("unknown field", { apiKey = "smuggled" }, { creator = smuggled })
 	end)
 end)
 

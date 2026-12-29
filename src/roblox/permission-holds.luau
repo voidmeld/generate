@@ -19,9 +19,7 @@ export type Report = {
 }
 
 local CONTRACT = "generate.roblox.permission-holds.v1"
-local MAX_SAFE_ID = 9007199254740992
-local HELD = "held"
-local ABSENT = "absent"
+local HELD, ABSENT = "held", "absent"
 local BOUNDARY: { string } = {
 	"the observation comes from the consumer's reader; this module sends nothing and grants nothing",
 	"an asset the reader does not name, or names with any other state, is unknown and never held",
@@ -29,25 +27,13 @@ local BOUNDARY: { string } = {
 }
 
 local function problem(options: unknown): string?
-	if
-		type(options) ~= "table"
-		or type(Wire.field(options, "read")) ~= "function"
-		or Wire.text(Wire.field(options, "source")) == nil
-	then
+	if not Wire.hasFunctions(options, { "read" }) or Wire.text(Wire.field(options, "source")) == nil then
 		return "a permission check requires a reader and the name of its source"
 	end
 	return nil
 end
 
-local function universe(value: unknown): string?
-	if type(value) == "string" and Wire.numericId(value) ~= value then return nil end
-	local id = Wire.numericId(value)
-	local numeric = if id then tonumber(id) else nil
-	if id == nil or numeric == nil or #id > 16 or numeric >= MAX_SAFE_ID or string.format("%.0f", numeric) ~= id then
-		return nil
-	end
-	return id
-end
+local function universe(value: unknown): string? return Wire.safeId(value) end
 
 local function verify(options: Options, universeValue: Universe, assetIds: { string }): Report
 	local invalid = problem(options)
@@ -57,8 +43,7 @@ local function verify(options: Options, universeValue: Universe, assetIds: { str
 	if type(assetIds) ~= "table" or #assetIds == 0 then
 		error("Generate permission check requires a nonempty array of asset ids", 2)
 	end
-	local ordered: { string } = {}
-	local wanted: { [string]: boolean } = {}
+	local ordered: { string }, wanted: { [string]: boolean } = {}, {}
 	for _, assetId in assetIds do
 		if Wire.numericId(assetId) ~= assetId then
 			error("Generate permission check requires positive numeric asset ids", 2)
@@ -69,9 +54,8 @@ local function verify(options: Options, universeValue: Universe, assetIds: { str
 	end
 	table.sort(ordered)
 
-	local diagnostics: { string } = {}
+	local diagnostics: { string }, states: { [string]: unknown } = {}, {}
 	local ok, observed = pcall(options.read, universeId, table.clone(ordered))
-	local states: { [string]: unknown } = {}
 	if not ok then
 		table.insert(diagnostics, "the permission read failed: " .. string.sub(tostring(observed), 1, 500))
 	elseif type(observed) ~= "table" then
@@ -86,18 +70,10 @@ local function verify(options: Options, universeValue: Universe, assetIds: { str
 		end
 	end
 
-	local held: { string } = {}
-	local absent: { string } = {}
-	local unknown: { string } = {}
+	local held: { string }, absent: { string }, unknown: { string } = {}, {}, {}
 	for _, assetId in ordered do
 		local state = states[assetId]
-		if state == HELD then
-			table.insert(held, assetId)
-		elseif state == ABSENT then
-			table.insert(absent, assetId)
-		else
-			table.insert(unknown, assetId)
-		end
+		table.insert(if state == HELD then held elseif state == ABSENT then absent else unknown, assetId)
 	end
 	table.sort(diagnostics)
 	return {

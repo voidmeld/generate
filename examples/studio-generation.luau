@@ -19,6 +19,7 @@ assert(call.tool == "generate_mesh" and call.arguments.maxTriangles == 2000, "th
 local readbackScript = Studio.readback "generation-tag-1"
 assert(string.find(readbackScript, "generation-tag-1", 1, true) ~= nil, "the readback finds the result by its tag")
 
+local content = { mesh = "asset://mesh/example-house", texture = "asset://texture/example-house" }
 local facts: Studio.Facts = {
 	studioVersion = "0.750.0.7502041",
 	path = "Workspace.House",
@@ -26,12 +27,7 @@ local facts: Studio.Facts = {
 	size = { 9.94, 8, 8.76 },
 	triangles = 1840,
 	parts = {
-		{
-			name = "house",
-			className = "MeshPart",
-			size = { 9.94, 8, 8.76 },
-			content = { mesh = "asset://mesh/example-house", texture = "asset://texture/example-house" },
-		},
+		{ name = "house", className = "MeshPart", size = { 9.94, 8, 8.76 }, content = content },
 	},
 }
 local job: Studio.Job = {
@@ -57,13 +53,14 @@ heavy.triangles = 5000
 local over = Studio.accept(brief, call, heavy, job)
 assert(not over.ok and over.stage == "budget", "a result over the triangle budget is refused")
 
+local reference: Generate.ArtifactRef = { id = artifact.id, digest = artifact.digest, digestAlgorithm = "sha256" }
 local packet = Generate.reviewPacket({
 	id = "example.house.v1/review",
 	candidate = {
 		candidateId = "example.house",
 		revision = 1,
 		producer = "example-author",
-		artifacts = { { id = artifact.id, digest = artifact.digest, digestAlgorithm = "sha256" } },
+		artifacts = { reference },
 	},
 	evidence = {
 		{

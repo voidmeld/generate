@@ -64,16 +64,13 @@ local DEFAULT_DETAILS_BASE_URL = "https://economy.roblox.com/v2/assets"
 local RECORD_SOURCE = "asset-record"
 local DETAILS_SOURCE = "public-asset-details"
 local PRIVACY_UNOBSERVABLE = "unobservable-through-the-read-only-asset-record"
-local MODERATION_UNOBSERVABLE = "unobservable-through-the-public-asset-details"
-local STATE_UNOBSERVABLE = "unobservable-through-the-public-asset-details"
-local ACTIVE = "Active"
+local DETAILS_UNOBSERVABLE = "unobservable-through-the-public-asset-details"
 local DEFAULT_RETRIES = 5
 local DEFAULT_MIN_INTERVAL_SECONDS = 0.55
 local RETRY_BASE_SECONDS = 1
 local MAX_RESET_SECONDS = 60
 
 local APPROVED_STATES: { [string]: boolean } = { Active = true, Approved = true }
-local THROTTLED_STATUSES: { [number]: boolean } = { [429] = true, [503] = true }
 
 local ASSET_TYPE_NAMES: { [number]: string } = {
 	[1] = "Image",
@@ -96,28 +93,15 @@ local BOUNDARY: { string } = {
 local paceValues: { [Options]: number } = {}
 local paceState = setmetatable(paceValues, { __mode = "k" })
 
-local function validOwner(owner: unknown): boolean
-	local creatorType, creatorId = field(owner, "creatorType"), field(owner, "creatorId")
-	return (creatorType == "Group" or creatorType == "User")
-		and type(creatorId) == "string"
-		and string.match(creatorId, "^[1-9][0-9]*$") ~= nil
-end
-
 local function requireOptions(options: Options)
 	if type(options) ~= "table" or type(options.send) ~= "function" or type(options.decode) ~= "function" then
 		error("Generate asset readback requires an authorized transport and a JSON decoder", 3)
 	end
-	if not validOwner(options.owner) then
+	local creatorType, creatorId = field(options.owner, "creatorType"), field(options.owner, "creatorId")
+	local typed = creatorType == "Group" or creatorType == "User"
+	if not typed or type(creatorId) ~= "string" or string.match(creatorId, "^[1-9][0-9]*$") == nil then
 		error("Generate asset readback requires a declared Group or User creator identity", 3)
 	end
-end
-
-local function assetRecordUrl(assetId: string, baseUrl: string?): string
-	return (baseUrl or DEFAULT_BASE_URL) .. "/" .. assetId
-end
-
-local function publicDetailsUrl(assetId: string, baseUrl: string?): string
-	return (baseUrl or DEFAULT_DETAILS_BASE_URL) .. "/" .. assetId .. "/details"
 end
 
 local function normalizedId(value: unknown): string return Wire.numericId(value) or "" end
@@ -125,11 +109,9 @@ local function normalizedId(value: unknown): string return Wire.numericId(value)
 local function creatorOf(document: unknown): (string, string)
 	local creator = field(field(document, "creationContext"), "creator")
 	if type(creator) ~= "table" then creator = field(document, "creator") end
-	local groupId = normalizedId(field(creator, "groupId"))
+	local groupId, userId = normalizedId(field(creator, "groupId")), normalizedId(field(creator, "userId"))
 	if groupId ~= "" then return "Group", groupId end
-	local userId = normalizedId(field(creator, "userId"))
-	if userId ~= "" then return "User", userId end
-	return "unknown", ""
+	return if userId ~= "" then "User" else "unknown", userId
 end
 
 local function unknownRecord(assetId: string, status: number, diagnostic: string): Record
@@ -166,13 +148,10 @@ local function parse(options: Options, assetId: string, status: number, body: st
 	if status ~= 200 then
 		return unknownRecord(assetId, status, ("the asset record answered HTTP %d"):format(status))
 	end
-	local ok, document = pcall(options.decode, body)
-	if not ok or type(document) ~= "table" then
-		return unknownRecord(assetId, status, "the asset record is not deserializable JSON")
-	end
+	local document = Wire.decodeJsonObject(options.decode, body)
+	if document == nil then return unknownRecord(assetId, status, "the asset record is not deserializable JSON") end
 	local creatorType, creatorId = creatorOf(document)
 	local record = observed(options, assetId, creatorType, creatorId)
-	local moderationState = text(field(field(document, "moderationResult"), "moderationState"), "unknown")
 	local path = text(field(document, "path"), "")
 	local returned = normalizedId(field(document, "assetId"))
 	if returned == "" then returned = normalizedId(string.match(path, "^assets/(%d+)$")) end
@@ -180,7 +159,7 @@ local function parse(options: Options, assetId: string, status: number, body: st
 	record.path = path
 	record.assetType = text(field(document, "assetType"), "unknown")
 	record.displayName = text(field(document, "displayName"), "")
-	record.moderationState = moderationState
+	record.moderationState = text(field(field(document, "moderationResult"), "moderationState"), "unknown")
 	record.state = text(field(document, "state"), "unknown")
 	record.revisionId = text(field(document, "revisionId"), "")
 	if returned == "" then
@@ -192,26 +171,17 @@ local function parse(options: Options, assetId: string, status: number, body: st
 end
 
 local function parseDetails(options: Options, assetId: string, refused: Record, status: number, body: string): Record
-	if status ~= 200 then return refused end
-	local ok, document = pcall(options.decode, body)
-	if not ok or type(document) ~= "table" then return refused end
-	if normalizedId(field(document, "AssetId")) ~= assetId then return refused end
+	local document = if status == 200 then Wire.decodeJsonObject(options.decode, body) else nil
+	if document == nil or normalizedId(document.AssetId) ~= assetId then return refused end
 	local creator = field(document, "Creator")
-	if type(creator) ~= "table" then return refused end
-	local creatorTypeValue = field(creator, "CreatorType")
-	local creatorType = if creatorTypeValue == "Group"
-		then "Group"
-		elseif creatorTypeValue == "User" then "User"
-		else "unknown"
-	local creatorId = normalizedId(field(creator, "CreatorTargetId"))
-	if creatorType == "unknown" or creatorId == "" then return refused end
+	local creatorType, creatorId = field(creator, "CreatorType"), normalizedId(field(creator, "CreatorTargetId"))
+	if (creatorType ~= "Group" and creatorType ~= "User") or creatorId == "" then return refused end
 	local record = observed(options, assetId, creatorType, creatorId)
 	local declaredType = field(document, "AssetTypeId")
 	local typeId = if type(declaredType) == "number" then declaredType else -1
 	record.assetType = ASSET_TYPE_NAMES[typeId] or ("AssetTypeId:" .. tostring(typeId))
 	record.displayName = text(field(document, "Name"), "")
-	record.moderationState = MODERATION_UNOBSERVABLE
-	record.state = STATE_UNOBSERVABLE
+	record.moderationState, record.state = DETAILS_UNOBSERVABLE, DETAILS_UNOBSERVABLE
 	record.source = DETAILS_SOURCE
 	return record
 end
@@ -228,17 +198,13 @@ local function resetSeconds(headers: unknown): number?
 end
 
 local function pace(options: Options, sleep: (seconds: number) -> ())
-	local clock = options.clock
+	local clock, last = options.clock, paceState[options]
 	if clock == nil then return end
-	local interval = options.minIntervalSeconds or DEFAULT_MIN_INTERVAL_SECONDS
 	local now = clock()
-	local last = paceState[options]
-	if last ~= nil then
-		local wait = interval - (now - last)
-		if wait > 0 then
-			sleep(wait)
-			now = clock()
-		end
+	local wait = if last then (options.minIntervalSeconds or DEFAULT_MIN_INTERVAL_SECONDS) - (now - last) else 0
+	if wait > 0 then
+		sleep(wait)
+		now = clock()
 	end
 	paceState[options] = now
 end
@@ -253,23 +219,14 @@ local function readback(options: Options, assetId: string): Record
 	while true do
 		attempt += 1
 		if options.paced == true then pace(options, sleep) end
-		local request: Wire.AuthorizedRequest = {
-			method = "GET",
-			url = assetRecordUrl(id, options.baseUrl),
-			headers = { Accept = "application/json" },
-		}
-		local ok, response = pcall(options.send, request)
+		local ok, response = pcall(Wire.authorizedGet, options.send, (options.baseUrl or DEFAULT_BASE_URL) .. "/" .. id)
 		if not ok then return unknownRecord(id, 0, "the read failed: " .. string.sub(tostring(response), 1, 500)) end
-		if THROTTLED_STATUSES[response.status] ~= true or attempt > retries then
+		if (response.status ~= 429 and response.status ~= 503) or attempt > retries then
 			local record = parse(options, id, response.status, response.body)
 			local sendPublic = options.sendPublic
 			if response.status ~= 403 or sendPublic == nil then return record end
-			local detailsRequest: Wire.AuthorizedRequest = {
-				method = "GET",
-				url = publicDetailsUrl(id, options.detailsBaseUrl),
-				headers = { Accept = "application/json" },
-			}
-			local detailsOk, details = pcall(sendPublic, detailsRequest)
+			local detailsUrl = (options.detailsBaseUrl or DEFAULT_DETAILS_BASE_URL) .. "/" .. id .. "/details"
+			local detailsOk, details = pcall(Wire.authorizedGet, sendPublic, detailsUrl)
 			if not detailsOk then return record end
 			return parseDetails(options, id, record, details.status, details.body)
 		end
@@ -280,31 +237,39 @@ end
 local function census(options: Options, rootAssetId: string, dependencyAssetIds: { string }): Census
 	requireOptions(options)
 	local root = readback(options, rootAssetId)
-	local dependencies: { Record } = {}
-	local foreignOwned: { string } = {}
-	local moderationNotApproved: { string } = {}
-	local moderationUnobserved: { string } = {}
-	local inactive: { string } = {}
-	local unresolved: { string } = {}
-	local ownedCount = 0
-	local foreignPossible = false
-
+	local result: Census = {
+		contract = CONTRACT,
+		rootAssetId = root.assetId,
+		root = root,
+		dependencies = {},
+		dependencyCount = 0,
+		ownedCount = 0,
+		foreignOwned = {},
+		moderationNotApproved = {},
+		moderationUnobserved = {},
+		inactive = {},
+		foreignOwnershipPossible = false,
+		unresolved = {},
+		privacyObservable = false,
+		closed = false,
+		boundary = BOUNDARY,
+	}
 	local function account(record: Record)
-		if record.diagnostic ~= "" then table.insert(unresolved, record.assetId .. ": " .. record.diagnostic) end
+		local id, moderation, state = record.assetId, record.moderationState, record.state
+		if record.diagnostic ~= "" then table.insert(result.unresolved, id .. ": " .. record.diagnostic) end
 		if record.ownedByDeclaredCreator then
-			ownedCount += 1
+			result.ownedCount += 1
 		else
-			table.insert(foreignOwned, record.assetId .. ": " .. record.creatorType .. " " .. record.creatorId)
-			foreignPossible = true
+			table.insert(result.foreignOwned, id .. ": " .. record.creatorType .. " " .. record.creatorId)
 		end
-		if record.moderationState == MODERATION_UNOBSERVABLE then
-			table.insert(moderationUnobserved, record.assetId)
-		elseif APPROVED_STATES[record.moderationState] ~= true then
-			table.insert(moderationNotApproved, record.assetId .. ": " .. record.moderationState)
+		if moderation == DETAILS_UNOBSERVABLE then
+			table.insert(result.moderationUnobserved, id)
+		elseif APPROVED_STATES[moderation] ~= true then
+			table.insert(result.moderationNotApproved, id .. ": " .. moderation)
 		end
-		local unread = record.state == "unknown" and record.diagnostic ~= ""
-		if record.state ~= ACTIVE and record.state ~= STATE_UNOBSERVABLE and not unread then
-			table.insert(inactive, record.assetId .. ": " .. record.state)
+		local unread = state == "unknown" and record.diagnostic ~= ""
+		if state ~= "Active" and state ~= DETAILS_UNOBSERVABLE and not unread then
+			table.insert(result.inactive, id .. ": " .. state)
 		end
 	end
 
@@ -313,37 +278,23 @@ local function census(options: Options, rootAssetId: string, dependencyAssetIds:
 	for _, dependencyId in dependencyAssetIds do
 		local id = normalizedId(dependencyId)
 		if id == "" then
-			table.insert(unresolved, tostring(dependencyId) .. ": the asset id is not a positive integer")
+			table.insert(result.unresolved, tostring(dependencyId) .. ": the asset id is not a positive integer")
 		elseif not seen[id] then
 			seen[id] = true
 			local record = readback(options, id)
-			table.insert(dependencies, record)
+			table.insert(result.dependencies, record)
 			account(record)
 		end
 	end
-
-	return {
-		contract = CONTRACT,
-		rootAssetId = root.assetId,
-		root = root,
-		dependencies = dependencies,
-		dependencyCount = #dependencies,
-		ownedCount = ownedCount,
-		foreignOwned = foreignOwned,
-		moderationNotApproved = moderationNotApproved,
-		moderationUnobserved = moderationUnobserved,
-		inactive = inactive,
-		foreignOwnershipPossible = foreignPossible,
-		unresolved = unresolved,
-		privacyObservable = false,
-		closed = #foreignOwned == 0 and #moderationNotApproved == 0 and #inactive == 0 and #unresolved == 0,
-		boundary = BOUNDARY,
-	}
+	result.dependencyCount = #result.dependencies
+	result.foreignOwnershipPossible = #result.foreignOwned > 0
+	result.closed = #result.foreignOwned + #result.moderationNotApproved + #result.inactive + #result.unresolved == 0
+	return result
 end
 
 return {
 	SOURCES = { record = RECORD_SOURCE, details = DETAILS_SOURCE },
-	UNOBSERVABLE = { privacy = PRIVACY_UNOBSERVABLE, moderation = MODERATION_UNOBSERVABLE, state = STATE_UNOBSERVABLE },
+	UNOBSERVABLE = { privacy = PRIVACY_UNOBSERVABLE, moderation = DETAILS_UNOBSERVABLE, state = DETAILS_UNOBSERVABLE },
 	APPROVED_STATES = APPROVED_STATES,
 	readback = readback,
 	census = census,

@@ -5,8 +5,9 @@ local Test = require "./harness"
 local describe, it, expect = Test.describe, Test.it, Test.expect
 
 describe("delivery evidence", function()
+	local check = Roblox.delivery.quarantineRefusal
+
 	it("rejects held paths, copied payloads and sidecar references", function()
-		local check = Roblox.delivery.quarantineRefusal
 		expect(check({ path = "a\\held-back\\x" }, "bytes", "d")):toContain "source"
 		expect(check({ path = "x", digests = { d = "held" } }, "bytes", "d")):toContain "held"
 		expect(check({ path = "x", sidecar = "blocked", markers = { "blocked" } }, "bytes", "d")):toContain "marker"
@@ -14,14 +15,10 @@ describe("delivery evidence", function()
 		expect(check({ path = "x" }, "bytes", "d")):toBe(nil)
 	end)
 	it("requires a readable dependency list for binary sources", function()
-		local check = Roblox.delivery.quarantineRefusal
+		local function readModel(_: string) return { ok = true, assetIds = { 42 } } end
 		expect(check({ path = "m" }, "<roblox!", "d")):toContain "reader"
 		expect(check({ path = "m", readModel = Roblox.rbxm.read }, "<roblox!", "d")):toContain "dependencies"
-		expect(check({
-			path = "m",
-			markers = { "42" },
-			readModel = function(_: string) return { ok = true, assetIds = { 42 } } end,
-		}, "<roblox!", "d")):toContain "dependency"
+		expect(check({ path = "m", markers = { "42" }, readModel = readModel }, "<roblox!", "d")):toContain "dependency"
 	end)
 	it("binds review to exact bytes", function()
 		local review: Roblox.DeliveryReview =

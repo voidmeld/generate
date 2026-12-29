@@ -34,11 +34,9 @@ local DEFAULT_BACKGROUND: Codec.Rgba = { r = 0, g = 0, b = 0, a = 255 }
 
 type Loaded = { role: string, image: Codec.Image?, sha256: string? }
 
-local function whole(value: unknown, minimum: number): boolean
-	return type(value) == "number" and value % 1 == 0 and value >= minimum
+local function channel(value: unknown): boolean
+	return Deliver.whole(value, 0) and type(value) == "number" and value <= 255
 end
-
-local function channel(value: unknown): boolean return whole(value, 0) and type(value) == "number" and value <= 255 end
 
 local function refusal(reason: string): Result return { ok = false, reason = reason } end
 
@@ -59,9 +57,11 @@ end
 
 local function sheet(config: Config, panels: { Panel }): Result
 	local height = config.height
-	if height ~= nil and not whole(height, 1) then return refusal "the sheet height must be a whole positive number" end
+	if height ~= nil and not Deliver.whole(height, 1) then
+		return refusal "the sheet height must be a whole positive number"
+	end
 	local gap = if config.gap == nil then DEFAULT_GAP else config.gap
-	if not whole(gap, 0) then return refusal "the sheet gap must be a whole number of pixels" end
+	if not Deliver.whole(gap, 0) then return refusal "the sheet gap must be a whole number of pixels" end
 	local background = config.background or DEFAULT_BACKGROUND
 	if
 		type(background) ~= "table"
@@ -103,56 +103,42 @@ local function sheet(config: Config, panels: { Panel }): Result
 
 	local placements: { Placement } = {}
 	local sources: { [number]: Codec.Image } = {}
-	local x = 0
+	local width = 0
 	for index, entry in loaded do
 		if index > 1 then
-			x += gap
+			width += gap
 		end
 		local image = entry.image
-		if image == nil then
-			table.insert(
-				placements,
-				{ role = entry.role, x = x, y = 0, width = rowHeight, height = rowHeight, empty = true }
-			)
-			x += rowHeight
-			continue
-		end
 		local placed = image
-		if height ~= nil and image.height ~= height then
-			local width = math.max(1, math.floor(image.width * height / image.height + 0.5))
-			placed = Deliver.resize(image, width, height)
+		if image and height and image.height ~= height then
+			placed = Deliver.resize(image, math.max(1, math.floor(image.width * height / image.height + 0.5)), height)
 		end
-		table.insert(placements, {
+		local placement: Placement = {
 			role = entry.role,
-			x = x,
-			y = (rowHeight - placed.height) // 2,
-			width = placed.width,
-			height = placed.height,
-			empty = false,
-			sourceWidth = image.width,
-			sourceHeight = image.height,
+			x = width,
+			y = if placed then (rowHeight - placed.height) // 2 else 0,
+			width = if placed then placed.width else rowHeight,
+			height = if placed then placed.height else rowHeight,
+			empty = placed == nil,
+			sourceWidth = if image then image.width else nil,
+			sourceHeight = if image then image.height else nil,
 			sha256 = entry.sha256,
-		})
-		sources[index] = placed
-		x += placed.width
+		}
+		placements[index], sources[index] = placement, placed
+		width += placement.width
 	end
 
-	local width = x
 	local pixels = buffer.create(width * rowHeight * 4)
+	local fill = background.r + background.g * 0x100 + background.b * 0x10000 + background.a * 0x1000000
 	for index = 0, width * rowHeight - 1 do
-		local at = index * 4
-		buffer.writeu8(pixels, at, background.r)
-		buffer.writeu8(pixels, at + 1, background.g)
-		buffer.writeu8(pixels, at + 2, background.b)
-		buffer.writeu8(pixels, at + 3, background.a)
+		buffer.writeu32(pixels, index * 4, fill)
 	end
-	for index, placement in placements do
-		local source = sources[index]
-		if source == nil then continue end
-		for row = 0, placement.height - 1 do
-			for column = 0, placement.width - 1 do
+	for index, source in sources do
+		local placement = placements[index]
+		for row = 0, source.height - 1 do
+			for column = 0, source.width - 1 do
 				local at = ((placement.y + row) * width + placement.x + column) * 4
-				blend(pixels, at, source.pixels, (row * placement.width + column) * 4)
+				blend(pixels, at, source.pixels, (row * source.width + column) * 4)
 			end
 		end
 	end

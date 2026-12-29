@@ -57,8 +57,8 @@ local COMPLETED = "COMPLETE"
 local UNATTEMPTED = "chunk unattempted"
 local MAX_ATTEMPTS = 20
 
-local object = Wire.object
-local strings = Wire.strings
+local field, strings, whole = Wire.field, Wire.strings, Wire.positiveInt
+local KEEP = "keep the asset set, chunk size and confirmed answers unchanged"
 
 local function grantSet(sha256: (bytes: string) -> string, assetIds: { string }): string
 	return sha256(table.concat(assetIds, "\n"))
@@ -67,13 +67,11 @@ end
 local function invalid(config: Config): string?
 	if type(config) ~= "table" then return "the configuration must be a table" end
 	if Holds.universe(config.universeId) == nil then return "the universe id must be a positive whole number" end
-	if config.holds ~= nil then
-		local unreadable = Holds.problem(config.holds)
-		if unreadable then return unreadable end
-	end
+	local unreadable = if config.holds ~= nil then Holds.problem(config.holds) else nil
+	if unreadable then return unreadable end
 	if Wire.numericId(config.groupId) ~= config.groupId then return "the group id must be a positive numeric string" end
 	for _, name in { "send", "decode", "encode", "sha256" } do
-		if type(Wire.field(config, name)) ~= "function" then return name .. " is required" end
+		if type(field(config, name)) ~= "function" then return name .. " is required" end
 	end
 	local store, scope = config.store, config.scope
 	if
@@ -88,9 +86,7 @@ local function invalid(config: Config): string?
 		type(scope) ~= "table"
 		or Wire.text(scope.root) == nil
 		or Wire.text(scope.source) == nil
-		or type(scope.closure) ~= "string"
-		or #scope.closure < 16
-		or string.match(scope.closure, "^[a-f0-9]+$") == nil
+		or Wire.hexDigest(scope.closure, 16, true) == nil
 	then
 		return "the journal scope needs a root, a source and a lowercase hex closure digest"
 	end
@@ -115,10 +111,11 @@ local function run(config: Config, assetIds: { string }): Result
 		attempt = 1,
 		sent = 0,
 	}
-	local function refuse(reason: string): Result
-		result.reason = reason
+	local function finish(status: Status, reason: string): Result
+		result.status, result.reason = status, reason
 		return result
 	end
+	local function refuse(reason: string): Result return finish("refused", reason) end
 
 	local malformed = invalid(config)
 	if malformed then return refuse(malformed) end
@@ -129,17 +126,10 @@ local function run(config: Config, assetIds: { string }): Result
 	if not chunked then return refuse((string.gsub(tostring(chunks), "^[^\n]-:%d+: ", ""))) end
 	local scope, store, sha256 = config.scope, config.store, config.sha256
 	local hashed, digest = pcall(grantSet, sha256, ordered)
-	if not hashed or type(digest) ~= "string" or #digest ~= 64 or string.match(digest, "^[a-f0-9]+$") == nil then
-		return refuse "sha256 must return 64 lowercase hex digits"
-	end
-	result.assetIds = ordered
-	result.grantSetSha256 = digest
+	if not hashed or Wire.hexDigest(digest) == nil then return refuse "sha256 must return 64 lowercase hex digits" end
+	result.assetIds, result.grantSetSha256 = ordered, digest
 
-	local function decode(bytes: string?): { [string]: unknown }?
-		if bytes == nil then return nil end
-		local ok, value = pcall(config.decode, bytes)
-		return if ok then object(value) else nil
-	end
+	local function decode(bytes: string?): { [string]: unknown }? return Wire.decodeJsonObject(config.decode, bytes) end
 
 	local chunkSize = config.chunkSize or Request.MAX_ASSETS_PER_REQUEST
 	local function chunkPaths(attempt: number, index: number): (string, string)
@@ -147,18 +137,24 @@ local function run(config: Config, assetIds: { string }): Result
 		return stem .. "write-ahead.json", stem .. "terminal.json"
 	end
 
+	local identity: { [string]: unknown } = {
+		contract = contract,
+		source = scope.source,
+		closure = scope.closure,
+		universeId = universe,
+		grantSetSha256 = digest,
+	}
 	local function row(status: string, patch: unknown, pending: { string }?): { [string]: unknown }
-		return {
-			contract = contract,
-			status = status,
-			source = scope.source,
-			closure = scope.closure,
-			universeId = universe,
-			grantSetSha256 = digest,
-			grantAssetIds = ordered,
-			pendingAssetIds = pending,
-			patch = patch,
-		}
+		local record = table.clone(identity)
+		record.status, record.patch = status, patch
+		record.grantAssetIds, record.pendingAssetIds = ordered, pending
+		return record
+	end
+	local function ours(record: { [string]: unknown }): boolean
+		for name, value in identity do
+			if record[name] ~= value then return false end
+		end
+		return Wire.sameIds(record.grantAssetIds, ordered)
 	end
 
 	local function create(path: string, record: { [string]: unknown }): (boolean, string)
@@ -177,58 +173,26 @@ local function run(config: Config, assetIds: { string }): Result
 	local terminalPath = Journal.stem(scope, digest) .. ".terminal.json"
 	local function prove(): Result
 		result.terminalPath = terminalPath
-		local holds = config.holds
-		if holds == nil then
-			result.status = "complete"
-			return result
-		end
-		local observed, proof = pcall(Holds.verify, holds, universe, ordered)
+		if config.holds == nil then return finish("complete", result.reason) end
+		local observed, proof = pcall(Holds.verify, config.holds, universe, ordered)
 		if not observed then
-			result.status = "unproven"
-			result.reason = "the grant is recorded but the permission check failed: " .. tostring(proof)
-			return result
+			return finish("unproven", "the grant is recorded but the permission check failed: " .. tostring(proof))
 		end
 		result.proof = proof
-		if proof.closed then
-			result.status = "complete"
-			return result
-		end
-		result.status = "unproven"
-		result.reason = ("the grant is recorded but the universe was not observed to hold %d of %d assets"):format(
-			#ordered - #proof.held,
-			#ordered
-		)
-		return result
-	end
-
-	local function whole(value: unknown): number?
-		return if type(value) == "number" and value >= 1 and value % 1 == 0 then value else nil
-	end
-
-	local function ours(record: { [string]: unknown }): boolean
-		return record.contract == contract
-			and record.source == scope.source
-			and record.closure == scope.closure
-			and record.universeId == universe
-			and record.grantSetSha256 == digest
-			and Wire.sameIds(record.grantAssetIds, ordered)
+		if proof.closed then return finish("complete", result.reason) end
+		local lacking = "the grant is recorded but the universe was not observed to hold %d of %d assets"
+		return finish("unproven", lacking:format(#ordered - #proof.held, #ordered))
 	end
 
 	type Round = { count: number, pending: { string } }
-	type Seen = {
-		state: "granted" | "unattempted" | "held" | "invalid",
-		reason: string,
-		outcome: Grant.ChunkOutcome?,
-		path: string?,
-		bytes: string?,
-	}
-
-	local function inspect(attempt: number, index: number, ids: { string }, round: Round?): Seen
-		local function invalid(detail: string): Seen
-			return {
-				state = "invalid",
-				reason = ("the journal of attempt %d chunk %d %s"):format(attempt, index, detail),
-			}
+	local function inspect(
+		attempt: number,
+		index: number,
+		ids: { string },
+		round: Round?
+	): (Grant.ChunkOutcome?, string, string?, string?)
+		local function invalid(detail: string): (nil, string, nil, nil)
+			return nil, ("the journal of attempt %d chunk %d %s"):format(attempt, index, detail), nil, nil
 		end
 		local aheadPath, terminalPath = chunkPaths(attempt, index)
 		local terminalRead, terminalBytes = pcall(store.read, terminalPath)
@@ -236,24 +200,18 @@ local function run(config: Config, assetIds: { string }): Result
 		if not terminalRead or not aheadRead then return invalid "could not be read" end
 		if aheadBytes == nil then
 			if terminalBytes ~= nil then return invalid "has a terminal record without a write-ahead" end
-			return { state = "unattempted", reason = UNATTEMPTED }
+			return nil, UNATTEMPTED, nil, nil
 		end
-		local function fits(record: { [string]: unknown }?, status: { string }): boolean
-			if record == nil or not ours(record) or table.find(status, tostring(record.status)) == nil then
-				return false
-			end
+		local function fits(record: { [string]: unknown }): boolean
 			local chunk = record.chunk
-			if
-				Wire.field(chunk, "attempt") ~= attempt
-				or Wire.field(chunk, "index") ~= index
-				or not Wire.sameIds(Wire.field(chunk, "assetIds"), ids)
-			then
+			if not ours(record) or field(chunk, "attempt") ~= attempt or field(chunk, "index") ~= index then
 				return false
 			end
+			if not Wire.sameIds(field(chunk, "assetIds"), ids) then return false end
 			if round == nil then return true end
-			if Wire.field(chunk, "count") ~= round.count then return false end
-			if attempt == 1 then return record.pendingAssetIds == nil end
-			return Wire.sameIds(record.pendingAssetIds, round.pending)
+			local listed = record.pendingAssetIds
+			return field(chunk, "count") == round.count
+				and (if attempt == 1 then listed == nil else Wire.sameIds(listed, round.pending))
 		end
 		local ahead = decode(aheadBytes)
 		if ahead == nil then
@@ -262,77 +220,59 @@ local function run(config: Config, assetIds: { string }): Result
 					.. "restore that file or start a new source revision"
 			)
 		end
-		local mismatch = "does not match the assets pending in this call; "
-			.. "keep the asset set, chunk size and confirmed answers unchanged"
-		if not fits(ahead, { "WRITE_AHEAD" }) then return invalid(mismatch) end
+		local mismatch = "does not match the assets pending in this call; " .. KEEP
+		if ahead.status ~= "WRITE_AHEAD" or not fits(ahead) then return invalid(mismatch) end
 		if terminalBytes == nil then
-			return {
-				state = "held",
-				reason = ("chunk %d of attempt %d has a write-ahead without a terminal outcome; "):format(
-					index,
-					attempt
-				) .. "retry refused; another flow may still be sending it",
-				path = aheadPath,
-				bytes = aheadBytes,
-			}
+			local open = "chunk %d of attempt %d has a write-ahead without a terminal outcome; "
+				.. "retry refused; another flow may still be sending it"
+			return nil, open:format(index, attempt), aheadPath, aheadBytes
 		end
 		local record = decode(terminalBytes)
-		if not fits(record, { "CHUNK_GRANTED", "HOLD" }) or record == nil then return invalid(mismatch) end
+		if record == nil or not fits(record) then return invalid(mismatch) end
 		if record.status == "HOLD" then
-			return {
-				state = "held",
-				reason = ("chunk %d of attempt %d was attempted without a confirmed grant; retry refused"):format(
-					index,
-					attempt
-				),
-				path = terminalPath,
-				bytes = terminalBytes,
-			}
+			local failed = "chunk %d of attempt %d was attempted without a confirmed grant; retry refused"
+			return nil, failed:format(index, attempt), terminalPath, terminalBytes
 		end
-		local patch = object(record.patch)
+		if record.status ~= "CHUNK_GRANTED" then return invalid(mismatch) end
+		local patch = Wire.object(record.patch)
 		local status = if patch then patch.status else nil
 		if patch == nil or type(status) ~= "number" or not Batch.complete(patch, ids) then
 			return invalid "records a grant that does not confirm its assets"
 		end
-		local aheadDigest = record.writeAheadSha256
-		return {
-			state = "granted",
-			reason = "",
-			outcome = {
-				index = index,
-				attempt = attempt,
-				assetIds = ids,
-				status = "GRANTED",
-				patch = {
-					attempted = true,
-					status = status,
-					successAssetIds = ids,
-					complete = true,
-					diagnostic = "",
-					responseBody = if type(patch.responseBody) == "string" then patch.responseBody else "",
-				},
-				writeAheadPath = aheadPath,
-				writeAheadSha256 = if type(aheadDigest) == "string" then aheadDigest else "",
-				terminalPath = terminalPath,
-				terminalSha256 = sha256(terminalBytes),
+		local outcome: Grant.ChunkOutcome = {
+			index = index,
+			attempt = attempt,
+			assetIds = ids,
+			status = "GRANTED",
+			patch = {
+				attempted = true,
+				status = status,
+				successAssetIds = ids,
+				complete = true,
+				diagnostic = "",
+				responseBody = Wire.text(patch.responseBody) or "",
 			},
+			writeAheadPath = aheadPath,
+			writeAheadSha256 = Wire.text(record.writeAheadSha256) or "",
+			terminalPath = terminalPath,
+			terminalSha256 = sha256(terminalBytes),
 		}
+		return outcome, "", nil, nil
 	end
 
 	local function recognize(finished: string): Result
 		result.chunks, result.reconciled = {}, {}
-		local terminal = decode(finished)
-		local receipts = if terminal then terminal.chunks else nil
-		local resolved = if terminal then terminal.reconciled else nil
+		local function unfit(detail: string): Result return refuse("the batch terminal exists but " .. detail) end
+		local terminal = decode(finished) or {}
+		local receipts, resolved = terminal.chunks, terminal.reconciled
 		if
-			terminal == nil
-			or not ours(terminal)
+			not ours(terminal)
 			or terminal.status ~= COMPLETED
 			or terminal.chunk ~= nil
 			or type(receipts) ~= "table"
 			or type(resolved) ~= "table"
 		then
-			return refuse "the batch terminal exists but is not a completed record of this contract, source, universe and asset set"
+			return unfit "is not a completed record of this contract, source, universe and asset set"
 		end
 		local covered: { [string]: boolean } = {}
 		local count = 0
@@ -345,52 +285,47 @@ local function run(config: Config, assetIds: { string }): Result
 			return true
 		end
 		for _, receipt in receipts do
-			local attempt, index = whole(Wire.field(receipt, "attempt")), whole(Wire.field(receipt, "index"))
-			local ids = strings(Wire.field(receipt, "assetIds"))
+			local attempt, index = whole(field(receipt, "attempt")), whole(field(receipt, "index"))
+			local ids = strings(field(receipt, "assetIds"))
 			if attempt == nil or index == nil or ids == nil or #ids == 0 then
-				return refuse "the batch terminal exists but names a malformed chunk receipt"
+				return unfit "names a malformed chunk receipt"
 			end
-			local seen = inspect(attempt, index, ids, nil)
-			local outcome = seen.outcome
-			if seen.state ~= "granted" or outcome == nil then
-				return refuse(
-					("the batch terminal exists but attempt %d chunk %d is not a recorded grant"):format(attempt, index)
-				)
+			local outcome = inspect(attempt, index, ids, nil)
+			if outcome == nil then
+				return unfit(("attempt %d chunk %d is not a recorded grant"):format(attempt, index))
 			end
-			if outcome.terminalSha256 ~= Wire.field(receipt, "terminalSha256") or not cover(ids) then
-				return refuse "the batch terminal exists but a chunk receipt does not match its file"
+			if outcome.terminalSha256 ~= field(receipt, "terminalSha256") or not cover(ids) then
+				return unfit "a chunk receipt does not match its file"
 			end
 			result.attempt = math.max(result.attempt, attempt)
 			table.insert(result.chunks, outcome)
 		end
 		for _, entry in resolved do
-			local attempt, index = whole(Wire.field(entry, "attempt")), whole(Wire.field(entry, "index"))
-			local path, recorded = Wire.field(entry, "path"), Wire.field(entry, "sha256")
-			local granted = strings(Wire.field(entry, "grantedAssetIds"))
+			local attempt, index = whole(field(entry, "attempt")), whole(field(entry, "index"))
+			local path, granted = field(entry, "path"), strings(field(entry, "grantedAssetIds"))
 			if attempt == nil or index == nil or type(path) ~= "string" or granted == nil then
-				return refuse "the batch terminal exists but names a malformed reconciled entry"
+				return unfit "names a malformed reconciled entry"
 			end
 			local aheadPath, chunkTerminal = chunkPaths(attempt, index)
 			local readable, bytes = pcall(store.read, path)
 			local record = if readable and type(bytes) == "string" then decode(bytes) else nil
 			local wanted = if path == chunkTerminal then "HOLD" elseif path == aheadPath then "WRITE_AHEAD" else ""
 			if
-				not readable
+				record == nil
 				or type(bytes) ~= "string"
-				or sha256(bytes) ~= recorded
-				or record == nil
+				or sha256(bytes) ~= field(entry, "sha256")
 				or not ours(record)
 				or record.status ~= wanted
 			then
-				return refuse(("the batch terminal exists but its reconciled file %s does not match"):format(path))
+				return unfit(("its reconciled file %s does not match"):format(path))
 			end
-			local chunkIds = strings(Wire.field(record.chunk, "assetIds")) or {}
+			local chunkIds = strings(field(record.chunk, "assetIds")) or {}
 			for _, assetId in granted do
 				if table.find(chunkIds, assetId) == nil then
-					return refuse "the batch terminal exists but a reconciled entry names an asset outside its chunk"
+					return unfit "a reconciled entry names an asset outside its chunk"
 				end
 			end
-			if not cover(granted) then return refuse "the batch terminal exists but counts an asset twice" end
+			if not cover(granted) then return unfit "counts an asset twice" end
 			result.attempt = math.max(result.attempt, attempt + 1)
 			table.insert(
 				result.reconciled,
@@ -398,11 +333,9 @@ local function run(config: Config, assetIds: { string }): Result
 			)
 		end
 		for _, assetId in ordered do
-			if not covered[assetId] then
-				return refuse("the batch terminal exists but does not cover asset " .. assetId)
-			end
+			if not covered[assetId] then return unfit("does not cover asset " .. assetId) end
 		end
-		if count ~= #ordered then return refuse "the batch terminal exists but covers assets outside the grant set" end
+		if count ~= #ordered then return unfit "covers assets outside the grant set" end
 		result.terminalSha256 = sha256(finished)
 		return prove()
 	end
@@ -412,89 +345,71 @@ local function run(config: Config, assetIds: { string }): Result
 	if finished ~= nil then return recognize(finished) end
 
 	local reconcile = config.reconciled
-	local attempt = 1
-	local pending = ordered
-	local round: { { string } } = chunks
-	local settled: { Grant.ChunkOutcome } = {}
-	local current: { Grant.ChunkOutcome } = {}
-	local unsent = false
+	local attempt, pending, round, unsent = 1, ordered, chunks, false
+	local settled: { Grant.ChunkOutcome }, current: { Grant.ChunkOutcome } = {}, {}
 	while true do
-		local shape: Round = { count = #round, pending = pending }
-		local beyond = inspect(attempt, #round + 1, {}, nil)
-		if beyond.state ~= "unattempted" then
-			return refuse(
-				("the journal of attempt %d holds more chunks than the assets pending in this call; "):format(attempt)
-					.. "keep the asset set, chunk size and confirmed answers unchanged"
-			)
+		local _, beyond = inspect(attempt, #round + 1, {}, nil)
+		if beyond ~= UNATTEMPTED then
+			local excess = "the journal of attempt %d holds more chunks than the assets pending in this call; "
+			return refuse(excess:format(attempt) .. KEEP)
 		end
-		local granted: { Grant.ChunkOutcome } = {}
-		local unsettled: { string } = {}
-		local held = false
-		for index = 1, #round do
-			local ids = round[index]
-			local seen = inspect(attempt, index, ids, shape)
-			local outcome, heldPath, heldBytes = seen.outcome, seen.path, seen.bytes
-			if seen.state == "granted" and outcome ~= nil then
+		local granted: { Grant.ChunkOutcome }, unsettled: { string }, held = {}, {}, false
+		for index, ids in round do
+			local outcome, reason, heldPath, heldBytes =
+				inspect(attempt, index, ids, { count = #round, pending = pending })
+			if outcome ~= nil then
 				table.insert(granted, outcome)
-			elseif seen.state == "unattempted" then
-				for _, assetId in ids do
-					table.insert(unsettled, assetId)
-				end
-			elseif seen.state ~= "held" or heldPath == nil or heldBytes == nil then
-				return refuse(seen.reason)
-			else
-				held = true
-				local accepted = false
-				if reconcile ~= nil then
-					local called, first = pcall(reconcile, heldPath, heldBytes)
-					accepted = called and first == true
-				end
-				if not accepted then
-					result.status = "hold"
-					result.reason = seen.reason
-					result.attempt = attempt
-					return result
-				end
-				local alreadyGranted: { string } = {}
-				if config.confirmed ~= nil then
-					local called, answer = pcall(config.confirmed, heldPath, heldBytes)
-					local named = if called then strings(answer) else nil
-					if named == nil then
-						return refuse(("confirmed must return a list of asset ids for %s"):format(heldPath))
-					end
-					for _, assetId in named do
-						if table.find(ids, assetId) == nil then
-							return refuse(
-								("confirmed named asset %s outside chunk %s"):format(assetId, tostring(index))
-							)
-						end
-						if table.find(alreadyGranted, assetId) ~= nil then
-							return refuse(("confirmed named asset %s twice"):format(assetId))
-						end
-						table.insert(alreadyGranted, assetId)
-					end
-				end
-				table.sort(alreadyGranted)
-				for _, assetId in ids do
-					if table.find(alreadyGranted, assetId) == nil then table.insert(unsettled, assetId) end
-				end
-				table.insert(result.reconciled, {
-					attempt = attempt,
-					index = index,
-					path = heldPath,
-					sha256 = sha256(heldBytes),
-					grantedAssetIds = alreadyGranted,
-				})
+				continue
+			elseif reason == UNATTEMPTED then
+				table.move(ids, 1, #ids, #unsettled + 1, unsettled)
+				continue
+			elseif heldPath == nil or heldBytes == nil then
+				return refuse(reason)
 			end
+			held = true
+			local called, accepted = false, false
+			if reconcile ~= nil then
+				called, accepted = pcall(reconcile, heldPath, heldBytes)
+			end
+			if not called or accepted ~= true then
+				result.attempt = attempt
+				return finish("hold", reason)
+			end
+			local alreadyGranted: { string }, answered: boolean, answer: unknown = {}, true, {}
+			if config.confirmed ~= nil then
+				answered, answer = pcall(config.confirmed, heldPath, heldBytes)
+			end
+			local named = if answered then strings(answer) else nil
+			if named == nil then
+				return refuse(("confirmed must return a list of asset ids for %s"):format(heldPath))
+			end
+			for _, assetId in named do
+				if table.find(ids, assetId) == nil then
+					return refuse(("confirmed named asset %s outside chunk %d"):format(assetId, index))
+				end
+				if table.find(alreadyGranted, assetId) ~= nil then
+					return refuse(("confirmed named asset %s twice"):format(assetId))
+				end
+				table.insert(alreadyGranted, assetId)
+			end
+			table.sort(alreadyGranted)
+			for _, assetId in ids do
+				if table.find(alreadyGranted, assetId) == nil then table.insert(unsettled, assetId) end
+			end
+			table.insert(result.reconciled, {
+				attempt = attempt,
+				index = index,
+				path = heldPath,
+				sha256 = sha256(heldBytes),
+				grantedAssetIds = alreadyGranted,
+			})
 		end
 		if not held then
 			current = granted
 			unsent = #unsettled > 0
 			break
 		end
-		for _, outcome in granted do
-			table.insert(settled, outcome)
-		end
+		table.move(granted, 1, #granted, #settled + 1, settled)
 		table.sort(unsettled)
 		pending = unsettled
 		if #pending > 0 and attempt >= MAX_ATTEMPTS then
@@ -510,25 +425,24 @@ local function run(config: Config, assetIds: { string }): Result
 	for _, root in config.retained or {} do
 		if root ~= scope.root then table.insert(roots, root) end
 	end
-	local function readDecoded(bytes: string?): { read [string]: unknown }? return decode(bytes) end
 	local journal: Journal.Host = {
 		list = store.list,
 		read = store.read,
-		decode = readDecoded,
-		reconciled = function(path: string, bytes: string): boolean
+		decode = decode,
+		reconciled = function(path, bytes)
 			local record = decode(bytes)
 			local status = if record then record.status else nil
 			if reconcile == nil or (status ~= "HOLD" and status ~= "WRITE_AHEAD") then return false end
 			return reconcile(path, bytes) == true
 		end,
-		sourceMatches = function(row: unknown): boolean
-			return Wire.field(row, "source") == scope.source
-				and Wire.field(row, "closure") == scope.closure
-				and Wire.field(row, "universeId") == universe
+		sourceMatches = function(row)
+			return field(row, "source") == scope.source
+				and field(row, "closure") == scope.closure
+				and field(row, "universeId") == universe
 		end,
-		grantMatches = function(row: unknown): boolean
-			local ids = strings(Wire.field(row, "grantAssetIds"))
-			return ids ~= nil and #ids > 0 and Wire.field(row, "grantSetSha256") == grantSet(sha256, ids)
+		grantMatches = function(row)
+			local ids = strings(field(row, "grantAssetIds"))
+			return ids ~= nil and #ids > 0 and field(row, "grantSetSha256") == grantSet(sha256, ids)
 		end,
 	}
 	local policy: Journal.Policy = { contract = contract, completed = COMPLETED, chunkSize = chunkSize }
@@ -536,44 +450,33 @@ local function run(config: Config, assetIds: { string }): Result
 	if not listed then return refuse("the journal could not be read: " .. tostring(problem)) end
 	if problem ~= nil then return refuse(problem) end
 
-	for _, outcome in settled do
-		table.insert(result.chunks, outcome)
-	end
-	local authority: Grant.AuthorityReceipt? = nil
-	if not unsent then
-		for _, outcome in current do
-			table.insert(result.chunks, outcome)
-		end
-	else
+	table.move(settled, 1, #settled, #result.chunks + 1, result.chunks)
+	if unsent then
 		local receipt, authorityReason = Grant.subjectAuthority({
 			send = config.send,
 			decode = config.decode,
 			baseUrl = config.baseUrl,
 			allowedVisibilities = config.allowedVisibilities,
 		}, config.credential, universe, config.groupId)
-		authority = receipt
 		result.authority = receipt
 		if receipt == nil or receipt.decision ~= Grant.DECISIONS.bound then
 			return refuse("subject authority is not bound: " .. authorityReason)
 		end
 
-		local check = config.check
 		local retried = if attempt > 1 then pending else nil
 		local host: Batch.Host<string> = {
 			universeId = universeNumber,
 			encode = config.encode,
 			progress = config.progress,
 			attempt = attempt,
-			read = function(index: number, ids: { string }): (Grant.ChunkOutcome?, string)
-				local seen = inspect(attempt, index, ids, { count = #round, pending = pending })
-				return seen.outcome, seen.reason
+			read = function(index, ids)
+				local outcome, reason = inspect(attempt, index, ids, { count = #round, pending = pending })
+				return outcome, reason
 			end,
-			prepare = function(ids: { string }): Request.Request
-				return Request.prepare(config.encode, universeNumber, ids)
-			end,
-			check = function(): string? return if check then check() else nil end,
-			paths = function(index: number): (string, string) return chunkPaths(attempt, index) end,
-			intent = function(chunk: Batch.Chunk, prepared: Request.Request, path: string): (boolean, string)
+			prepare = function(ids) return Request.prepare(config.encode, universeNumber, ids) end,
+			check = config.check or function() return nil end,
+			paths = function(index) return chunkPaths(attempt, index) end,
+			intent = function(chunk, prepared, path)
 				local record = row("WRITE_AHEAD", { attempted = false }, retried)
 				record.chunk = chunk
 				record.request = {
@@ -585,29 +488,22 @@ local function run(config: Config, assetIds: { string }): Result
 				local written, detail = create(path, record)
 				if written then return true, detail end
 				local readable, held = pcall(store.read, path)
-				if readable and held ~= nil then
-					return false,
-						("chunk %d of attempt %d was not sent, because its write-ahead already exists: %s; "):format(
-							chunk.index,
-							attempt,
-							detail
-						) .. "another flow started it first; run again after that flow ends"
-				end
-				return false, detail
+				if not readable or held == nil then return false, detail end
+				local taken = "chunk %d of attempt %d was not sent, because its write-ahead already exists: %s; "
+					.. "another flow started it first; run again after that flow ends"
+				return false, taken:format(chunk.index, attempt, detail)
 			end,
-			send = function(prepared: Request.Request): Request.Result
+			send = function(prepared)
 				result.sent += 1
 				return Request.attempt(config.send, config.decode, prepared)
 			end,
-			terminal = function(chunk: Batch.Chunk, outcome: Grant.ChunkOutcome, path: string): (string?, string)
+			terminal = function(chunk, outcome, path)
 				local status = if outcome.status == "GRANTED" then "CHUNK_GRANTED" else "HOLD"
 				local record = row(status, outcome.patch, retried)
 				record.chunk = chunk
-				record.writeAheadPath = outcome.writeAheadPath
-				record.writeAheadSha256 = outcome.writeAheadSha256
+				record.writeAheadPath, record.writeAheadSha256 = outcome.writeAheadPath, outcome.writeAheadSha256
 				local written, recorded = create(path, record)
-				if not written then return nil, recorded end
-				return path, recorded
+				return if written then path else nil, recorded
 			end,
 		}
 
@@ -616,35 +512,31 @@ local function run(config: Config, assetIds: { string }): Result
 		if not ok then
 			local last = if #result.chunks > before then result.chunks[#result.chunks] else nil
 			local unconfirmed = last ~= nil and (last.status ~= "GRANTED" or last.terminalPath == nil)
-			if not unconfirmed then return refuse(reason) end
-			result.status = "hold"
-			result.reason = reason
-			return result
+			return finish(if unconfirmed then "hold" else "refused", reason)
 		end
+	else
+		table.move(current, 1, #current, #result.chunks + 1, result.chunks)
 	end
 
-	local receipts: { { [string]: unknown } } = {}
+	local receipts = {}
 	for _, outcome in result.chunks do
-		local receipt: { [string]: unknown } = {
+		table.insert(receipts, {
 			attempt = outcome.attempt,
 			index = outcome.index,
 			assetIds = outcome.assetIds,
 			terminalPath = outcome.terminalPath,
 			terminalSha256 = outcome.terminalSha256,
-		}
-		table.insert(receipts, receipt)
+		})
 	end
 	local terminal = row(COMPLETED, { attempted = true, complete = true })
 	terminal.chunks = receipts
 	terminal.reconciled = result.reconciled
-	terminal.authority = authority
+	terminal.authority = result.authority
 	local written, recorded = create(terminalPath, terminal)
 	if not written then
 		local readable, other = pcall(store.read, terminalPath)
 		if readable and other ~= nil then return recognize(other) end
-		result.status = "hold"
-		result.reason = "every chunk is granted but the batch terminal is unavailable: " .. recorded
-		return result
+		return finish("hold", "every chunk is granted but the batch terminal is unavailable: " .. recorded)
 	end
 	result.terminalSha256 = recorded
 	return prove()
@@ -662,8 +554,7 @@ export type ChannelPlan = {
 
 local function plan(channels: { [string]: Channel }): { ChannelPlan }
 	local plans: { ChannelPlan } = {}
-	local journals: { [string]: boolean } = {}
-	local universes: { [string]: boolean } = {}
+	local journals: { [string]: boolean }, universes: { [string]: boolean } = {}, {}
 	for name, channel in channels do
 		local config = channel.config
 		local problem = invalid(config)
@@ -675,20 +566,16 @@ local function plan(channels: { [string]: Channel }): { ChannelPlan }
 			"channels require distinct names, universes and journal namespaces"
 		)
 		journals[journal], universes[universe] = true, true
-		local seen: { [string]: boolean } = {}
 		local ids: { string } = {}
 		for _, place in channel.places do
 			assert(#place.open == 0, name .. ": " .. table.concat(place.open, ", "))
 			for _, id in place.assetIds do
-				if not seen[id] then
-					seen[id] = true
-					table.insert(ids, id)
-				end
+				if not table.find(ids, id) then table.insert(ids, id) end
 			end
 		end
 		local chunks, ordered = Batch.plan(ids, config.chunkSize)
 		local digest = grantSet(config.sha256, ordered)
-		assert(#digest == 64 and digest:match "^[a-f0-9]+$", "invalid grant digest")
+		assert(Wire.hexDigest(digest), "invalid grant digest")
 		table.insert(plans, {
 			name = name,
 			universeId = universe,

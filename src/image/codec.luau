@@ -17,6 +17,8 @@ local function luma(r: number, g: number, b: number): number return (299 * r + 5
 
 local function rounded(value: number): number return math.floor(value * 10000 + 0.5) / 10000 end
 
+local function byte(value: number): number return math.clamp(math.floor(value + 0.5), 0, 255) end
+
 local function hueSaturation(r: number, g: number, b: number): (number, number, number)
 	local red, green, blue = r / 255, g / 255, b / 255
 	local maximum, minimum = math.max(red, green, blue), math.min(red, green, blue)
@@ -54,9 +56,7 @@ local function fromHueSaturation(hue: number, saturation: number, lightness: num
 		red, blue = chroma, second
 	end
 	local offset = lightness - chroma / 2
-	return math.clamp(math.floor((red + offset) * 255 + 0.5), 0, 255),
-		math.clamp(math.floor((green + offset) * 255 + 0.5), 0, 255),
-		math.clamp(math.floor((blue + offset) * 255 + 0.5), 0, 255)
+	return byte((red + offset) * 255), byte((green + offset) * 255), byte((blue + offset) * 255)
 end
 
 local function copy(image: Image): Image
@@ -72,11 +72,8 @@ local function rgba(image: Image): Image
 	end
 	local pixels = buffer.create(image.width * image.height * 4)
 	for index = 0, image.width * image.height - 1 do
-		local source, target = index * 3, index * 4
-		buffer.writeu8(pixels, target, buffer.readu8(image.pixels, source))
-		buffer.writeu8(pixels, target + 1, buffer.readu8(image.pixels, source + 1))
-		buffer.writeu8(pixels, target + 2, buffer.readu8(image.pixels, source + 2))
-		buffer.writeu8(pixels, target + 3, 255)
+		buffer.copy(pixels, index * 4, image.pixels, index * 3, 3)
+		buffer.writeu8(pixels, index * 4 + 3, 255)
 	end
 	return { width = image.width, height = image.height, channels = 4, pixels = pixels }
 end
@@ -94,13 +91,11 @@ local function encode(codec: Codec, image: Image): string
 end
 
 local function setLuma(pixels: buffer, base: number, wanted: number)
-	local red, green, blue =
-		buffer.readu8(pixels, base), buffer.readu8(pixels, base + 1), buffer.readu8(pixels, base + 2)
-	local current = luma(red, green, blue)
-	local delta = wanted - current
-	buffer.writeu8(pixels, base, math.clamp(math.floor(red + delta + 0.5), 0, 255))
-	buffer.writeu8(pixels, base + 1, math.clamp(math.floor(green + delta + 0.5), 0, 255))
-	buffer.writeu8(pixels, base + 2, math.clamp(math.floor(blue + delta + 0.5), 0, 255))
+	local r, g, b = buffer.readu8(pixels, base), buffer.readu8(pixels, base + 1), buffer.readu8(pixels, base + 2)
+	local delta = wanted - luma(r, g, b)
+	buffer.writeu8(pixels, base, byte(r + delta))
+	buffer.writeu8(pixels, base + 1, byte(g + delta))
+	buffer.writeu8(pixels, base + 2, byte(b + delta))
 end
 
 return {

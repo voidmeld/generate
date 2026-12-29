@@ -37,6 +37,7 @@ local MEDIA_TYPES: { [string]: string } = { wav = "audio/wav", mp3 = "audio/mpeg
 local SILENCE_DBFS = -120
 local WAVE_PCM = 1
 local WAVE_FLOAT = 3
+local SHORT_SCALE = 1 / 32768
 local WAVE_EXTENSIBLE = 0xFFFE
 local STREAMED_LENGTH = 0x7FFFF000
 
@@ -47,148 +48,126 @@ local function decibels(amplitude: number): number
 	return math.max(SILENCE_DBFS, math.floor(20 * math.log10(amplitude) * 100 + 0.5) / 100)
 end
 
-local function sampleReader(data: buffer, formatTag: number, bits: number): ((offset: number) -> number)?
-	if formatTag == WAVE_PCM then
-		if bits == 8 then
-			return function(offset: number): number return (buffer.readu8(data, offset) - 128) / 128 end
-		elseif bits == 16 then
-			return function(offset: number): number return buffer.readi16(data, offset) / 32768 end
-		elseif bits == 24 then
-			return function(offset: number): number
-				return (buffer.readu16(data, offset) + buffer.readi8(data, offset + 2) * 65536) / 8388608
-			end
-		elseif bits == 32 then
-			return function(offset: number): number return buffer.readi32(data, offset) / 2147483648 end
-		end
-	elseif formatTag == WAVE_FLOAT then
-		if bits == 32 then
-			return function(offset: number): number return buffer.readf32(data, offset) end
-		elseif bits == 64 then
-			return function(offset: number): number return buffer.readf64(data, offset) end
-		end
-	end
-	return nil
-end
+type Reader = (data: buffer, offset: number) -> number
+
+local READERS: { [number]: { [number]: Reader } } = {
+	[WAVE_PCM] = {
+		[8] = function(data, offset) return (buffer.readu8(data, offset) - 128) / 128 end,
+		[16] = function(data, offset) return buffer.readi16(data, offset) / 32768 end,
+		[24] = function(data, offset)
+			return (buffer.readu16(data, offset) + buffer.readi8(data, offset + 2) * 65536) / 8388608
+		end,
+		[32] = function(data, offset) return buffer.readi32(data, offset) / 2147483648 end,
+	},
+	[WAVE_FLOAT] = { [32] = buffer.readf32, [64] = buffer.readf64 },
+}
 
 type Layout = { formatTag: number, channels: number, sampleRate: number, blockAlign: number, bits: number }
-type Samples = { layout: Layout, offset: number, size: number, declared: boolean }
 
-local function wavSamples(bytes: string, data: buffer): (Samples?, string)
-	local size = #bytes
-	local layout: Layout? = nil
-	local offset = 12
-	while offset + 8 <= size do
-		local id = string.sub(bytes, offset + 1, offset + 4)
-		local length = buffer.readu32(data, offset + 4)
-		local body = offset + 8
-		if id == "fmt " then
-			if length < 16 or body + 16 > size then return nil, "the WAVE format chunk is truncated" end
-			local formatTag = buffer.readu16(data, body)
-			if formatTag == WAVE_EXTENSIBLE then
-				if length < 40 or body + 40 > size then return nil, "the WAVE extensible format chunk is truncated" end
-				formatTag = buffer.readu16(data, body + 24)
-			end
-			layout = {
-				formatTag = formatTag,
-				channels = buffer.readu16(data, body + 2),
-				sampleRate = buffer.readu32(data, body + 4),
-				blockAlign = buffer.readu16(data, body + 12),
-				bits = buffer.readu16(data, body + 14),
-			}
-		elseif id == "data" then
-			if layout == nil then return nil, "the WAVE file has no format chunk before its data" end
-			local declared = length < STREAMED_LENGTH
-			if declared and body + length > size then
-				return nil, ("the WAVE data chunk declares %d bytes and the file holds %d"):format(length, size - body)
-			end
-			local held = if declared then length else size - body
-			return { layout = layout, offset = body, size = held, declared = declared }, ""
-		end
-		offset = body + length + length % 2
-	end
-	return nil, "the WAVE file has no data chunk"
-end
-
-local function wav(bytes: string): (Stream?, string)
-	if #bytes < 12 or string.sub(bytes, 9, 12) ~= "WAVE" then return nil, "the RIFF file is not a WAVE file" end
-	local data = buffer.fromstring(bytes)
-	local samples, reason = wavSamples(bytes, data)
-	if samples == nil then return nil, reason end
-	local layout = samples.layout
-	local formatTag, channels, sampleRate = layout.formatTag, layout.channels, layout.sampleRate
-	local blockAlign, bits = layout.blockAlign, layout.bits
-	local dataOffset, dataSize = samples.offset, samples.size
-	if channels < 1 or sampleRate < 1 or bits < 8 or bits % 8 ~= 0 or blockAlign ~= channels * bits / 8 then
-		return nil, "the WAVE format chunk describes no usable sample layout"
-	end
-	local read = sampleReader(data, formatTag, bits)
+local function wavLoudness(data: buffer, offset: number, count: number, layout: Layout): (Loudness?, string)
+	local formatTag, bits = layout.formatTag, layout.bits
+	local readers = READERS[formatTag]
+	local read = if readers then readers[bits] else nil
 	if read == nil then
 		return nil, ("the WAVE sample format %d at %d bits is not PCM or IEEE float"):format(formatTag, bits)
 	end
-	local frames = dataSize // blockAlign
 	local width = bits // 8
 	local scale = 2 ^ (bits - 1)
 	local limit = if formatTag == WAVE_PCM then (scale - 1) / scale else 1
-	local count = frames * channels
+	local short = formatTag == WAVE_PCM and bits == 16
 	local peak, sum, fullScale = 0, 0, 0
-	if formatTag == WAVE_PCM and bits == 16 then
-		local inv = 1 / 32768
-		for index = 0, count - 1 do
-			local value = math.abs(buffer.readi16(data, dataOffset + index * 2)) * inv
-			if value > peak then peak = value end
-			if value >= limit then
-				fullScale += 1
-			end
-			sum += value * value
+	for at = offset, offset + (count - 1) * width, width do
+		local value = math.abs(if short then buffer.readi16(data, at) * SHORT_SCALE else read(data, at))
+		if value > peak then peak = value end
+		if value >= limit then
+			fullScale += 1
 		end
-	elseif formatTag == WAVE_PCM then
+		sum += value * value
+	end
+	if not (sum < math.huge) then
 		for index = 0, count - 1 do
-			local value = math.abs(read(dataOffset + index * width))
-			if value > peak then peak = value end
-			if value >= limit then
-				fullScale += 1
-			end
-			sum += value * value
-		end
-	else
-		for index = 0, count - 1 do
-			local value = math.abs(read(dataOffset + index * width))
-			if value ~= value or value == math.huge then
+			local value = math.abs(read(data, offset + index * width))
+			if not (value < math.huge) then
 				return nil, ("the WAVE float sample %d is not a finite number"):format(index)
 			end
-			if value > peak then peak = value end
-			if value >= limit then
-				fullScale += 1
-			end
-			sum += value * value
 		end
 	end
 	local rms = if count > 0 then math.sqrt(sum / count) else 0
 	return {
-		format = "wav",
-		sampleRate = sampleRate,
-		channels = channels,
-		frames = frames,
-		bitDepth = bits,
-		loudness = {
-			peak = rounded(peak),
-			rms = rounded(rms),
-			peakDbfs = decibels(peak),
-			rmsDbfs = decibels(rms),
-			fullScaleSamples = fullScale,
-		},
-		skippedBytes = dataSize - frames * blockAlign,
-		lengthDeclared = samples.declared,
+		peak = rounded(peak),
+		rms = rounded(rms),
+		peakDbfs = decibels(peak),
+		rmsDbfs = decibels(rms),
+		fullScaleSamples = fullScale,
 	},
 		""
 end
 
-local MPEG_BITRATES: { [string]: { number } } = {
-	v1l1 = { 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448 },
-	v1l2 = { 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384 },
-	v1l3 = { 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320 },
-	v2l1 = { 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256 },
-	v2l23 = { 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160 },
+local function wav(bytes: string): (Stream?, string)
+	local size = #bytes
+	if size < 12 or string.sub(bytes, 9, 12) ~= "WAVE" then return nil, "the RIFF file is not a WAVE file" end
+	local data = buffer.fromstring(bytes)
+	local layout: Layout? = nil
+	local offset, length = 12, 0
+	while true do
+		if offset + 8 > size then return nil, "the WAVE file has no data chunk" end
+		local id = string.sub(bytes, offset + 1, offset + 4)
+		length = buffer.readu32(data, offset + 4)
+		offset += 8
+		if id == "data" then break end
+		if id == "fmt " then
+			if length < 16 or offset + 16 > size then return nil, "the WAVE format chunk is truncated" end
+			local formatTag = buffer.readu16(data, offset)
+			if formatTag == WAVE_EXTENSIBLE then
+				if length < 40 or offset + 40 > size then
+					return nil, "the WAVE extensible format chunk is truncated"
+				end
+				formatTag = buffer.readu16(data, offset + 24)
+			end
+			layout = {
+				formatTag = formatTag,
+				channels = buffer.readu16(data, offset + 2),
+				sampleRate = buffer.readu32(data, offset + 4),
+				blockAlign = buffer.readu16(data, offset + 12),
+				bits = buffer.readu16(data, offset + 14),
+			}
+		end
+		offset += length + length % 2
+	end
+	if layout == nil then return nil, "the WAVE file has no format chunk before its data" end
+	local declared = length < STREAMED_LENGTH
+	if declared and offset + length > size then
+		return nil, ("the WAVE data chunk declares %d bytes and the file holds %d"):format(length, size - offset)
+	end
+	local held = if declared then length else size - offset
+	local channels, blockAlign, bits = layout.channels, layout.blockAlign, layout.bits
+	if channels < 1 or layout.sampleRate < 1 or bits < 8 or bits % 8 ~= 0 or blockAlign ~= channels * bits / 8 then
+		return nil, "the WAVE format chunk describes no usable sample layout"
+	end
+	local frames = held // blockAlign
+	local loudness, unreadable = wavLoudness(data, offset, frames * channels, layout)
+	if loudness == nil then return nil, unreadable end
+	return {
+		format = "wav",
+		sampleRate = layout.sampleRate,
+		channels = channels,
+		frames = frames,
+		bitDepth = bits,
+		loudness = loudness,
+		skippedBytes = held % blockAlign,
+		lengthDeclared = declared,
+	},
+		""
+end
+
+local MPEG_1_BITRATES: { { number } } = {
+	{ 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448 },
+	{ 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384 },
+	{ 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320 },
+}
+local MPEG_2_BITRATES: { { number } } = {
+	{ 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256 },
+	{ 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160 },
 }
 local MPEG_RATES: { [number]: { number } } = {
 	[3] = { 44100, 48000, 32000 },
@@ -196,56 +175,48 @@ local MPEG_RATES: { [number]: { number } } = {
 	[0] = { 11025, 12000, 8000 },
 }
 
-local function mpegFrame(data: buffer, offset: number, size: number): (number?, number, number, number, number)
-	if offset + 4 > size then return nil, 0, 0, 0, 0 end
-	local b1, b2, b3, b4 =
-		buffer.readu8(data, offset),
-		buffer.readu8(data, offset + 1),
-		buffer.readu8(data, offset + 2),
-		buffer.readu8(data, offset + 3)
-	if b1 ~= 0xFF or bit32.band(b2, 0xE0) ~= 0xE0 then return nil, 0, 0, 0, 0 end
-	local version = bit32.band(bit32.rshift(b2, 3), 3)
-	local layerBits = bit32.band(bit32.rshift(b2, 1), 3)
-	local bitrateIndex = bit32.rshift(b3, 4)
-	local rateIndex = bit32.band(bit32.rshift(b3, 2), 3)
-	local padding = bit32.band(bit32.rshift(b3, 1), 1)
-	local mono = bit32.rshift(b4, 6) == 3
+type Frame = { length: number, samples: number, sampleRate: number, channels: number, sideInfo: number }
+
+local function mpegFrame(data: buffer, offset: number, size: number): Frame?
+	if offset + 4 > size or buffer.readu8(data, offset) ~= 0xFF then return nil end
+	local b2, b3 = buffer.readu8(data, offset + 1), buffer.readu8(data, offset + 2)
+	local version, layer = bit32.extract(b2, 3, 2), 4 - bit32.extract(b2, 1, 2)
+	local bitrateIndex, rateIndex = bit32.rshift(b3, 4), bit32.extract(b3, 2, 2)
 	local rates = MPEG_RATES[version]
-	if rates == nil or layerBits == 0 or bitrateIndex == 0 or bitrateIndex == 15 or rateIndex == 3 then
-		return nil, 0, 0, 0, 0
+	if b2 < 0xE0 or rates == nil or layer == 4 or bitrateIndex == 0 or bitrateIndex == 15 or rateIndex == 3 then
+		return nil
 	end
-	local layer = 4 - layerBits
 	local first = version == 3
-	local bitrates = if first
-		then (if layer == 1 then MPEG_BITRATES.v1l1 elseif layer == 2 then MPEG_BITRATES.v1l2 else MPEG_BITRATES.v1l3)
-		else (if layer == 1 then MPEG_BITRATES.v2l1 else MPEG_BITRATES.v2l23)
-	local bitrate = bitrates[bitrateIndex] * 1000
+	local padding = bit32.extract(b3, 1)
+	local mono = bit32.rshift(buffer.readu8(data, offset + 3), 6) == 3
+	local bitrate = 1000 * (if first then MPEG_1_BITRATES[layer] else MPEG_2_BITRATES[math.min(layer, 2)])[bitrateIndex]
 	local sampleRate = rates[rateIndex + 1]
 	local samples = if layer == 1 then 384 elseif layer == 2 or first then 1152 else 576
 	local length = if layer == 1
 		then (12 * bitrate // sampleRate + padding) * 4
 		else samples // 8 * bitrate // sampleRate + padding
-	if length < 4 then return nil, 0, 0, 0, 0 end
-	local protected = bit32.band(b2, 1) == 0
-	local sideInfo = (if layer ~= 3 then 0 elseif first then (if mono then 17 else 32) else (if mono then 9 else 17))
-		+ (if protected then 2 else 0)
-	return length, samples, sampleRate, if mono then 1 else 2, sideInfo
+	local checksum = if bit32.btest(b2, 1) then 0 else 2
+	local sideInfo = if layer ~= 3 then 0 elseif first then (if mono then 17 else 32) else (if mono then 9 else 17)
+	return {
+		length = length,
+		samples = samples,
+		sampleRate = sampleRate,
+		channels = if mono then 1 else 2,
+		sideInfo = sideInfo + checksum,
+	}
 end
 
 local function declaredFrames(bytes: string, data: buffer, start: number, sideInfo: number): (boolean, number?)
 	local marker = start + 4 + sideInfo
 	local name = string.sub(bytes, marker + 1, marker + 4)
+	local at, counted = start + 50, start + 54 <= #bytes
 	if name == "Xing" or name == "Info" then
-		if marker + 12 <= #bytes and bit32.band(buffer.readu8(data, marker + 7), 1) == 1 then
-			return true, bit32.byteswap(buffer.readu32(data, marker + 8))
-		end
-		return true, nil
+		at = marker + 8
+		counted = marker + 12 <= #bytes and bit32.btest(buffer.readu8(data, marker + 7), 1)
+	elseif string.sub(bytes, start + 37, start + 40) ~= "VBRI" then
+		return false, nil
 	end
-	if string.sub(bytes, start + 37, start + 40) == "VBRI" then
-		if start + 54 <= #bytes then return true, bit32.byteswap(buffer.readu32(data, start + 50)) end
-		return true, nil
-	end
-	return false, nil
+	return true, if counted then bit32.byteswap(buffer.readu32(data, at)) else nil
 end
 
 local function mp3(bytes: string): (Stream?, string)
@@ -259,7 +230,7 @@ local function mp3(bytes: string): (Stream?, string)
 			if part >= 128 then return nil, "the ID3 tag size is malformed" end
 			tag = tag * 128 + part
 		end
-		offset = 10 + tag + (if bit32.band(buffer.readu8(data, 5), 0x10) ~= 0 then 10 else 0)
+		offset = 10 + tag + (if bit32.btest(buffer.readu8(data, 5), 0x10) then 10 else 0)
 	end
 	if size >= 128 and string.sub(bytes, size - 127, size - 125) == "TAG" then
 		size -= 128
@@ -268,29 +239,28 @@ local function mp3(bytes: string): (Stream?, string)
 	local frames, samples, skipped = 0, 0, 0
 	local declared: number? = nil
 	while offset + 4 <= size do
-		local frameLen, frameSamples, frameRate, frameChannels, frameSideInfo = mpegFrame(data, offset, size)
-		local accepted = false
-		if frameLen ~= nil and (sampleRate == 0 or frameRate == sampleRate) then
-			local following = offset + frameLen
-			accepted = following <= size and (following + 4 > size or (mpegFrame(data, following, size)) ~= nil)
-		end
-		if frameLen == nil or not accepted then
+		local frame = mpegFrame(data, offset, size)
+		local following = if frame then offset + frame.length else 0
+		if
+			frame == nil
+			or (sampleRate ~= 0 and frame.sampleRate ~= sampleRate)
+			or following > size
+			or (following + 4 <= size and mpegFrame(data, following, size) == nil)
+		then
 			offset += 1
 			skipped += 1
 			continue
 		end
-		local opening = sampleRate == 0
-		sampleRate, channels = frameRate, frameChannels
-		offset += frameLen
-		if opening then
-			local isHeader, count = declaredFrames(bytes, data, offset - frameLen, frameSideInfo)
-			if isHeader then
-				declared = count
-				continue
-			end
+		local isHeader = false
+		if sampleRate == 0 then
+			isHeader, declared = declaredFrames(bytes, data, offset, frame.sideInfo)
 		end
-		frames += 1
-		samples += frameSamples
+		if not isHeader then
+			frames += 1
+			samples += frame.samples
+		end
+		sampleRate, channels = frame.sampleRate, frame.channels
+		offset = following
 	end
 	if sampleRate == 0 or frames == 0 then return nil, "the file holds no MPEG audio frame" end
 	if declared ~= nil and declared > frames + 1 then
@@ -357,7 +327,6 @@ local function ogg(bytes: string): (Stream?, string)
 	local serial: number? = nil
 	local sampleRate, channels = 0, 0
 	local granule = 0
-	local pages = 0
 	local sequence = 0
 	local ended = false
 	while offset + 27 <= size do
@@ -378,7 +347,7 @@ local function ogg(bytes: string): (Stream?, string)
 			return nil, ("the Ogg page at byte %d does not match its checksum"):format(offset)
 		end
 		local pageSequence = buffer.readu32(data, offset + 18)
-		if pages == 0 then
+		if serial == nil then
 			if body < 30 or string.sub(bytes, payload + 1, payload + 7) ~= "\1vorbis" then
 				return nil, "the Ogg stream does not open with a Vorbis identification header"
 			end
@@ -398,7 +367,6 @@ local function ogg(bytes: string): (Stream?, string)
 			if high >= 0x200000 then return nil, "the Ogg granule position is out of range" end
 			granule = high * 4294967296 + low
 		end
-		pages += 1
 		offset = payload + body
 	end
 	if sampleRate < 1 or channels < 1 then return nil, "the Ogg stream names no sample rate or channel count" end
@@ -418,17 +386,12 @@ local function measure(config: Config, bytes: string): Result
 	if type(bytes) ~= "string" or #bytes < 12 then
 		return { ok = false, reason = "the file is too short to be WAV, MP3 or Ogg audio" }
 	end
-	local stream: Stream?, reason: string = nil, ""
 	local magic = string.sub(bytes, 1, 4)
-	if magic == "RIFF" then
-		stream, reason = wav(bytes)
-	elseif magic == "OggS" then
-		stream, reason = ogg(bytes)
-	elseif string.sub(bytes, 1, 3) == "ID3" or (string.byte(bytes, 1) == 0xFF and string.byte(bytes, 2) >= 0xE0) then
-		stream, reason = mp3(bytes)
-	else
-		return { ok = false, reason = "the file does not open as WAV, MP3 or Ogg audio" }
-	end
+	local tagged = string.sub(bytes, 1, 3) == "ID3"
+	local synced = string.byte(bytes, 1) == 0xFF and string.byte(bytes, 2) >= 0xE0
+	local parse = if magic == "RIFF" then wav elseif magic == "OggS" then ogg elseif tagged or synced then mp3 else nil
+	if parse == nil then return { ok = false, reason = "the file does not open as WAV, MP3 or Ogg audio" } end
+	local stream, reason = parse(bytes)
 	if stream == nil then return { ok = false, reason = reason } end
 	local unmeasured: { string } = {}
 	if stream.loudness == nil then table.insert(unmeasured, "loudness") end

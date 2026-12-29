@@ -5,6 +5,8 @@ local json = require "@std/json"
 local Generate = require "../src/core"
 local Roblox = require "../src/roblox"
 
+local function encode(value: unknown): string return Generate.orderedJson.value(value) end
+
 local records: { [string]: Roblox.DeliveryRecord } = {}
 local store: Roblox.DeliveryStore = {
 	read = function(key) return records[key] end,
@@ -43,10 +45,7 @@ local config: Roblox.DeliveryConfig = {
 	creator = creator,
 	store = store,
 	sha256 = sha256,
-	json = {
-		encode = function(value: unknown): string return Generate.orderedJson.value(value) end,
-		decode = json.deserialize,
-	},
+	json = { encode = encode, decode = json.deserialize },
 	headers = function(purpose)
 		table.insert(purposes, purpose)
 		return { ["x-api-key"] = "example-key-for-" .. purpose }
@@ -59,41 +58,32 @@ local config: Roblox.DeliveryConfig = {
 }
 
 local bytes = "\137PNG\r\n\26\n example image bytes"
-local review: Roblox.DeliveryReview = {
-	by = "example-reviewer",
-	verdict = "complies",
-	shows = "a wooden crate icon",
-	sha256 = sha256(bytes),
-}
-local link: Roblox.DeliveryProvenance = {
-	artifactId = "example.crate.v1",
-	semanticId = "example.crate",
-	sha256 = sha256(bytes),
-	derivationFingerprint = Generate.fingerprint { artifactId = "example.crate.v1" },
-}
+local digest = sha256(bytes)
 local upload: Roblox.DeliveryUpload = {
 	label = "art/crate.png",
 	bytes = bytes,
 	name = "example_crate",
 	format = "png",
-	review = review,
-	provenance = link,
+	review = { by = "example-reviewer", verdict = "complies", shows = "a wooden crate icon", sha256 = digest },
+	provenance = {
+		artifactId = "example.crate.v1",
+		semanticId = "example.crate",
+		sha256 = digest,
+		derivationFingerprint = Generate.fingerprint { artifactId = "example.crate.v1" },
+	},
 }
 
-local unreviewed = Roblox.delivery.upload(config, {
-	label = "art/crate.png",
-	bytes = bytes,
-	name = "example_crate",
-	format = "png",
-	review = { by = "example-reviewer", verdict = "complies", shows = "a crate", sha256 = sha256 "other bytes" },
-})
+local mismatched = table.clone(upload)
+mismatched.review = table.clone(upload.review)
+mismatched.review.sha256 = sha256 "other bytes"
+local unreviewed = Roblox.delivery.upload(config, mismatched)
 assert(unreviewed.verdict == "stop" and unreviewed.reason == "unreviewed", "a review of other bytes sends nothing")
 assert(#sent == 0, "a refused upload never reaches the transport")
 
 local first = Roblox.delivery.upload(config, upload)
 assert(first.verdict == "approved" and first.assetId == "70001", "the upload is approved after readback")
 assert(purposes[1] == "create" and purposes[2] == "read", "the create and the reads ask for their own headers")
-local key = assert(Roblox.delivery.key("png", sha256(bytes)))
+local key = assert(Roblox.delivery.key("png", digest))
 assert(records[key].assetId == "70001", "the record under the bytes' digest keeps the asset")
 assert(assert(records[key].provenance).artifactId == "example.crate.v1", "the record links back to its artifact")
 

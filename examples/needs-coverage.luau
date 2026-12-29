@@ -39,10 +39,5 @@ local coverage = Generate.needs.coverage(needs, resolved)
 assert(#coverage.missing == 1 and coverage.missing[1] == "example.door", "a needed ID with no address is missing")
 assert(#coverage.unused == 1 and coverage.unused[1] == "example.sign", "an address that nothing needs is unused")
 
-print(
-	("needs coverage example: %d briefs, missing %s, unused %s"):format(
-		#drafted.briefs,
-		table.concat(coverage.missing, ","),
-		table.concat(coverage.unused, ",")
-	)
-)
+local missing, unused = table.concat(coverage.missing, ","), table.concat(coverage.unused, ",")
+print(`needs coverage example: {#drafted.briefs} briefs, missing {missing}, unused {unused}`)

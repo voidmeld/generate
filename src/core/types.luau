@@ -23,7 +23,6 @@ export type AssetKind =
 	| "other"
 
 export type StringMap = { [string]: string }
-export type NumberMap = { [string]: number }
 
 export type Intent = { role: string, style: string?, description: string? }
 
@@ -42,6 +41,8 @@ export type RightsFactName = "source" | "license" | "owner" | "consent"
 
 export type ProvenanceContract = { requireParentLineage: boolean, requiredRightsFacts: { RightsFactName } }
 
+export type ProvenanceContractDraft = { requireParentLineage: boolean?, requiredRightsFacts: { RightsFactName }? }
+
 export type Destination = { adapter: string, descriptor: { [string]: unknown } }
 
 export type DeliveryContract = {
@@ -51,34 +52,29 @@ export type DeliveryContract = {
 	hostVerification: boolean?,
 }
 
-export type BriefDraft = {
+type BriefSubject = { id: string, kind: AssetKind, intent: Intent, delivery: DeliveryContract }
+
+export type ReviewStyle = {
+	rubric: string,
+	rubricFingerprint: string,
+	views: { string },
+	blindness: ReviewRequirement?,
+	independence: ReviewRequirement?,
+}
+
+export type BriefDraft = BriefSubject & {
 	schemaVersion: number?,
-	id: string,
-	kind: AssetKind,
-	intent: Intent,
 	constraints: unknown?,
-	review: {
-		rubric: string,
-		rubricFingerprint: string,
-		rubricVersion: string?,
-		views: { string },
-		blindness: ReviewRequirement?,
-		independence: ReviewRequirement?,
-	},
-	provenance: { requireParentLineage: boolean?, requiredRightsFacts: { RightsFactName }? }?,
-	delivery: DeliveryContract,
+	review: ReviewStyle & { rubricVersion: string? },
+	provenance: ProvenanceContractDraft?,
 	metadata: Metadata?,
 }
 
-export type Brief = {
+export type Brief = BriefSubject & {
 	schemaVersion: number,
-	id: string,
-	kind: AssetKind,
-	intent: Intent,
 	constraints: { [string]: unknown },
 	review: ReviewContract,
 	provenance: ProvenanceContract,
-	delivery: DeliveryContract,
 	metadata: Metadata,
 }
 
@@ -118,16 +114,16 @@ export type Plan = {
 	stages: { Stage },
 }
 
-export type Artifact = {
-	id: string,
+type Content = {
 	digest: string,
 	digestAlgorithm: "sha256",
 	mediaType: string,
 	byteCount: number?,
 	locator: string?,
-	semanticId: string?,
 	metadata: StringMap,
 }
+
+export type Artifact = Content & { id: string, semanticId: string? }
 
 export type Invocation = {
 	tool: string,
@@ -162,7 +158,7 @@ export type StageEconomics = {
 
 export type ArtifactRef = { id: string, digest: string, digestAlgorithm: "sha256" }
 
-export type EvidenceRef = { id: string, digest: string, digestAlgorithm: "sha256", view: string, role: string }
+export type EvidenceRef = ArtifactRef & { view: string, role: string }
 
 export type CandidateRevisionDraft = {
 	candidateId: string,
@@ -171,38 +167,26 @@ export type CandidateRevisionDraft = {
 	artifacts: { ArtifactRef },
 }
 
-export type CandidateRevision = {
-	candidateId: string,
-	revision: number,
-	producer: string,
-	artifacts: { ArtifactRef },
-	fingerprint: string,
-}
+export type CandidateRevision = CandidateRevisionDraft & { fingerprint: string }
 
-export type PacketBinding = { briefId: string, briefFingerprint: string, planFingerprint: string, stageId: string }
+type PlanBinding = { briefId: string, briefFingerprint: string, planFingerprint: string }
 
-export type ReviewPacketDraft = {
+export type PacketBinding = PlanBinding & { stageId: string }
+
+type PacketSubject = {
 	id: string,
-	candidate: CandidateRevisionDraft,
 	evidence: { EvidenceRef },
 	rubric: RubricIdentity,
 	requestedViews: { string },
 	captureEnvironment: StringMap,
 }
 
-export type ReviewPacket = {
+export type ReviewPacketDraft = PacketSubject & { candidate: CandidateRevisionDraft }
+
+export type ReviewPacket = PacketSubject & PacketBinding & {
 	schemaVersion: number,
-	id: string,
-	briefId: string,
-	briefFingerprint: string,
-	planFingerprint: string,
-	stageId: string,
 	candidate: CandidateRevision,
-	evidence: { EvidenceRef },
 	evidenceFingerprint: string,
-	rubric: RubricIdentity,
-	requestedViews: { string },
-	captureEnvironment: StringMap,
 	fingerprint: string,
 }
 
@@ -229,26 +213,7 @@ export type ReviewDecisionDraft = {
 	refusals: { string }?,
 }
 
-export type ReviewDecision = {
-	schemaVersion: number,
-	packetId: string,
-	packetFingerprint: string,
-	candidateFingerprint: string,
-	evidenceFingerprint: string,
-	rubric: RubricIdentity,
-	actor: string,
-	role: string,
-	context: ReviewContextKind,
-	blind: boolean,
-	modelFamily: string?,
-	providerFamily: string?,
-	certainty: Certainty,
-	verdict: Verdict,
-	reasons: { string },
-	score: number?,
-	refusals: { string }?,
-	fingerprint: string,
-}
+export type ReviewDecision = ReviewDecisionDraft & { schemaVersion: number, fingerprint: string }
 
 export type ExclusionReason =
 	"unknown-packet"
@@ -318,29 +283,24 @@ export type ParentRef = {
 export type DerivationOrigin = "original" | "derived" | "imported"
 export type CandidateDisposition = "active" | "rejected" | "parked" | "superseded" | "approved"
 
-export type DerivationDraft = {
-	artifactId: string,
-	artifactDigest: string,
-	origin: DerivationOrigin,
+type DerivationSubject =
+	{ artifactId: string, artifactDigest: string, origin: DerivationOrigin, invocation: Invocation? }
+
+export type DerivationDraft = DerivationSubject & {
 	parents: { ParentRef }?,
 	inputDigests: { string }?,
 	referenceDigests: { string }?,
-	invocation: Invocation?,
 	environment: StringMap?,
 	attempt: number?,
 	disposition: CandidateDisposition?,
 	rights: RightsFactsDraft?,
 }
 
-export type Derivation = {
+export type Derivation = DerivationSubject & {
 	schemaVersion: number,
-	artifactId: string,
-	artifactDigest: string,
-	origin: DerivationOrigin,
 	parents: { ParentRef },
 	inputDigests: { string },
 	referenceDigests: { string },
-	invocation: Invocation?,
 	environment: StringMap,
 	attempt: number,
 	disposition: CandidateDisposition,
@@ -393,7 +353,14 @@ export type Host = {
 	compensate: ((stage: Stage, token: string, authority: Authority) -> RollbackOutcome)?,
 }
 
-export type StageRecord = {
+type Produced = {
+	artifacts: { Artifact },
+	decisions: { ReviewDecision },
+	derivations: { Derivation },
+	costMicros: number,
+}
+
+export type StageRecord = Produced & {
 	id: string,
 	operation: Operation,
 	status: "returned" | "faulted" | "rejected" | "unsupported" | "cancelled" | "not_run",
@@ -401,14 +368,10 @@ export type StageRecord = {
 	durationMicros: number,
 	detail: string?,
 	inputArtifacts: { Artifact },
-	artifacts: { Artifact },
 	invocations: { Invocation },
 	reviewPacket: ReviewPacket?,
-	decisions: { ReviewDecision },
-	derivations: { Derivation },
 	rollbackToken: string?,
 	idempotencyKey: string,
-	costMicros: number,
 	metadata: Metadata,
 	economics: StageEconomics?,
 }
@@ -417,71 +380,51 @@ export type CompensationRecord = { stageId: string, status: "returned" | "faulte
 
 export type ReceiptStatus = "accepted" | "produced" | "rejected" | "failed" | "unsupported" | "cancelled"
 
-export type Checkpoint = {
+export type Checkpoint = Produced & {
 	schemaVersion: number,
 	briefFingerprint: string,
 	planFingerprint: string,
 	nextStage: number,
 	records: { StageRecord },
-	artifacts: { Artifact },
 	reviewPackets: { ReviewPacket },
-	decisions: { ReviewDecision },
-	derivations: { Derivation },
-	costMicros: number,
 }
 
-export type Receipt = {
-	schemaVersion: number,
+type Run = {
 	id: string,
-	fingerprint: string,
-	briefId: string,
-	briefFingerprint: string,
-	planFingerprint: string,
-	reviewContract: ReviewContract,
-	provenanceContract: ProvenanceContract,
 	host: string,
 	environment: StringMap,
-	status: ReceiptStatus,
 	startedMicros: number,
 	durationMicros: number,
 	stages: { StageRecord },
+}
+
+export type Receipt = Run & Produced & PlanBinding & {
+	schemaVersion: number,
+	fingerprint: string,
+	reviewContract: ReviewContract,
+	provenanceContract: ProvenanceContract,
+	status: ReceiptStatus,
 	compensations: { CompensationRecord },
-	artifacts: { Artifact },
 	reviewPackets: { ReviewPacket },
-	decisions: { ReviewDecision },
 	reviews: { ResolvedReview },
-	derivations: { Derivation },
 	limitations: { string },
-	costMicros: number,
 	checkpoint: Checkpoint?,
 }
 
-export type ReceiptDraft = {
-	id: string,
+export type ReceiptDraft = Run & {
 	brief: Brief,
 	plan: Plan,
-	host: string,
-	environment: StringMap,
-	startedMicros: number,
-	durationMicros: number,
-	stages: { StageRecord },
 	compensations: { CompensationRecord }?,
 	limitations: { string }?,
 }
 
-export type DeliveryEntry = {
+export type DeliveryEntry = Content & {
 	semanticId: string,
 	artifactId: string,
-	digest: string,
-	digestAlgorithm: "sha256",
-	mediaType: string,
-	byteCount: number?,
-	locator: string?,
 	reviewId: string,
 	reviewFingerprint: string,
 	candidateFingerprint: string,
 	derivationFingerprint: string?,
-	metadata: StringMap,
 }
 
 export type DeliveryManifest = {

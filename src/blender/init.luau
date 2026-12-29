@@ -76,12 +76,8 @@ local function validate(recipe: Recipe): string?
 		local color = part.color
 		if
 			not finiteVector(color, false)
-			or color[1] < 0
-			or color[1] > 1
-			or color[2] < 0
-			or color[2] > 1
-			or color[3] < 0
-			or color[3] > 1
+			or math.min(color[1], color[2], color[3]) < 0
+			or math.max(color[1], color[2], color[3]) > 1
 		then
 			return `{part.name} needs a colour with three channels from 0 to 1`
 		end

@@ -22,8 +22,7 @@ local function validate(value: unknown, label: string)
 	local visiting: { [unknown]: boolean } = {}
 	local function visit(current: unknown, path: string)
 		if type(current) == "number" then
-			local number = current
-			if number ~= number or number == math.huge or number == -math.huge then
+			if current ~= current or math.abs(current) == math.huge then
 				error(("%s contains a non-finite number at %s"):format(label, path), 3)
 			end
 			return
@@ -32,16 +31,15 @@ local function validate(value: unknown, label: string)
 		if type(current) ~= "table" then
 			error(("%s contains executable or host value at %s"):format(label, path), 3)
 		end
-		local object = current
-		if visiting[object] then error(("%s contains a cycle at %s"):format(label, path), 3) end
-		visiting[object] = true
-		for key, child in object do
+		if visiting[current] then error(("%s contains a cycle at %s"):format(label, path), 3) end
+		visiting[current] = true
+		for key, child in current do
 			if type(key) == "string" and SENSITIVE[normalized(key)] then
 				error(("%s contains secret-shaped key %q at %s"):format(label, key, path), 3)
 			end
 			visit(child, path .. "." .. tostring(key))
 		end
-		visiting[object] = nil
+		visiting[current] = nil
 	end
 	visit(value, label)
 end

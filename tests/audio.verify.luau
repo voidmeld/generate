@@ -1,26 +1,22 @@
 --!strict
 local Audio = require "../src/audio"
+local Briefs = require "./fixtures/briefs"
 local Test = require "./harness"
 local describe, it, expect = Test.describe, Test.it, Test.expect
+local expectShape = Briefs.expectShape
 
-local CONFIG: Audio.Config = {
-	digest = function(bytes: string): string return string.format("%064x", #bytes) end,
-}
+local CONFIG: Audio.Config = { digest = function(bytes) return string.format("%064x", #bytes) end }
+
+local MPEG = "\255\251\144\0"
+local GAP = string.rep("\0", 32)
+local LAST = 4
+
+local function chunk(id: string, payload: string): string return id .. string.pack("<I4", #payload) .. payload end
 
 local function wave(formatTag: number, channels: number, rate: number, bits: number, samples: string): string
 	local block = channels * bits // 8
 	local format = string.pack("<I2I2I4I4I2I2", formatTag, channels, rate, rate * block, block, bits)
-	local body = "WAVE"
-		.. "LIST"
-		.. string.pack("<I4", 3)
-		.. "abc\0"
-		.. "fmt "
-		.. string.pack("<I4", #format)
-		.. format
-		.. "data"
-		.. string.pack("<I4", #samples)
-		.. samples
-	return "RIFF" .. string.pack("<I4", #body) .. body
+	return chunk("RIFF", "WAVE" .. chunk("LIST", "abc") .. "\0" .. chunk("fmt ", format) .. chunk("data", samples))
 end
 
 local function measured(bytes: string): Audio.Measurement
@@ -29,15 +25,28 @@ local function measured(bytes: string): Audio.Measurement
 	return result.measurement
 end
 
+local function loudness(bytes: string): Audio.Loudness return assert(measured(bytes).loudness) end
+
+local function summary(of: Audio.Measurement): { string | number }
+	return { of.format, of.mediaType, of.sampleRate, of.channels, of.frames, of.durationSeconds }
+end
+
 local function refusal(bytes: string): string
 	local result = Audio.measure(CONFIG, bytes)
 	return if result.ok then "" else result.reason
 end
 
-local function mpegFrames(count: number): string
-	local frame = "\255\251\144\0" .. string.rep("\0", 413)
-	return string.rep(frame, count)
+local function refuses(cases: { [string]: string })
+	for says, bytes in cases do
+		expect(refusal(bytes)):toContain(says)
+	end
 end
+
+local function padded(opening: string, size: number?): string
+	return opening .. string.rep("\0", (size or 417) - #opening)
+end
+
+local function mpegFrames(count: number): string return string.rep(padded(MPEG), count) end
 
 local function oggChecksum(bytes: string): number
 	local remainder = 0
@@ -52,126 +61,76 @@ local function oggChecksum(bytes: string): number
 	return remainder
 end
 
-local LAST = 4
-
-local function page(
-	serial: number,
-	granuleLow: number,
-	granuleHigh: number,
-	payload: string,
-	sequence: number?,
-	flags: number?
-): string
-	local opening = "OggS\0"
-		.. string.char(flags or 0)
-		.. string.pack("<I4I4I4I4", granuleLow, granuleHigh, serial, sequence or 0)
+local function page(serial: number, low: number, high: number, payload: string, sequence: number?, flags: number?)
+	local opening = "OggS\0" .. string.char(flags or 0) .. string.pack("<I4I4I4I4", low, high, serial, sequence or 0)
 	local closing = string.char(1, #payload) .. payload
 	return opening .. string.pack("<I4", oggChecksum(opening .. "\0\0\0\0" .. closing)) .. closing
 end
 
 local function vorbis(channels: number, rate: number): string
-	return "\1vorbis"
-		.. string.pack("<I4", 0)
-		.. string.char(channels)
-		.. string.pack("<I4i4i4i4", rate, 0, 0, 0)
-		.. "\184\1"
+	return "\1vorbis" .. string.pack("<I4Bi4i4i4i4", 0, channels, rate, 0, 0, 0) .. "\184\1"
 end
 
 describe("Audio.measure", function()
 	it("reads rate, channels, duration and loudness from 16-bit PCM", function()
 		local samples = string.rep(string.pack("<i2i2", 16384, -16384), 22050)
-		local measurement = measured(wave(1, 2, 44100, 16, samples))
-		expect(measurement.format):toBe "wav"
-		expect(measurement.mediaType):toBe "audio/wav"
-		expect(measurement.sampleRate):toBe(44100)
-		expect(measurement.channels):toBe(2)
-		expect(measurement.frames):toBe(22050)
-		expect(measurement.durationSeconds):toBe(0.5)
-		expect(measurement.bitDepth):toBe(16)
-		expect(measurement.unmeasured):toEqual {}
-		local loudness = assert(measurement.loudness)
-		expect(loudness.peak):toBe(0.5)
-		expect(loudness.rms):toBe(0.5)
-		expect(loudness.peakDbfs):toBe(-6.02)
-		expect(loudness.rmsDbfs):toBe(-6.02)
-		expect(loudness.fullScaleSamples):toBe(0)
-		expect(measurement.byteCount):toBe(#wave(1, 2, 44100, 16, samples))
-		expect(measurement.digest):toBe(CONFIG.digest(wave(1, 2, 44100, 16, samples)))
+		local bytes = wave(1, 2, 44100, 16, samples)
+		local measurement = measured(bytes)
+		expect(summary(measurement)):toEqual { "wav", "audio/wav", 44100, 2, 22050, 0.5 }
+		expectShape(measurement, { bitDepth = 16, unmeasured = {}, byteCount = #bytes, digest = CONFIG.digest(bytes) })
+		local level: Audio.Loudness = { peak = 0.5, rms = 0.5, peakDbfs = -6.02, rmsDbfs = -6.02, fullScaleSamples = 0 }
+		expect(measurement.loudness):toEqual(level)
 	end)
 
 	it("reads 8-bit, 24-bit, float and extensible samples on one scale", function()
-		expect(assert(measured(wave(1, 1, 8000, 8, string.char(128, 192, 64, 128))).loudness).peak):toBe(0.5)
+		expect(loudness(wave(1, 1, 8000, 8, string.char(128, 192, 64, 128))).peak):toBe(0.5)
 		local deep = wave(1, 1, 48000, 24, "\0\0\64" .. "\0\0\192" .. "\0\0\0")
-		expect(assert(measured(deep).loudness).peak):toBe(0.5)
-		expect(measured(deep).frames):toBe(3)
-		local float = measured(wave(3, 1, 48000, 32, string.pack("<ffff", 0.25, -1, 0, 0)))
-		expect(assert(float.loudness).peak):toBe(1)
-		expect(assert(float.loudness).fullScaleSamples):toBe(1)
-		expect(assert(float.loudness).peakDbfs):toBe(0)
-		local block = 2
-		local extensible = string.pack("<I2I2I4I4I2I2I2I2I4I2", 0xFFFE, 1, 8000, 8000 * block, block, 16, 22, 16, 4, 1)
+		expect({ loudness(deep).peak, measured(deep).frames }):toEqual { 0.5, 3 }
+		local float = loudness(wave(3, 1, 48000, 32, string.pack("<ffff", 0.25, -1, 0, 0)))
+		expectShape(float, { peak = 1, fullScaleSamples = 1, peakDbfs = 0 })
+		local extensible = string.pack("<I2I2I4I4I2I2I2I2I4I2", 0xFFFE, 1, 8000, 16000, 2, 16, 22, 16, 4, 1)
 			.. string.rep("\0", 14)
 		local samples = string.pack("<i2i2", 8192, 0)
-		local body = "WAVEfmt "
-			.. string.pack("<I4", #extensible)
-			.. extensible
-			.. "data"
-			.. string.pack("<I4", #samples)
-			.. samples
-		expect(assert(measured("RIFF" .. string.pack("<I4", #body) .. body).loudness).peak):toBe(0.25)
+		local bytes = chunk("RIFF", "WAVE" .. chunk("fmt ", extensible) .. chunk("data", samples))
+		expect(loudness(bytes).peak):toBe(0.25)
 	end)
 
 	it("counts clipping at both rails and refuses a float sample that is not finite", function()
-		local rails = measured(wave(1, 1, 8000, 16, string.pack("<i2i2i2i2", 32767, -32768, -32767, 32766)))
-		expect(assert(rails.loudness).fullScaleSamples):toBe(3)
-		expect(assert(measured(wave(1, 1, 8000, 8, string.char(255, 0, 1, 254))).loudness).fullScaleSamples):toBe(3)
+		local rails = string.pack("<i2i2i2i2", 32767, -32768, -32767, 32766)
+		expect(loudness(wave(1, 1, 8000, 16, rails)).fullScaleSamples):toBe(3)
+		expect(loudness(wave(1, 1, 8000, 8, string.char(255, 0, 1, 254))).fullScaleSamples):toBe(3)
 		local deep = wave(1, 1, 8000, 24, "\255\255\127" .. "\0\0\128" .. "\254\255\127")
-		expect(assert(measured(deep).loudness).fullScaleSamples):toBe(2)
+		expect(loudness(deep).fullScaleSamples):toBe(2)
 		expect(refusal(wave(3, 1, 8000, 32, string.pack("<ff", 0.5, math.huge - math.huge)))):toContain "not a finite number"
 		expect(refusal(wave(3, 1, 8000, 64, string.pack("<d", math.huge)))):toContain "not a finite number"
 	end)
 
 	it("skips a VBRI header frame and an Xing frame behind a checksum", function()
-		local vbri = "\255\251\144\0" .. string.rep("\0", 32) .. "VBRI" .. string.rep("\0", 377)
+		local vbri = padded(MPEG .. GAP .. "VBRI")
 		expect(measured(vbri .. mpegFrames(3)).frames):toBe(3 * 1152)
-		local protected = "\255\250\144\0" .. string.rep("\0", 34) .. "Xing" .. string.rep("\0", 375)
+		local protected = padded("\255\250\144\0" .. string.rep("\0", 34) .. "Xing")
 		expect(measured(protected .. mpegFrames(3)).frames):toBe(3 * 1152)
 	end)
 
 	it("floors silence and reports an empty file as zero seconds", function()
-		local silent = measured(wave(1, 1, 8000, 16, string.rep("\0\0", 8)))
-		expect(assert(silent.loudness).peakDbfs):toBe(Audio.SILENCE_DBFS)
-		expect(assert(silent.loudness).rmsDbfs):toBe(-120)
+		local silent = loudness(wave(1, 1, 8000, 16, string.rep("\0\0", 8)))
+		expect({ silent.peakDbfs, silent.rmsDbfs }):toEqual { Audio.SILENCE_DBFS, -120 }
 		expect(measured(wave(1, 1, 8000, 16, "")).durationSeconds):toBe(0)
 	end)
 
 	it("counts MPEG frames past tags and leaves compressed loudness unmeasured", function()
-		local info = "\255\251\144\0" .. string.rep("\0", 32) .. "Info" .. string.rep("\0", 377)
-		local bytes = "ID3\4\0\0\0\0\0\10"
-			.. string.rep("\0", 10)
-			.. info
-			.. mpegFrames(100)
-			.. "TAG"
-			.. string.rep(" ", 125)
-		local measurement = measured(bytes)
-		expect(measurement.format):toBe "mp3"
-		expect(measurement.mediaType):toBe "audio/mpeg"
-		expect(measurement.sampleRate):toBe(44100)
-		expect(measurement.channels):toBe(2)
-		expect(measurement.frames):toBe(115200)
-		expect(measurement.durationSeconds):toBe(2.612245)
+		local tag = "ID3\4\0\0\0\0\0\10" .. string.rep("\0", 10)
+		local info = padded(MPEG .. GAP .. "Info")
+		local measurement = measured(tag .. info .. mpegFrames(100) .. "TAG" .. string.rep(" ", 125))
+		expect(summary(measurement)):toEqual { "mp3", "audio/mpeg", 44100, 2, 115200, 2.612245 }
 		expect(measurement.loudness):toBeNil()
 		expect(measurement.bitDepth):toBeNil()
 		expect(measurement.unmeasured):toEqual { "loudness", "length" }
 		expect(measurement.skippedBytes):toBe(0)
 		local dirty = measured(mpegFrames(2) .. "junk!" .. mpegFrames(3))
-		expect(dirty.frames):toBe(4 * 1152)
-		expect(dirty.skippedBytes):toBe(417 + 5)
-		local half = "\255\243\84\192" .. string.rep("\0", 116)
-		local mono = measured(half .. half)
-		expect(mono.sampleRate):toBe(24000)
-		expect(mono.channels):toBe(1)
-		expect(mono.frames):toBe(1152)
+		expectShape(dirty, { frames = 4 * 1152, skippedBytes = 417 + 5 })
+		local mono = measured(string.rep(padded("\255\243\84\192", 120), 2))
+		expectShape(mono, { sampleRate = 24000, channels = 1, frames = 1152 })
 	end)
 
 	it("reads a Vorbis stream's rate, channels and final granule position", function()
@@ -179,38 +138,35 @@ describe("Audio.measure", function()
 			.. page(7, 0xFFFFFFFF, 0xFFFFFFFF, "comment", 1)
 			.. page(7, 96000, 0, "audio", 2, LAST)
 		local measurement = measured(bytes)
-		expect(measurement.format):toBe "ogg"
-		expect(measurement.mediaType):toBe "audio/ogg"
-		expect(measurement.sampleRate):toBe(48000)
-		expect(measurement.channels):toBe(2)
-		expect(measurement.frames):toBe(96000)
-		expect(measurement.durationSeconds):toBe(2)
+		expect(summary(measurement)):toEqual { "ogg", "audio/ogg", 48000, 2, 96000, 2 }
 		expect(measurement.unmeasured):toEqual { "loudness" }
 	end)
 
 	it("refuses bytes it cannot measure with the reason", function()
-		expect(refusal "short"):toContain "too short"
-		expect(refusal(string.rep("x", 64))):toContain "does not open as"
-		expect(refusal("RIFF" .. string.pack("<I4", 4) .. "AVI " .. string.rep("\0", 8))):toContain "not a WAVE"
-		expect(refusal(wave(85, 2, 44100, 16, "\0\0\0\0"))):toContain "not PCM or IEEE float"
-		expect(refusal(wave(1, 2, 44100, 12, "\0\0\0\0"))):toContain "no usable sample layout"
-		expect(refusal("RIFF" .. string.pack("<I4", 4) .. "WAVE" .. "data" .. string.pack("<I4", 0))):toContain "no format chunk"
-		expect(refusal("\255\251\0\0" .. string.rep("\0", 64))):toContain "no MPEG audio frame"
-		expect(refusal(page(7, 0, 0, "OpusHead" .. string.rep("\0", 30)))):toContain "Vorbis"
-		expect(refusal(page(7, 0, 0, vorbis(2, 48000)) .. page(8, 10, 0, "other", 1))):toContain "more than one stream"
-		expect(refusal(page(7, 0, 0, vorbis(2, 48000)) .. string.sub(page(7, 10, 0, "audio", 1, LAST), 1, -3))):toContain "truncated"
-		expect(refusal(page(7, 0, 0, vorbis(0, 48000)))):toContain "no sample rate or channel count"
+		local riff, head = "RIFF" .. string.pack("<I4", 4), page(7, 0, 0, vorbis(2, 48000))
+		refuses {
+			["too short"] = "short",
+			["does not open as"] = string.rep("x", 64),
+			["not a WAVE"] = riff .. "AVI " .. string.rep("\0", 8),
+			["not PCM or IEEE float"] = wave(85, 2, 44100, 16, "\0\0\0\0"),
+			["no usable sample layout"] = wave(1, 2, 44100, 12, "\0\0\0\0"),
+			["no format chunk"] = riff .. "WAVE" .. chunk("data", ""),
+			["no MPEG audio frame"] = "\255\251\0\0" .. string.rep("\0", 64),
+			["Vorbis"] = page(7, 0, 0, "OpusHead" .. string.rep("\0", 30)),
+			["more than one stream"] = head .. page(8, 10, 0, "other", 1),
+			["truncated"] = head .. string.sub(page(7, 10, 0, "audio", 1, LAST), 1, -3),
+			["no sample rate or channel count"] = page(7, 0, 0, vorbis(0, 48000)),
+		}
 	end)
 
 	it("refuses an Ogg stream that lost or changed a byte, a page or its end", function()
 		local head = page(7, 0, 0, vorbis(2, 48000))
 		local middle, last = page(7, 4800, 0, "audio", 1), page(7, 9600, 0, "audio", 2, LAST)
-		expect(measured(head .. middle .. last).frames):toBe(9600)
 		local whole = head .. middle .. last
+		expect(measured(whole).frames):toBe(9600)
 		for _, at in { 7, 15, 20, 24, 40, #head + 30, #whole } do
 			local changed = string.char((string.byte(whole, at) + 1) % 256)
-			local damaged = string.sub(whole, 1, at - 1) .. changed .. string.sub(whole, at + 1)
-			expect(refusal(damaged)):toContain "does not match its checksum"
+			expect(refusal(string.sub(whole, 1, at - 1) .. changed .. string.sub(whole, at + 1))):toContain "does not match its checksum"
 		end
 		expect(refusal(head .. middle .. string.gsub(last, "audio", "music"))):toBe(
 			("the Ogg page at byte %d does not match its checksum"):format(#head + #middle)
@@ -235,19 +191,11 @@ describe("Audio.measure", function()
 		local whole = wave(1, 1, 8000, 16, string.rep("\0\0", 800))
 		expect(refusal(string.sub(whole, 1, -101))):toBe "the WAVE data chunk declares 1600 bytes and the file holds 1500"
 		local function counted(name: string, frames: number): string
-			return "\255\251\144\0"
-				.. string.rep("\0", 32)
-				.. name
-				.. string.pack(">I4I4", 1, frames)
-				.. string.rep("\0", 369)
+			return padded(MPEG .. GAP .. name .. string.pack(">I4I4", 1, frames))
 		end
 		expect(measured(counted("Info", 40) .. mpegFrames(40)).unmeasured):toEqual { "loudness" }
 		expect(refusal(counted("Xing", 40) .. mpegFrames(30))):toBe "the MPEG header frame declares 40 frames and the file holds 30"
-		local vbri = "\255\251\144\0"
-			.. string.rep("\0", 32)
-			.. "VBRI"
-			.. string.pack(">I2I2I2I4I4", 1, 0, 0, 0, 40)
-			.. string.rep("\0", 363)
+		local vbri = padded(MPEG .. GAP .. "VBRI" .. string.pack(">I2I2I2I4I4", 1, 0, 0, 0, 40))
 		expect(measured(vbri .. mpegFrames(40)).frames):toBe(40 * 1152)
 		expect(refusal(vbri .. mpegFrames(30))):toContain "declares 40 frames"
 	end)
@@ -256,8 +204,7 @@ describe("Audio.measure", function()
 		local whole = wave(1, 1, 8000, 16, string.rep("\0\0", 800))
 		for _, placeholder in { 0xFFFFFFFF, 0x7FFFF000, 0x7FFFFFFF } do
 			local measurement = measured((string.gsub(whole, "data....", "data" .. string.pack("<I4", placeholder))))
-			expect(measurement.frames):toBe(800)
-			expect(measurement.unmeasured):toEqual { "length" }
+			expect({ measurement.frames, measurement.unmeasured }):toEqual { 800, { "length" } }
 		end
 		expect(measured(mpegFrames(3)).unmeasured):toEqual { "loudness", "length" }
 		local uneven = measured(wave(1, 2, 8000, 16, "\0\0\0\0\0\0"))
@@ -268,9 +215,7 @@ describe("Audio.measure", function()
 		local samples = string.rep(string.pack("<i2", 16384), 8000)
 		local artifact =
 			Audio.artifact("sample.bell.v1", "audio/bell.wav", measured(wave(1, 1, 8000, 16, samples)), "sample.bell")
-		expect(artifact.mediaType):toBe "audio/wav"
-		expect(artifact.digestAlgorithm):toBe "sha256"
-		expect(artifact.semanticId):toBe "sample.bell"
+		expectShape(artifact, { mediaType = "audio/wav", digestAlgorithm = "sha256", semanticId = "sample.bell" })
 		expect(artifact.metadata):toEqual {
 			format = "wav",
 			sampleRate = "8000",

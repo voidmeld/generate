@@ -1,4 +1,5 @@
 --!strict
+local Wire = require "./wire"
 
 export type FileHandle = { fd: number, err: number }
 export type FileSystem = {
@@ -27,18 +28,6 @@ local function under(root: string, path: string): boolean
 	return string.sub(path, 1, #prefix) == prefix and string.find(path, "/", #prefix + 1, true) == nil
 end
 
-local function complete(fs: unknown): boolean
-	if type(fs) ~= "table" then return false end
-	local held: { [unknown]: unknown } = {}
-	for name, call in fs do
-		held[name] = call
-	end
-	for _, name in CALLS do
-		if type(held[name]) ~= "function" then return false end
-	end
-	return true
-end
-
 local function place(fs: FileSystem, path: string, bytes: string): (boolean, string)
 	local problem = ""
 	for attempt = 1, MAX_PENDING do
@@ -63,7 +52,7 @@ local function place(fs: FileSystem, path: string, bytes: string): (boolean, str
 end
 
 local function open(fs: FileSystem, owner: string): Files
-	if not complete(fs) then
+	if not Wire.hasFunctions(fs, CALLS) then
 		error(
 			("Generate %s requires fs, the file system module of the runtime, such as @std/fs in Lute; "):format(owner)
 				.. "it replaces the functions list, read, write and create",

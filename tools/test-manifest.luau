@@ -1,6 +1,8 @@
 --!strict
 
 return table.freeze {
+	"tests/asset-audit.verify.luau",
+	"tests/asset-closure-check.verify.luau",
 	"tests/asset-closure-history.verify.luau",
 	"tests/asset-closure.verify.luau",
 	"tests/asset-lane.lute.verify.luau",
@@ -10,7 +12,10 @@ return table.freeze {
 	"tests/cloud-contracts.lute.verify.luau",
 	"tests/consumer-lint.lute.verify.luau",
 	"tests/core.verify.luau",
+	"tests/delivery-interleaving.lute.verify.luau",
 	"tests/delivery-journal.lute.verify.luau",
+	"tests/delivery-native.lute.verify.luau",
+	"tests/delivery-recovery.lute.verify.luau",
 	"tests/delivery.lute.verify.luau",
 	"tests/grant-proofs.verify.luau",
 	"tests/image-lane.lute.verify.luau",
@@ -22,8 +27,10 @@ return table.freeze {
 	"tests/needs.verify.luau",
 	"tests/ordered-json.verify.luau",
 	"tests/permission-batch.lute.verify.luau",
+	"tests/permission-channels.lute.verify.luau",
 	"tests/permission-flow.lute.verify.luau",
 	"tests/permission-journal.verify.luau",
+	"tests/permission-store.lute.verify.luau",
 	"tests/project-mounts.verify.luau",
 	"tests/project-snapshot.verify.luau",
 	"tests/record-files.lute.verify.luau",

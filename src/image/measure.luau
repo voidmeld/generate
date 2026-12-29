@@ -41,26 +41,19 @@ local function measure(config: Config, bytes: string): Outcome
 	local width, height, malformed = pngDimensions(bytes)
 	if width == nil or height == nil then return { ok = false, diagnostic = malformed } end
 	local chunks, damaged = PngFile.chunks(bytes)
-	if chunks == nil then return { ok = false, diagnostic = "the saved PNG is damaged: " .. damaged } end
 	local drawn = false
-	for _, entry in chunks do
-		if entry.kind == "IDAT" then
-			drawn = true
-			break
-		end
+	for _, entry in chunks or {} do
+		drawn = drawn or entry.kind == "IDAT"
 	end
-	if not drawn then return { ok = false, diagnostic = "the saved PNG is damaged: it carries no IDAT chunk" } end
+	if not drawn then
+		local damage = if chunks then "it carries no IDAT chunk" else damaged
+		return { ok = false, diagnostic = "the saved PNG is damaged: " .. damage }
+	end
+	local bounds = config.bounds
 	local shortSide, longSide = math.min(width, height), math.max(width, height)
-	if shortSide < config.bounds.minShortSide or longSide > config.bounds.maxLongSide then
-		return {
-			ok = false,
-			diagnostic = ("the saved PNG is %dx%d; the short side must be at least %d and the long side at most %d"):format(
-				width,
-				height,
-				config.bounds.minShortSide,
-				config.bounds.maxLongSide
-			),
-		}
+	if shortSide < bounds.minShortSide or longSide > bounds.maxLongSide then
+		local rule = "the saved PNG is %dx%d; the short side must be at least %d and the long side at most %d"
+		return { ok = false, diagnostic = rule:format(width, height, bounds.minShortSide, bounds.maxLongSide) }
 	end
 	return {
 		ok = true,
@@ -102,21 +95,15 @@ local function artifact(
 end
 
 local function runStage(config: Config, deps: Deps, evidence: { Evidence }): Generate.StageOutcome
-	if #evidence == 0 then
-		return { status = "rejected", detail = "the measurement stage was given no evidence surface to measure" }
-	end
+	local function reject(detail: string): Generate.StageOutcome return { status = "rejected", detail = detail } end
+	if #evidence == 0 then return reject "the measurement stage was given no evidence surface to measure" end
 	local artifacts: { Generate.Artifact } = {}
 	for _, surface in evidence do
 		if not deps.exists(surface.path) then
-			return {
-				status = "rejected",
-				detail = ("evidence %s names %s, which does not exist"):format(surface.id, surface.path),
-			}
+			return reject(`evidence {surface.id} names {surface.path}, which does not exist`)
 		end
 		local outcome = measure(config, deps.read(surface.path))
-		if not outcome.ok then
-			return { status = "rejected", detail = ("evidence %s: %s"):format(surface.id, outcome.diagnostic) }
-		end
+		if not outcome.ok then return reject(`evidence {surface.id}: {outcome.diagnostic}`) end
 		table.insert(artifacts, artifact(config, surface.id, surface.path, outcome.measurement))
 	end
 	return { status = "returned", output = { artifacts = artifacts } }

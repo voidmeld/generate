@@ -15,32 +15,28 @@ describe("record files", function()
 		if fs.exists(root) then fs.removeDirectory(root, { recursive = true }) end
 		fs.createDirectory(root, { makeParents = true })
 		local names = { "first", "second", "third" }
-		local ended = 0
+		local ended, waited = 0, 0
 		local outputs: { [string]: string } = {}
 		local failure: string? = nil
 		for _, name in names do
 			task.spawn(function()
 				local result = process.run { "lute", "run", RACER, root, name, tostring(rounds) }
 				ended += 1
-				if result.ok then
-					outputs[name] = result.stdout
-				else
-					failure = result.stderr
-				end
+				if not result.ok then failure = result.stderr end
+				outputs[name] = result.stdout
 			end)
 		end
-		local waited = 0
-		for _, name in names do
-			while ended == 0 and waited < 3000 and not fs.exists(("%s/%s.ready"):format(root, name)) do
+		local function waitWhile(limit: number, unfinished: () -> boolean)
+			while waited < limit and unfinished() do
 				waited += 1
 				task.wait(0.01)
 			end
 		end
-		fs.writeStringToFile(root .. "/start", "")
-		while ended < #names and waited < 6000 do
-			waited += 1
-			task.wait(0.01)
+		for _, name in names do
+			waitWhile(3000, function() return ended == 0 and not fs.exists(("%s/%s.ready"):format(root, name)) end)
 		end
+		fs.writeStringToFile(root .. "/start", "")
+		waitWhile(6000, function() return ended < #names end)
 		expect(failure):toBeNil()
 		local wins = 0
 		for _, name in names do

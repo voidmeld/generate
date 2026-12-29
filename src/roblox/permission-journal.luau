@@ -1,6 +1,7 @@
 --!strict
 local Wire = require "./wire"
 local Request = require "./permission-request"
+local field = Wire.field
 
 export type Scope = { root: string, source: string, closure: string }
 export type Host = {
@@ -61,7 +62,7 @@ local function check(scope: Scope, policy: Policy, host: Host, path: string, ahe
 	if not ahead and row and row.status == "HOLD" then
 		if host.reconciled(path, bytes or "") then return nil end
 		return "chunk was attempted; retry refused: "
-			.. tostring(if row.chunk then Wire.field(row.chunk, "index") else "unknown")
+			.. tostring(if row.chunk then field(row.chunk, "index") else "unknown")
 	end
 	if ahead then
 		local terminal = path:gsub("write%-ahead%.json$", "terminal.json")
@@ -81,31 +82,17 @@ local function check(scope: Scope, policy: Policy, host: Host, path: string, ahe
 	local full = host.grantMatches
 	if full and not full(row) then return "source commit has changed asset permission state; retry refused" end
 	local hash = row.grantSetSha256
-	if type(hash) ~= "string" or #hash ~= 64 or not hash:match "^[a-f0-9]+$" or type(row.patch) ~= "table" then
-		return malformed
-	end
+	if type(hash) ~= "string" or not Wire.hexDigest(hash) or type(row.patch) ~= "table" then return malformed end
 	local expected: string
-	if not ahead and row.status == policy.completed and row.chunk == nil then
+	local chunk = row.chunk
+	if not ahead and row.status == policy.completed and chunk == nil then
 		expected = Journal.stem(scope, hash) .. ".terminal.json"
 	else
-		local index = Wire.field(row.chunk, "index")
-		local attempt = Wire.field(row.chunk, "attempt")
-		if
-			type(index) ~= "number"
-			or index < 1
-			or index % 1 ~= 0
-			or type(attempt) ~= "number"
-			or attempt < 1
-			or attempt % 1 ~= 0
-		then
-			return malformed
-		end
-		if
-			(ahead and row.status ~= "WRITE_AHEAD")
-			or (not ahead and row.status ~= "CHUNK_GRANTED" and row.status ~= "HOLD")
-		then
-			return malformed
-		end
+		local index, attempt = Wire.positiveInt(field(chunk, "index")), Wire.positiveInt(field(chunk, "attempt"))
+		local fits = if ahead
+			then row.status == "WRITE_AHEAD"
+			else row.status == "CHUNK_GRANTED" or row.status == "HOLD"
+		if index == nil or attempt == nil or not fits then return malformed end
 		local pendingIds, grantIds = row.pendingAssetIds, row.grantAssetIds
 		if pendingIds ~= nil then
 			if type(pendingIds) ~= "table" or type(grantIds) ~= "table" then return malformed end
@@ -118,24 +105,22 @@ local function check(scope: Scope, policy: Policy, host: Host, path: string, ahe
 			end
 		end
 		if full then
-			local ids = row.pendingAssetIds or row.grantAssetIds
+			local ids = pendingIds or grantIds
 			if type(ids) ~= "table" then return malformed end
 			local ok, chunks = pcall(Request.chunks, ids, policy.chunkSize)
 			if
 				not ok
 				or not chunks[index]
-				or Wire.field(row.chunk, "count") ~= #chunks
-				or not Wire.sameIds(Wire.field(row.chunk, "assetIds"), chunks[index])
+				or field(chunk, "count") ~= #chunks
+				or not Wire.sameIds(field(chunk, "assetIds"), chunks[index])
 			then
 				return malformed
 			end
 		end
-		expected = Journal.chunk(scope, hash, index)
-			.. (".attempt-%d."):format(attempt)
-			.. (if ahead then "write-ahead" else "terminal")
-			.. ".json"
+		local suffix = if ahead then "write-ahead" else "terminal"
+		expected = Journal.chunk(scope, hash, index) .. (".attempt-%d.%s.json"):format(attempt, suffix)
 	end
-	if expected ~= path or (row.chunk ~= nil and Wire.field(row.patch, "attempted") ~= not ahead) then
+	if expected ~= path or (chunk ~= nil and field(row.patch, "attempted") ~= not ahead) then
 		return "source commit has misplaced or malformed mutation state; retry refused"
 	end
 	return nil

@@ -1,57 +1,59 @@
 --!strict
+local Briefs = require "./fixtures/briefs"
 local Generate = require "../src/core"
+local Types = require "../src/core/types"
 local Image = require "../src/image"
 local Test = require "./harness"
 local sha256 = require "./fixtures/sha256"
 local describe, it, expect = Test.describe, Test.it, Test.expect
+local expectShape = Briefs.expectShape
 
-local BOUNDS: Image.MeasureBounds = { minShortSide = 4, maxLongSide = 64 }
+local PROMPT = "a wooden crate on a stone floor, soft daylight"
 
-type Fixture = { calls: { Image.ProviderRequest }, reply: (request: Image.ProviderRequest) -> Image.ProviderReply }
+type Fixture = { calls: { Image.ProviderRequest }, config: Image.ProviderConfig }
+type ReplyChange = (reply: Image.ProviderReply) -> ()
+type JobChange = (value: Image.ProviderJob) -> ()
 
-local function fixture(change: ((reply: Image.ProviderReply) -> ())?): Fixture
+local function fixture(change: ReplyChange?): Fixture
 	local calls: { Image.ProviderRequest } = {}
+	local function generate(request: Image.ProviderRequest): Image.ProviderReply
+		table.insert(calls, request)
+		request.prompt = "changed by the provider"
+		local reply: Image.ProviderReply = {
+			bytes = Image.png.encodeRgba(
+				request.width,
+				request.height,
+				function(x, y) return { r = x * 16, g = y * 16, b = 90, a = 255 } end
+			),
+			mediaType = "image/png",
+			provider = request.provider,
+			model = request.model .. "-2026-11",
+			seed = "41",
+			costMicros = 1200,
+		}
+		if change then change(reply) end
+		return reply
+	end
 	return {
 		calls = calls,
-		reply = function(request: Image.ProviderRequest): Image.ProviderReply
-			table.insert(calls, request)
-			request.prompt = "changed by the provider"
-			local reply: Image.ProviderReply = {
-				bytes = Image.png.encodeRgba(
-					request.width,
-					request.height,
-					function(x: number, y: number): Image.Rgba return { r = x * 16, g = y * 16, b = 90, a = 255 } end
-				),
-				mediaType = "image/png",
-				provider = request.provider,
-				model = request.model .. "-2026-11",
-				seed = "41",
-				costMicros = 1200,
-			}
-			if change then change(reply) end
-			return reply
-		end,
+		config = {
+			generate = generate,
+			digest = sha256,
+			bounds = { minShortSide = 4, maxLongSide = 64 },
+			tool = "fixture-image-adapter",
+			toolVersion = "1.0.0",
+		},
 	}
 end
 
-local function config(provider: Fixture): Image.ProviderConfig
-	return {
-		generate = provider.reply,
-		digest = sha256,
-		bounds = BOUNDS,
-		tool = "fixture-image-adapter",
-		toolVersion = "1.0.0",
-	}
-end
-
-local function job(): Image.ProviderJob
-	return {
+local function job(change: JobChange?): Image.ProviderJob
+	local value: Image.ProviderJob = {
 		artifactId = "sample.reference.v1",
 		locator = "art/sample-reference.png",
 		request = {
 			provider = "fixture-images",
 			model = "still",
-			prompt = "a wooden crate on a stone floor, soft daylight",
+			prompt = PROMPT,
 			width = 8,
 			height = 8,
 			inputs = {
@@ -61,145 +63,118 @@ local function job(): Image.ProviderJob
 			parameters = { quality = "high" },
 		},
 	}
+	if change then change(value) end
+	return value
 end
 
-local function succeeded(result: Image.ProviderResult): Image.ProviderSuccess
-	expect(result.ok):toBe(true)
-	assert(result.ok == true)
+local function run(change: JobChange?, provider: Fixture?): Image.ProviderSuccess
+	local result = Image.provider.run((provider or fixture()).config, job(change))
+	if not result.ok then error(result.reason) end
 	return result
 end
 
-local function failed(result: Image.ProviderResult): Image.ProviderFailure
-	expect(result.ok):toBe(false)
-	assert(result.ok == false)
-	return result
+local function refuses(config: Image.ProviderConfig, stage: string, says: string, keeps: boolean, change: JobChange?)
+	local result = Image.provider.run(config, job(change))
+	assert(result.ok == false, "the provider run was accepted")
+	expect({ result.stage, result.bytes ~= nil }):toEqual { stage, keeps }
+	expect(result.reason):toContain(says)
 end
 
 describe("Image.provider", function()
 	it("calls the provider once and binds the bytes to a measured artifact and a derivation", function()
 		local provider = fixture()
-		local result = succeeded(Image.provider.run(config(provider), job()))
+		local result = run(nil, provider)
 		expect(#provider.calls):toBe(1)
 		local digest = sha256(result.bytes)
-		expect(result.artifact.digest):toBe(digest)
-		expect(result.artifact.locator):toBe "art/sample-reference.png"
-		expect(result.artifact.mediaType):toBe(Image.provider.MEDIA_TYPE)
+		local locator, mediaType = "art/sample-reference.png", Image.provider.MEDIA_TYPE
+		expectShape(result.artifact, { digest = digest, locator = locator, mediaType = mediaType })
 		expect(result.measurement.width):toBe(8)
 		local derivation = result.derivation
-		expect(derivation.artifactDigest):toBe(digest)
-		expect(derivation.origin):toBe "original"
-		local invocation = assert(derivation.invocation)
-		expect(invocation.tool):toBe "fixture-image-adapter"
-		expect(invocation.provider):toBe "fixture-images"
-		expect(invocation.model):toBe "still-2026-11"
-		expect(invocation.seed):toBe "41"
-		expect(invocation.costMicros):toBe(1200)
-		expect(invocation.deterministic):toBe(false)
-		expect(invocation.parametersFingerprint):toBe(Generate.fingerprint(result.parameters))
+		expectShape(derivation, { artifactDigest = digest, origin = "original", rights = { state = "unknown" } })
+		expect(derivation.invocation):toEqual {
+			tool = "fixture-image-adapter",
+			toolVersion = "1.0.0",
+			provider = "fixture-images",
+			model = "still-2026-11",
+			seed = "41",
+			costMicros = 1200,
+			deterministic = false,
+			parametersFingerprint = Generate.fingerprint(result.parameters),
+		}
 		expect(derivation.environment.requestedModel):toBe "still"
 		local inputs = { sha256 "layout sketch bytes", sha256 "style board bytes" }
 		table.sort(inputs)
 		expect(derivation.inputDigests):toEqual(inputs)
-		expect(result.parameters.inputs[1].role):toBe "layout"
-		expect(result.parameters.prompt):toBe "a wooden crate on a stone floor, soft daylight"
-		expect(derivation.rights.state):toBe "unknown"
+		expectShape(result.parameters, { prompt = PROMPT, inputs = { { role = "layout" } } })
 	end)
 
 	it("keeps the rights facts it is given and never invents the rest", function()
-		local provider = fixture()
-		local request = job()
-		request.rights = {
+		local given: Types.RightsFactsDraft = {
 			source = { state = "known", value = "generated by the consumer's licensed provider account" },
 			owner = { state = "known", value = "consumer" },
 		}
-		local rights = succeeded(Image.provider.run(config(provider), request)).derivation.rights
-		expect(rights.state):toBe "partial"
-		expect(rights.owner.value):toBe "consumer"
-		expect(rights.license.state):toBe "unknown"
-		expect(rights.consent.state):toBe "unknown"
+		local rights = run(function(value) value.rights = given end).derivation.rights
+		local unknown = { state = "unknown" }
+		expectShape(rights, { state = "partial", owner = { value = "consumer" }, license = unknown, consent = unknown })
 	end)
 
 	it("records parent lineage as a derived artifact", function()
-		local request = job()
-		request.parents = { { artifactId = "sample.sketch.v1", artifactDigest = sha256 "sketch" } }
-		local derivation = succeeded(Image.provider.run(config(fixture()), request)).derivation
-		expect(derivation.origin):toBe "derived"
-		expect(derivation.parents[1].artifactId):toBe "sample.sketch.v1"
+		local parents: { Generate.ParentRef } =
+			{ { artifactId = "sample.sketch.v1", artifactDigest = sha256 "sketch" } }
+		local derivation = run(function(value) value.parents = parents end).derivation
+		expectShape(derivation, { origin = "derived", parents = { { artifactId = "sample.sketch.v1" } } })
 	end)
 
 	it("fingerprints the request it sent, so a changed prompt changes the binding", function()
-		local first = succeeded(Image.provider.run(config(fixture()), job()))
-		local same = succeeded(Image.provider.run(config(fixture()), job()))
-		local changed = job()
-		changed.request.prompt = "a wooden crate on a stone floor, dusk light"
-		local other = succeeded(Image.provider.run(config(fixture()), changed))
-		local fingerprint = assert(first.derivation.invocation).parametersFingerprint
-		expect(assert(same.derivation.invocation).parametersFingerprint):toBe(fingerprint)
-		expect(assert(other.derivation.invocation).parametersFingerprint == fingerprint):toBe(false)
+		local function fingerprint(change: JobChange?): string
+			return assert(run(change).derivation.invocation).parametersFingerprint
+		end
+		local first = fingerprint()
+		expect(fingerprint()):toBe(first)
+		local dusk = "a wooden crate on a stone floor, dusk light"
+		expect(fingerprint(function(value) value.request.prompt = dusk end)).never:toBe(first)
 	end)
 
 	it("refuses a request before calling the provider", function()
 		local duplicate = { { role = "style", bytes = "a" }, { role = "style", bytes = "b" } }
-		local cases: { { edit: (value: Image.ProviderJob) -> (), says: string } } = {
-			{ edit = function(value) value.request.prompt = "" end, says = "no prompt" },
-			{ edit = function(value) value.request.width = 7.5 end, says = "size" },
-			{ edit = function(value) value.request.inputs = duplicate end, says = "unique role" },
-			{ edit = function(value) value.request.parameters = { apiKey = "fixture" } end, says = "secret-shaped" },
-			{ edit = function(value) value.locator = "" end, says = "locator" },
-		}
-		for _, case in cases do
+		local function refusesRequest(says: string, change: JobChange)
 			local provider = fixture()
-			local value = job()
-			case.edit(value)
-			local result = failed(Image.provider.run(config(provider), value))
-			expect(result.stage):toBe "request"
-			expect(result.reason):toContain(case.says)
+			refuses(provider.config, "request", says, false, change)
 			expect(#provider.calls):toBe(0)
 		end
+		refusesRequest("no prompt", function(value) value.request.prompt = "" end)
+		refusesRequest("size", function(value) value.request.width = 7.5 end)
+		refusesRequest("unique role", function(value) value.request.inputs = duplicate end)
+		refusesRequest("secret-shaped", function(value) value.request.parameters = { apiKey = "fixture" } end)
+		refusesRequest("locator", function(value) value.locator = "" end)
 	end)
 
 	it("reports a provider failure once and never calls again", function()
 		local calls = 0
-		local throwing = config(fixture())
+		local throwing = fixture().config
 		throwing.generate = function(): Image.ProviderReply
 			calls += 1
 			error "provider quota exhausted"
 		end
-		local result = failed(Image.provider.run(throwing, job()))
-		expect(result.stage):toBe "provider"
-		expect(result.reason):toContain "quota exhausted"
-		expect(result.bytes):toBeNil()
+		refuses(throwing, "provider", "quota exhausted", false)
 		expect(calls):toBe(1)
 	end)
 
 	it("keeps the returned bytes when the reply or its measurement is refused", function()
 		local function tiny(): Image.Rgba return { r = 0, g = 0, b = 0, a = 255 } end
-		local cases: { { change: (reply: Image.ProviderReply) -> (), stage: string, says: string } } = {
-			{ change = function(r) r.mediaType = "image/jpeg" end, stage = "reply", says = "image/jpeg" },
-			{ change = function(r) r.provider = "another-provider" end, stage = "reply", says = "different provider" },
-			{
-				change = function(r) r.bytes = Image.png.encodeRgba(2, 2, tiny) end,
-				stage = "measure",
-				says = "short side",
-			},
-		}
-		for _, case in cases do
-			local result = failed(Image.provider.run(config(fixture(case.change)), job()))
-			expect(result.stage):toBe(case.stage)
-			expect(result.reason):toContain(case.says)
-			expect(result.bytes ~= nil):toBe(true)
+		local function refusesReply(stage: string, says: string, keepsBytes: boolean, change: ReplyChange)
+			refuses(fixture(change).config, stage, says, keepsBytes)
 		end
-		local empty = failed(Image.provider.run(config(fixture(function(reply) reply.bytes = "" end)), job()))
-		expect(empty.stage):toBe "reply"
-		expect(empty.bytes):toBeNil()
+		refusesReply("reply", "image/jpeg", true, function(reply) reply.mediaType = "image/jpeg" end)
+		refusesReply("reply", "different provider", true, function(reply) reply.provider = "another-provider" end)
+		refusesReply("measure", "short side", true, function(reply) reply.bytes = Image.png.encodeRgba(2, 2, tiny) end)
+		refusesReply("reply", "returned no image bytes", false, function(reply) reply.bytes = "" end)
 	end)
 
 	it("refuses to record a digest that is not SHA-256", function()
-		local short = config(fixture())
+		local short = fixture().config
 		short.digest = function(bytes: string): string return string.format("%08x", #bytes) end
-		local result = failed(Image.provider.run(short, job()))
-		expect(result.stage):toBe "record"
-		expect(result.bytes ~= nil):toBe(true)
+		refuses(short, "record", "SHA-256", true)
 	end)
 end)
 

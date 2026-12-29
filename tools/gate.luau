@@ -16,7 +16,7 @@ local Lute = require "@verify/src/lute"
 local USAGE =
 	"usage: lute run tools/gate.luau [--benchmark] [--only producer]... [--tier name]... [--case id]... [--file spec]... [--name text] [--rerun] [--explain id] [--list]"
 local DIRECTORY = ".lute/tmp/generate-gate"
-local SOURCES = { "src", "tests", "tools", "bench", "examples", "pkg.luau", ".config.luau" }
+local SOURCES = { "lint.config.luau", "src", "tests", "tools", "bench", "examples", "pkg.luau", ".config.luau" }
 
 local benchmark = false
 local flags: { string } = {}
@@ -36,64 +36,43 @@ if #flags == 0 then
 	end
 end
 
-local function discover(root: string, pattern: string): { string }
-	local found = Lute.corpus.discover { listDir = fs.listDirectory, rules = { { root = root, pattern = pattern } } }
-	assert(#found > 0, "corpus is empty: " .. root)
-	return found
-end
-
 local specs = require "./test-manifest"
 assert(#specs > 0, "the test manifest names no specification")
-local examples = discover("examples", "%.luau$")
+local examples =
+	Lute.corpus.discover { listDir = fs.listDirectory, rules = { { root = "examples", pattern = "%.luau$" } } }
+assert(#examples > 0, "corpus is empty: examples")
 
-local function check(id: string, argv: { string }, tier: string): Gate.ProducerDraft
-	return { id = id, kind = "command", argv = argv, tier = tier }
+local function command(id: string, argv: { string }): Gate.ProducerDraft
+	return { id = id, kind = "command", argv = argv, tier = "fast" }
+end
+local function script(id: string, path: string, ...: string): Gate.ProducerDraft
+	return command(id, { "lute", "run", path, ... })
 end
 
-local format: { string } = { "stylua", "--check", "lint.config.luau" }
-local types: { string } = {
-	"luau-lsp",
-	"analyze",
-	"--platform=standard",
-	"--ignore=**/.lute/**",
-	"--ignore=**/.lpm/**",
-	"--ignore=**/build/**",
-	"lint.config.luau",
-}
-for _, source in SOURCES do
-	table.insert(format, source)
-	table.insert(types, source)
-end
+local ANALYZE = { "--platform=standard", "--ignore=**/.lute/**", "--ignore=**/.lpm/**", "--ignore=**/build/**" }
 
 local producers: { Gate.ProducerDraft } = {
-	check("links", { "lute", "run", "tools/check-links.luau" }, "fast"),
-	check("comments", { "lute", "run", "tools/check-code-comments.luau" }, "fast"),
-	check("leakage", { "lute", "run", "tools/check-leakage.luau" }, "fast"),
-	check("test-manifest", { "lute", "run", "tools/check-test-manifest.luau" }, "fast"),
-	check("verify-check", {
-		"lute",
-		"run",
-		VERIFY_ROOT .. "/tools/verify-check.luau",
-		"--ruleset",
-		"generic",
-		"tests",
-	}, "fast"),
+	script("links", "tools/check-links.luau"),
+	script("comments", "tools/check.luau", "code-comments"),
+	script("leakage", "tools/check.luau", "leakage"),
+	script("test-manifest", "tools/check-test-manifest.luau"),
+	script("verify-check", VERIFY_ROOT .. "/tools/verify-check.luau", "--ruleset", "generic", "tests"),
 	{
 		id = "clean-clone",
 		exclusive = true,
 		kind = "command",
-		argv = { "lute", "run", "tools/check-clean-clone.luau" },
+		argv = { "lute", "run", "tools/check.luau", "clean-clone" },
 		tier = "slow",
 		deadlineSeconds = 1800,
 		why = "a fresh clone of committed HEAD passes the fast gate without working-tree state",
 	},
-	check("type-policy", { "lute", "run", "tools/check-no-any.luau" }, "fast"),
-	check("spec-style", { "lute", "run", "tools/check-spec-style.luau" }, "fast"),
-	check("format", format, "fast"),
-	check("agentic", { "lute", "run", "tools/check-agentic.luau" }, "fast"),
-	check("bloat", { "lute", "run", "tools/check-bloat.luau" }, "fast"),
-	check("lint", { "lute", "run", "tools/run-lint.luau" }, "fast"),
-	check("types", types, "fast"),
+	script("type-policy", "tools/check.luau", "no-any"),
+	script("spec-style", "tools/check.luau", "spec-style"),
+	command("format", { "stylua", "--check", table.unpack(SOURCES) }),
+	script("agentic", "tools/check-agentic.luau"),
+	script("bloat", "tools/check-bloat.luau"),
+	script("lint", "tools/run-lint.luau"),
+	command("types", { "luau-lsp", "analyze", table.unpack(table.move(SOURCES, 1, #SOURCES, #ANALYZE + 1, ANALYZE)) }),
 	{
 		id = "tests",
 		kind = "tests",
@@ -103,13 +82,13 @@ local producers: { Gate.ProducerDraft } = {
 		why = "the test corpus in tests, run as Verify cases",
 		deadlineSeconds = 1800,
 	},
-	check("boundary", { "lute", "run", "tools/check-boundary.luau" }, "fast"),
-	check("public-surface", { "lute", "run", "tools/check-public-surface.luau" }, "fast"),
-	check("provenance", { "lute", "run", "tools/check-provenance.luau" }, "fast"),
+	script("boundary", "tools/check-boundary.luau"),
+	script("public-surface", "tools/check.luau", "public-surface"),
+	script("provenance", "tools/check.luau", "provenance"),
 }
 for _, example in examples do
 	local name = string.gsub(string.gsub(string.sub(example, #"examples/" + 1), "%.luau$", ""), "[^%w]+", "-")
-	table.insert(producers, check("example-" .. name, { "lute", "run", example }, "fast"))
+	table.insert(producers, script("example-" .. name, example))
 end
 if benchmark then
 	local producer: Gate.ProducerDraft = {

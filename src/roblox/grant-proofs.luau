@@ -1,14 +1,6 @@
 --!strict
 local Wire = require "./wire"
 export type GrantProof = { path: string, sha256: string, assetIds: { string } }
-local function idSet(ids: { string }): { [string]: boolean }
-	local result = {}
-	for _, id in ids do
-		result[id] = true
-	end
-	return result
-end
-
 local function pendingIds(wanted: { string }, seen: { [string]: boolean }): { string }
 	local pending = {}
 	for _, id in wanted do
@@ -22,12 +14,10 @@ local function pending(
 	wanted: { string },
 	readVerified: (GrantProof) -> { string }?
 ): ({ string }?, string)
-	local allowed = idSet(wanted)
+	local allowed = Wire.idSet(wanted)
 	local seen: { [string]: boolean } = {}
 	for key in proofs do
-		if type(key) ~= "number" or key < 1 or key > #proofs or key % 1 ~= 0 then
-			return nil, "retained proofs must be a dense array"
-		end
+		if Wire.positiveInt(key, #proofs + 1) == nil then return nil, "retained proofs must be a dense array" end
 	end
 	local paths: { [string]: boolean } = {}
 	for _, proof in proofs do
@@ -70,7 +60,7 @@ local function select(
 	onVisit: ((number, number) -> ())?,
 	onError: ((string, string) -> ())?
 ): ({ GrantProof }, { string }, { [string]: string })
-	local allowed, granted, resolved = idSet(wanted), {}, {}
+	local allowed, granted, resolved = Wire.idSet(wanted), {}, {}
 	local remaining = #wanted
 	local rejected: { [string]: string } = {}
 	local proofs: { GrantProof } = {}
@@ -123,4 +113,4 @@ local function select(
 	return proofs, pendingIds(wanted, granted), rejected
 end
 
-return { pending = pending, select = select, idSet = idSet, pendingIds = pendingIds }
+return { pending = pending, select = select, idSet = Wire.idSet, pendingIds = pendingIds }

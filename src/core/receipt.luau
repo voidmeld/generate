@@ -6,9 +6,6 @@ local Provenance = require "./provenance"
 local Review = require "./review"
 local Types = require "./types"
 
-type Receipt = Types.Receipt
-type ReceiptDraft = Types.ReceiptDraft
-
 local SCHEMA_VERSION = 1
 
 local STAGE_STATUS: { [string]: Types.ReceiptStatus } = {
@@ -19,7 +16,7 @@ local STAGE_STATUS: { [string]: Types.ReceiptStatus } = {
 	not_run = "failed",
 }
 
-local function receiptFingerprint(receipt: Receipt): string
+local function receiptFingerprint(receipt: Types.Receipt): string
 	return Canonical.fingerprint {
 		schemaVersion = receipt.schemaVersion,
 		id = receipt.id,
@@ -52,17 +49,11 @@ local function deliverable(
 	contract: Types.ProvenanceContract,
 	derivations: { [string]: Types.Derivation }
 ): boolean
-	local approved = false
-	for _, review in reviews do
-		if review.disposition == "approved" and Review.binds(review, artifact.id, artifact.digest) then
-			approved = true
-			break
-		end
-	end
-	return approved and #Provenance.requirementFaults(derivations[artifact.id], contract, derivations, artifact.id) == 0
+	return Review.approval(reviews, artifact) ~= nil
+		and #Provenance.requirementFaults(derivations[artifact.id], contract, derivations, artifact.id) == 0
 end
 
-local function create(draft: ReceiptDraft): Receipt
+local function create(draft: Types.ReceiptDraft): Types.Receipt
 	if type(draft) ~= "table" then error("Generate.receipt expects a draft", 2) end
 	local brief, plan = draft.brief, draft.plan
 	local briefFingerprint = Brief.fingerprint(brief)
@@ -117,20 +108,17 @@ local function create(draft: ReceiptDraft): Receipt
 		if status == nil and review.disposition == "rejected" then status = "rejected" end
 	end
 	if status == nil then
-		local delivered = 0
-		local complete = true
+		local delivered, complete = false, true
 		for _, artifact in artifacts do
 			if artifact.semanticId ~= nil and artifact.semanticId ~= "" then
-				if deliverable(artifact, reviews, brief.provenance, derivationsById) then
-					delivered += 1
-				else
-					complete = false
-				end
+				local passed = deliverable(artifact, reviews, brief.provenance, derivationsById)
+				delivered = delivered or passed
+				complete = complete and passed
 			end
 		end
-		status = if complete and delivered > 0 then "accepted" else "produced"
+		status = if complete and delivered then "accepted" else "produced"
 	end
-	local receipt: Receipt = {
+	local receipt: Types.Receipt = {
 		schemaVersion = SCHEMA_VERSION,
 		id = draft.id,
 		fingerprint = "",
@@ -153,7 +141,6 @@ local function create(draft: ReceiptDraft): Receipt
 		derivations = derivations,
 		limitations = if draft.limitations then table.clone(draft.limitations) else {},
 		costMicros = cost,
-		checkpoint = nil,
 	}
 	receipt.fingerprint = receiptFingerprint(receipt)
 	return receipt

@@ -9,13 +9,7 @@ export type Style = {
 	role: string,
 	style: string?,
 	target: string,
-	review: {
-		rubric: string,
-		rubricFingerprint: string,
-		views: { string },
-		blindness: Types.ReviewRequirement?,
-		independence: Types.ReviewRequirement?,
-	},
+	review: Types.ReviewStyle,
 	kinds: { [string]: Types.AssetKind },
 }
 
@@ -30,20 +24,13 @@ local function briefs(needs: { Need }, style: Style): Result
 	for _, need in needs do
 		local kind = style.kinds[need.kind]
 		if kind == nil then
-			return {
-				ok = false,
-				reason = `{need.id} needs a {need.kind}, which the style does not map to an asset kind`,
-			}
+			local reason = `{need.id} needs a {need.kind}, which the style does not map to an asset kind`
+			return { ok = false, reason = reason }
 		end
-		local existing = merged[need.id]
-		local held: Held
-		if existing == nil then
-			local fresh: Held = { kind = kind, usedBy = {} }
-			held = fresh
-			merged[need.id] = fresh
+		local held: Held = merged[need.id] or { kind = kind, usedBy = {} }
+		if merged[need.id] == nil then
+			merged[need.id] = held
 			table.insert(order, need.id)
-		else
-			held = existing
 		end
 		if held.kind ~= kind then
 			return { ok = false, reason = `{need.id} is needed as both {held.kind} and {kind}` }
@@ -63,13 +50,11 @@ local function briefs(needs: { Need }, style: Style): Result
 	for _, id in order do
 		local held = merged[id]
 		table.sort(held.usedBy)
-		local constraints: { [string]: unknown } = { usedBy = held.usedBy }
-		if held.size then constraints.size = held.size end
 		table.insert(out, {
 			id = `{id}.{style.version}`,
 			kind = held.kind,
 			intent = { role = `{style.role}: {id}`, style = style.style },
-			constraints = constraints,
+			constraints = { usedBy = held.usedBy, size = held.size },
 			review = {
 				rubric = style.review.rubric,
 				rubricFingerprint = style.review.rubricFingerprint,

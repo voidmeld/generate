@@ -19,37 +19,27 @@ export type Host<T> = {
 }
 
 local function complete(value: unknown, ids: { string }): boolean
-	local status = Wire.field(value, "status")
-	return Wire.field(value, "attempted") == true
-		and type(status) == "number"
-		and status >= 200
-		and status < 300
-		and Wire.field(value, "complete") == true
-		and Wire.field(value, "diagnostic") == ""
-		and type(Wire.field(value, "responseBody")) == "string"
-		and Wire.sameIds(Wire.field(value, "successAssetIds"), ids)
+	local patch = Wire.object(value)
+	if patch == nil or type(patch.status) ~= "number" or patch.status < 200 or patch.status >= 300 then return false end
+	return patch.attempted == true
+		and patch.complete == true
+		and patch.diagnostic == ""
+		and type(patch.responseBody) == "string"
+		and Wire.sameIds(patch.successAssetIds, ids)
 end
 
 local function send(prepared: Request.Request, grant: (Request.Request) -> Request.Result, ids: { string }): Grant.Patch
 	local ok, result = pcall(grant, prepared)
-	local patch: Grant.Patch = if ok and type(result) == "table"
-		then {
-			attempted = true,
-			status = result.status,
-			successAssetIds = result.successAssetIds or {},
-			complete = result.granted == true,
-			diagnostic = result.diagnostic or "",
-			responseBody = result.responseBody or "",
-		}
-		else {
-			attempted = true,
-			status = nil,
-			successAssetIds = {},
-			complete = false,
-			diagnostic = "PATCH outcome ambiguous: " .. tostring(result),
-			responseBody = "",
-		}
-	patch.complete = complete(patch, ids)
+	local patch: Grant.Patch =
+		{ attempted = true, successAssetIds = {}, complete = false, diagnostic = "", responseBody = "" }
+	if ok and type(result) == "table" then
+		patch.status, patch.successAssetIds = result.status, result.successAssetIds or {}
+		patch.diagnostic, patch.responseBody = result.diagnostic or "", result.responseBody or ""
+		patch.complete = result.granted == true
+		patch.complete = complete(patch, ids)
+	else
+		patch.diagnostic = "PATCH outcome ambiguous: " .. tostring(result)
+	end
 	return patch
 end
 
@@ -102,19 +92,15 @@ local function run<T>(chunks: { { string } }, outcomes: { Grant.ChunkOutcome }, 
 			writeAheadSha256 = digest,
 		}
 		table.insert(outcomes, outcome)
-		local successful: { Grant.ChunkOutcome }? = nil
-		if not patch.complete then
-			local previous: { Grant.ChunkOutcome } = {}
-			for _, recorded in outcomes do
-				if recorded.status == "GRANTED" then table.insert(previous, recorded) end
-			end
-			successful = previous
+		local successful: { Grant.ChunkOutcome } = {}
+		for _, recorded in outcomes do
+			if recorded.status == "GRANTED" then table.insert(successful, recorded) end
 		end
-		local terminal, terminalDigest = host.terminal(chunk, outcome, terminalPath, successful)
+		local terminal, terminalDigest =
+			host.terminal(chunk, outcome, terminalPath, if patch.complete then nil else successful)
 		if terminal == nil then
-			return false,
-				nil,
-				"PATCH was attempted; chunk terminal receipt unavailable; retry refused: " .. terminalDigest
+			local lost = "PATCH was attempted; chunk terminal receipt unavailable; retry refused: "
+			return false, nil, lost .. terminalDigest
 		end
 		local retained = table.clone(outcome)
 		retained.terminalPath, retained.terminalSha256 = terminalPath, terminalDigest
@@ -130,9 +116,7 @@ local function plan(ids: { string }, size: number?): ({ { string } }, { string }
 	local chunks = Request.chunks(ids, size or Request.MAX_ASSETS_PER_REQUEST)
 	local ordered: { string } = {}
 	for _, chunk in chunks do
-		for _, id in chunk do
-			table.insert(ordered, id)
-		end
+		table.move(chunk, 1, #chunk, #ordered + 1, ordered)
 	end
 	return chunks, ordered
 end

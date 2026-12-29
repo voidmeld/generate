@@ -1,6 +1,9 @@
 --!strict
 
 local Generate = require "../core"
+local Wire = require "./wire"
+
+local field = Wire.field
 
 export type Creator = { type: "group" | "user", id: string }
 
@@ -32,27 +35,9 @@ export type DestinationFields = {
 
 local ADAPTER = "roblox"
 
-local DESTINATION_KEYS: { [string]: boolean } = {
-	creator = true,
-	assetType = true,
-	displayName = true,
-	description = true,
-	visibility = true,
-	credentialName = true,
-	assetId = true,
-	grantUniverses = true,
-	verifyDependencies = true,
-}
-
-local CREATOR_KEYS: { [string]: boolean } = { type = true, id = true }
-
-local function field(value: unknown, name: string): unknown
-	assert(type(value) == "table")
-	for key, item in value do
-		if key == name then return item end
-	end
-	return nil
-end
+local DESTINATION_KEYS =
+	Wire.wordSet "creator assetType displayName description visibility credentialName assetId grantUniverses verifyDependencies"
+local CREATOR_KEYS = Wire.wordSet "type id"
 
 local function exactKeys(value: unknown, allowed: { [string]: boolean }, label: string)
 	assert(type(value) == "table")
@@ -73,16 +58,15 @@ local function grantUniverses(draft: unknown): { number }?
 	local index = 0
 	for key, value in draft do
 		index += 1
-		if type(key) ~= "number" or key ~= index or type(value) ~= "number" or value <= 0 or value % 1 ~= 0 then
+		if key ~= index or type(value) ~= "number" or Wire.positiveInt(value) == nil then
 			error(
 				"Generate Roblox destination grantUniverses must be a dense array of distinct positive universe ids",
 				3
 			)
 		end
-		local id = value
-		if seen[id] then error("Generate Roblox destination grantUniverses must not repeat a universe id", 3) end
-		seen[id] = true
-		table.insert(ids, id)
+		if seen[value] then error("Generate Roblox destination grantUniverses must not repeat a universe id", 3) end
+		seen[value] = true
+		table.insert(ids, value)
 	end
 	if #ids == 0 then error("Generate Roblox destination grantUniverses must be non-empty when declared", 3) end
 	return ids
@@ -152,19 +136,7 @@ local function normalize(input: unknown): DestinationFields
 	}
 end
 
-local function descriptorOf(fields: DestinationFields): { [string]: unknown }
-	return {
-		creator = { type = fields.creator.type, id = fields.creator.id },
-		assetType = fields.assetType,
-		displayName = fields.displayName,
-		description = fields.description,
-		visibility = fields.visibility,
-		credentialName = fields.credentialName,
-		assetId = fields.assetId,
-		grantUniverses = fields.grantUniverses,
-		verifyDependencies = fields.verifyDependencies,
-	}
-end
+local function descriptorOf(fields: DestinationFields): { [string]: unknown } return assert(Wire.object(fields)) end
 
 local function destination(draft: unknown): Generate.Destination
 	return { adapter = ADAPTER, descriptor = descriptorOf(normalize(draft)) }

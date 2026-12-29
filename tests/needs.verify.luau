@@ -1,7 +1,9 @@
 --!strict
 local Generate = require "../src/core"
+local Briefs = require "./fixtures/briefs"
 local Test = require "./harness"
 local describe, it, expect = Test.describe, Test.it, Test.expect
+local refuses = Briefs.refuses
 
 local style: Generate.NeedStyle = {
 	version = "v1",
@@ -18,16 +20,29 @@ local needs: { Generate.Need } = {
 	{ id = "town.roof.thatch", kind = "mesh", field = "meshId", node = "Granary", size = { 6, 4, 4 } },
 }
 
+local function entry(id: string, asset: string): Generate.DeliveryEntry
+	return {
+		semanticId = id,
+		artifactId = "artifact." .. id,
+		digest = string.rep("a", 64),
+		digestAlgorithm = "sha256",
+		mediaType = "model/gltf-binary",
+		reviewId = "review." .. id,
+		reviewFingerprint = "rf",
+		candidateFingerprint = "cf",
+		metadata = { assetId = asset },
+	}
+end
+
 describe("asset needs", function()
 	it("merges repeated needs into one brief per semantic asset with the largest size and every user", function()
 		local result = Generate.needs.briefs(needs, style)
 		assert(result.ok, "briefs failed")
 		expect(#result.briefs):toBe(2)
 		local roof = result.briefs[1]
-		expect(roof.id):toBe "town.roof.thatch.v1"
-		expect(roof.kind):toBe "rigid-mesh"
+		local role = "A modular piece for a medieval town: town.roof.thatch"
+		expect({ roof.id, roof.kind, roof.intent.role }):toEqual { "town.roof.thatch.v1", "rigid-mesh", role }
 		expect(roof.delivery.semanticId):toBe "town.roof.thatch"
-		expect(roof.intent.role):toBe "A modular piece for a medieval town: town.roof.thatch"
 		expect(roof.constraints):toEqual { size = { 8, 4, 4 }, usedBy = { "Granary", "Roof" } }
 		expect(result.briefs[2].kind):toBe "texture"
 		for _, draft in result.briefs do
@@ -36,13 +51,9 @@ describe("asset needs", function()
 	end)
 
 	it("refuses a need the style cannot map and one asset needed as two kinds", function()
-		local unknown = Generate.needs.briefs({ { id = "town.bell", kind = "sound" } }, style)
-		expect(unknown.ok):toBe(false)
-		local clash = Generate.needs.briefs({
-			{ id = "town.roof", kind = "mesh" },
-			{ id = "town.roof", kind = "texture" },
-		}, style)
-		expect(clash.ok):toBe(false)
+		local clash: { Generate.Need } = { { id = "town.roof", kind = "mesh" }, { id = "town.roof", kind = "texture" } }
+		expect(Generate.needs.briefs({ { id = "town.bell", kind = "sound" } }, style).ok):toBe(false)
+		expect(Generate.needs.briefs(clash, style).ok):toBe(false)
 	end)
 
 	it("resolves existing addresses alongside reviewed deliveries without changing their lookup", function()
@@ -57,11 +68,13 @@ describe("asset needs", function()
 	end)
 
 	it("refuses conflicting addresses and blank catalog fields", function()
-		local entry = { semanticId = "town.thatch", address = "store://8" }
-		expect(function() Generate.needs.catalog({ entry }, { ["town.thatch"] = "store://7" }) end):toThrow "town.thatch"
-		expect(function() Generate.needs.catalog { entry, { semanticId = "town.thatch", address = "store://9" } } end):toThrow "town.thatch"
-		expect(function() Generate.needs.catalog { { semanticId = "", address = "store://7" } } end):toThrow "semantic ID"
-		expect(function() Generate.needs.catalog { { semanticId = "town.thatch", address = "  " } } end):toThrow "address"
+		local catalog = Generate.needs.catalog
+		local first = { semanticId = "town.thatch", address = "store://8" }
+		local second = { semanticId = "town.thatch", address = "store://9" }
+		refuses("town.thatch", catalog, { first }, { ["town.thatch"] = "store://7" })
+		refuses("town.thatch", catalog, { first, second })
+		refuses("semantic ID", catalog, { { semanticId = "", address = "store://7" } })
+		refuses("address", catalog, { { semanticId = "town.thatch", address = "  " } })
 	end)
 
 	it("maps delivered entries to addresses and reports missing and unused assets", function()
@@ -71,39 +84,15 @@ describe("asset needs", function()
 			receiptId = "receipt",
 			receiptFingerprint = "fp",
 			fingerprint = "fp",
-			entries = {
-				{
-					semanticId = "town.roof.thatch",
-					artifactId = "a1",
-					digest = string.rep("a", 64),
-					digestAlgorithm = "sha256",
-					mediaType = "model/gltf-binary",
-					reviewId = "r1",
-					reviewFingerprint = "rf",
-					candidateFingerprint = "cf",
-					metadata = { assetId = "987" },
-				},
-				{
-					semanticId = "town.old",
-					artifactId = "a2",
-					digest = string.rep("b", 64),
-					digestAlgorithm = "sha256",
-					mediaType = "image/png",
-					reviewId = "r2",
-					reviewFingerprint = "rf",
-					candidateFingerprint = "cf",
-					metadata = { assetId = "654" },
-				},
-			},
+			entries = { entry("town.roof.thatch", "987"), entry("town.old", "654") },
 		}
-		local resolved = Generate.needs.lookup(manifest, function(entry: Generate.DeliveryEntry): string?
-			local asset = entry.metadata.assetId
+		local resolved = Generate.needs.lookup(manifest, function(delivered)
+			local asset = delivered.metadata.assetId
 			return if asset then `store://{asset}` else nil
 		end)
 		expect(resolved["town.roof.thatch"]):toBe "store://987"
-		local coverage = Generate.needs.coverage(needs, resolved)
-		expect(coverage.missing):toEqual { "town.thatch" }
-		expect(coverage.unused):toEqual { "town.old" }
+		local expected = { missing = { "town.thatch" }, unused = { "town.old" } }
+		expect(Generate.needs.coverage(needs, resolved)):toEqual(expected)
 	end)
 end)
 

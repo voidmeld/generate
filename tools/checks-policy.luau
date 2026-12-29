@@ -1,9 +1,9 @@
 --!strict
 
 local Denylist = require "@verify/src/checks/denylist"
-export type Rule = Denylist.Rule
+local Repository = require "@verify/src/checks/repository"
 
-local boundary: { Rule } = {}
+local boundary: Repository.Boundary = { root = "src/core", rules = {} }
 for _, name in
 	{
 		"Roblox",
@@ -29,10 +29,13 @@ for _, name in
 		"task.spawn",
 	}
 do
-	table.insert(boundary, { allMatches = true, pattern = name, plain = true, why = "forbidden host/domain spelling" })
+	table.insert(
+		boundary.rules,
+		{ allMatches = true, pattern = name, plain = true, why = "forbidden host/domain spelling" }
+	)
 end
 
-local productMaterial: { Rule } = {
+local productMaterial: { Denylist.Rule } = {
 	{
 		allMatches = true,
 		pattern = "rbxassetid://%d+",

@@ -6,12 +6,9 @@ local Image = require "../src/image"
 local calls = 0
 local function fakeProvider(request: Image.ProviderRequest): Image.ProviderReply
 	calls += 1
+	local function pixel(x: number, y: number): Image.Rgba return { r = 40 + x * 6, g = 90 + y * 4, b = 60, a = 255 } end
 	return {
-		bytes = Image.png.encodeRgba(
-			request.width,
-			request.height,
-			function(x: number, y: number): Image.Rgba return { r = 40 + x * 6, g = 90 + y * 4, b = 60, a = 255 } end
-		),
+		bytes = Image.png.encodeRgba(request.width, request.height, pixel),
 		mediaType = Image.provider.MEDIA_TYPE,
 		provider = request.provider,
 		model = request.model,
@@ -27,7 +24,7 @@ local provider: Image.ProviderConfig = {
 	tool = "example-image-adapter",
 	toolVersion = "1.0.0",
 }
-local generated = Image.provider.run(provider, {
+local job: Image.ProviderJob = {
 	artifactId = "example.crate.original.v1",
 	locator = "art/crate-original.png",
 	semanticId = "example.crate",
@@ -42,7 +39,8 @@ local generated = Image.provider.run(provider, {
 		source = { state = "known", value = "generated:example-image-adapter" },
 		owner = { state = "known", value = "example-studio" },
 	},
-})
+}
+local generated = Image.provider.run(provider, job)
 assert(generated.ok, "the provider run was refused")
 assert(calls == 1, "the provider is called exactly once")
 assert(generated.artifact.digest == sha256(generated.bytes), "the artifact binds the exact bytes")
@@ -67,18 +65,11 @@ assert(sheet.ok, "the sheet was refused")
 assert(#sheet.panels == 3 and sheet.panels[2].empty, "a role without bytes is an empty square")
 assert(sheet.panels[1].sha256 == delivered.sha256.post, "each placement binds its source bytes")
 
-local refused = Image.provider.run(provider, {
-	artifactId = "example.crate.original.v2",
-	locator = "art/crate-original.png",
-	request = {
-		provider = "example-images",
-		model = "still",
-		prompt = "a wooden crate",
-		width = 32,
-		height = 32,
-		parameters = { apiKey = "never-here" },
-	},
-})
+local leaking = table.clone(job)
+leaking.artifactId = "example.crate.original.v2"
+leaking.request = table.clone(job.request)
+leaking.request.parameters = { apiKey = "never-here" }
+local refused = Image.provider.run(provider, leaking)
 assert(not refused.ok and refused.stage == "request", "a secret-shaped parameter is refused before the call")
 assert(calls == 1, "a refused request never reaches the provider")
 
