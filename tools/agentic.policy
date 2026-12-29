@@ -8,6 +8,7 @@ doc README.md
 doc PROVENANCE.md
 doc docs/adapters.md
 doc docs/api.md
+doc docs/roblox-api.md
 doc docs/architecture.md
 doc docs/benchmarks.md
 doc docs/credentials.md

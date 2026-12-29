@@ -155,6 +155,16 @@ local function numbers(bin: buffer, bufferViews: { unknown }, accessor: Object, 
 	local step = if type(stride) == "number" and stride > 0 then stride else size * width
 	if count > 0 and start + (count - 1) * step + width * size > buffer.len(bin) then return nil end
 	local out: { number } = table.create(count * width, 0)
+	if componentType == 5126 and width == 3 then
+		for item = 0, count - 1 do
+			local at = start + item * step
+			local i = item * 3
+			out[i + 1] = buffer.readf32(bin, at)
+			out[i + 2] = buffer.readf32(bin, at + 4)
+			out[i + 3] = buffer.readf32(bin, at + 8)
+		end
+		return out
+	end
 	local n = 0
 	for item = 0, count - 1 do
 		local base = start + item * step

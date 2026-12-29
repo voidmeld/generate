@@ -71,8 +71,18 @@ local function resize(image: Codec.Image, dstWidth: number, dstHeight: number): 
 	local columnStarts, columns, columnFactors = across.starts, across.indices, across.factors
 	local rowStarts, rows, rowFactors = down.starts, down.indices, down.factors
 	local source = image.pixels
-	local horizontal = table.create(dstWidth * srcHeight * 4, 0)
-	for y = 0, srcHeight - 1 do
+	local capacity = 1
+	for y = 1, dstHeight do
+		local first, stop = rowStarts[y], rowStarts[y + 1] - 1
+		if stop >= first then capacity = math.max(capacity, rows[stop] - rows[first] + 1) end
+	end
+	local horizontal = table.create(dstWidth * capacity * 4, 0)
+	local loaded = table.create(capacity, -1)
+	local function filterRow(y: number): number
+		local slotIndex = y % capacity
+		local offset = slotIndex * dstWidth
+		if loaded[slotIndex + 1] == y then return offset end
+		loaded[slotIndex + 1] = y
 		local rowBase = y * srcWidth
 		for outX = 0, dstWidth - 1 do
 			local r, g, b, a = 0, 0, 0, 0
@@ -84,20 +94,24 @@ local function resize(image: Codec.Image, dstWidth: number, dstHeight: number): 
 				b += buffer.readu8(source, base + 2) * weight
 				a += buffer.readu8(source, base + 3) * weight
 			end
-			local out = (y * dstWidth + outX) * 4
+			local out = (offset + outX) * 4
 			horizontal[out + 1] = r
 			horizontal[out + 2] = g
 			horizontal[out + 3] = b
 			horizontal[out + 4] = a
 		end
+		return offset
 	end
 	local pixels = buffer.create(dstWidth * dstHeight * 4)
 	for outY = 0, dstHeight - 1 do
 		local first, stop = rowStarts[outY + 1], rowStarts[outY + 2] - 1
+		for slot = first, stop do
+			rows[slot] = filterRow(rows[slot])
+		end
 		for outX = 0, dstWidth - 1 do
 			local r, g, b, a = 0, 0, 0, 0
 			for slot = first, stop do
-				local base = (rows[slot] * dstWidth + outX) * 4
+				local base = (rows[slot] + outX) * 4
 				local weight = rowFactors[slot]
 				r += horizontal[base + 1] * weight
 				g += horizontal[base + 2] * weight

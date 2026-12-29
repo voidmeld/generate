@@ -6,14 +6,8 @@ return {
 		{ match = "**/*.luau", lines = 500 },
 		{ match = "**", lines = 100 },
 	},
-	ratchets = {
-		["docs/api.md"] = 307,
-		["src/image/qa-metrics.luau"] = 584,
-		["src/roblox/asset-references.luau"] = 832,
-		["src/roblox/delivery.luau"] = 1146,
-		["src/roblox/permission-flow.luau"] = 610,
-	},
-	trees = { ["."] = 23300, docs = 860, examples = 1090, src = 11830, tests = 8080, tools = 610 },
+	ratchets = {},
+	trees = { ["."] = 22765, docs = 849, examples = 1089, src = 11331, tests = 8079, tools = 599 },
 	literals = { match = { "**/*.luau" }, minLines = 250, share = 0.45 },
 	dates = {
 		match = {

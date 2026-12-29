@@ -7,22 +7,21 @@ export type Rgba = Codec.Rgba
 export type Image = Codec.Image
 export type Decoded = Codec.Decoded
 
-local function chunk(kind: string, payload: buffer): string
-	local size = buffer.len(payload)
-	local body = buffer.create(size + 12)
-	buffer.writeu32(body, 0, bit32.byteswap(size))
-	buffer.writestring(body, 4, kind)
-	buffer.copy(body, 8, payload)
-	buffer.writeu32(body, size + 8, bit32.byteswap(PngFile.crc32(body, 4, size + 4)))
-	return buffer.tostring(body)
+local function finishChunk(file: buffer, at: number, kind: string, size: number)
+	buffer.writeu32(file, at, bit32.byteswap(size))
+	buffer.writestring(file, at + 4, kind)
+	buffer.writeu32(file, at + 8 + size, bit32.byteswap(PngFile.crc32(file, at + 4, size + 4)))
 end
-
-local function zlibStored(raw: buffer): buffer
+local function zlibStored(raw: buffer, width: number, height: number): string
 	local size = buffer.len(raw)
 	local blocks = math.max(1, math.ceil(size / 65535))
-	local stream = buffer.create(size + blocks * 5 + 6)
-	buffer.writeu16(stream, 0, 0x0178)
-	local at, position = 2, 0
+	local length = size + blocks * 5 + 6
+	local stream = buffer.create(57 + length)
+	buffer.writestring(stream, 0, PngFile.SIGNATURE)
+	buffer.writestring(stream, 16, string.pack(">I4I4BBBBB", width, height, 8, 6, 0, 0, 0))
+	finishChunk(stream, 8, "IHDR", 13)
+	buffer.writeu16(stream, 41, 0x0178)
+	local at, position = 43, 0
 	for block = 1, blocks do
 		local take = math.min(65535, size - position)
 		buffer.writeu8(stream, at, if block == blocks then 1 else 0)
@@ -33,7 +32,9 @@ local function zlibStored(raw: buffer): buffer
 		position += take
 	end
 	buffer.writeu32(stream, at, bit32.byteswap(PngFile.adler32(raw)))
-	return stream
+	finishChunk(stream, 33, "IDAT", length)
+	finishChunk(stream, 45 + length, "IEND", 0)
+	return buffer.tostring(stream)
 end
 
 local function encodeRgba(width: number, height: number, pixel: (x: number, y: number) -> Codec.Rgba): string
@@ -50,11 +51,7 @@ local function encodeRgba(width: number, height: number, pixel: (x: number, y: n
 			buffer.writeu8(raw, at + 3, color.a)
 		end
 	end
-	local header = buffer.fromstring(string.pack(">I4I4BBBBB", width, height, 8, 6, 0, 0, 0))
-	return PngFile.SIGNATURE
-		.. chunk("IHDR", header)
-		.. chunk("IDAT", zlibStored(raw))
-		.. chunk("IEND", buffer.create(0))
+	return zlibStored(raw, width, height)
 end
 
 local MAX_BITS = 15
@@ -107,18 +104,17 @@ end
 local FIXED_LITERALS = huffman(fixedLengths, 0, 288)
 local FIXED_DISTANCES = huffman(table.create(30, 5), 1, 30)
 
-local function inflate(bytes: string, expected: number): (buffer?, string)
-	local total = #bytes
-	if total < 2 then return nil, "the compressed stream is too short to carry a zlib header" end
-	local input = buffer.fromstring(bytes)
-	local method, flags = buffer.readu8(input, 0), buffer.readu8(input, 1)
+local function inflate(input: buffer, start: number, size: number, expected: number): (buffer?, string)
+	local total = start + size
+	if size < 2 then return nil, "the compressed stream is too short to carry a zlib header" end
+	local method, flags = buffer.readu8(input, start), buffer.readu8(input, start + 1)
 	if method % 16 ~= 8 then return nil, "the compressed stream is not zlib deflate" end
 	if (method * 256 + flags) % 31 ~= 0 then return nil, "the zlib header check bits do not agree" end
 	if flags % 64 >= 32 then return nil, "the zlib stream needs a preset dictionary, which this decoder has none of" end
 
 	local out = buffer.create(expected)
 	local written = 0
-	local position = 2
+	local position = start + 2
 	local bitBuffer, bitCount = 0, 0
 
 	local function readBits(width: number): number
@@ -227,11 +223,16 @@ local function inflate(bytes: string, expected: number): (buffer?, string)
 			local distance = DISTANCE_BASE[distanceCode] + readBits(DISTANCE_EXTRA[distanceCode])
 			if distance > written then error("the deflate stream refers behind the start of its own output", 0) end
 			reserve(length)
-			if distance >= length then
-				buffer.copy(out, written, out, written - distance, length)
+			if distance == 1 then
+				buffer.fill(out, written, buffer.readu8(out, written - 1), length)
 			else
-				for at = written, written + length - 1 do
-					buffer.writeu8(out, at, buffer.readu8(out, at - distance))
+				local from = written - distance
+				local copied = math.min(distance, length)
+				buffer.copy(out, written, out, from, copied)
+				while copied < length do
+					local nextSize = math.min(copied, length - copied)
+					buffer.copy(out, written + copied, out, written, nextSize)
+					copied += nextSize
 				end
 			end
 			written += length
@@ -311,9 +312,9 @@ local function unfilter(raw: buffer, width: number, height: number, channels: nu
 end
 
 local function decode(bytes: string): Codec.Decoded
-	local chunks, malformed = PngFile.chunks(bytes)
-	if chunks == nil then return refuse(malformed) end
 	local file = buffer.fromstring(bytes)
+	local chunks, malformed = PngFile.chunks(bytes, file)
+	if chunks == nil then return refuse(malformed) end
 	local first = chunks[1].first
 	if chunks[1].length < 13 then return refuse "the IHDR chunk is shorter than PNG defines" end
 	local width, height = PngFile.word(file, first), PngFile.word(file, first + 4)
@@ -333,15 +334,27 @@ local function decode(bytes: string): Codec.Decoded
 	if buffer.readu8(file, first + 12) ~= 0 then
 		return refuse "the PNG is interlaced; this decoder reads non-interlaced only"
 	end
-	local compressed: { string } = {}
+	local start, size, count = 0, 0, 0
 	for _, entry in chunks do
 		if entry.kind == "IDAT" then
-			table.insert(compressed, string.sub(bytes, entry.first + 1, entry.first + entry.length))
+			start, size, count = entry.first, size + entry.length, count + 1
 		end
 	end
-	if #compressed == 0 then return refuse "the PNG carries no IDAT chunk" end
+	if count == 0 then return refuse "the PNG carries no IDAT chunk" end
+	local input = file
+	if count > 1 then
+		input = buffer.create(size)
+		start = 0
+		local at = 0
+		for _, entry in chunks do
+			if entry.kind == "IDAT" then
+				buffer.copy(input, at, file, entry.first, entry.length)
+				at += entry.length
+			end
+		end
+	end
 	local channels = if colorType == 2 then 3 else 4
-	local raw, reason = inflate(table.concat(compressed), height * (1 + width * channels))
+	local raw, reason = inflate(input, start, size, height * (1 + width * channels))
 	if raw == nil then return refuse(reason) end
 	return unfilter(raw, width, height, channels)
 end

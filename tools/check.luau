@@ -79,7 +79,7 @@ for _, prefix in { "Generate", "Roblox", "Image", "Audio", "Mesh", "Blender", "S
 	})
 end
 
-local API = "docs/api.md"
+local API = { "docs/api.md", "docs/roblox-api.md" }
 local function publicSurface(): { string }
 	local findings = table.clone(Checks.publicSurface {
 		docs = API,
@@ -88,7 +88,7 @@ local function publicSurface(): { string }
 		codeReferences = true,
 		includeTypes = true,
 	})
-	local docs = fs.readFileToString(API)
+	local docs = fs.readFileToString(API[1]) .. "\n" .. fs.readFileToString(API[2])
 	for _, package in packages do
 		for name in string.gmatch(fs.readFileToString(package.entry), "export%s+type%s+([%w_]+)") do
 			local qualified = package.prefix .. "." .. name

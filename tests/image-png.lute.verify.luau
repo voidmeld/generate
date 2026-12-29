@@ -40,6 +40,14 @@ describe("Image.png", function()
 		end
 	end)
 
+	it("joins IDAT chunks split inside the zlib header", function()
+		local bytes = fromHex(COMPRESSED)
+		local split = bytes:sub(1, 33)
+			.. Fixture.chunk("IDAT", bytes:sub(42, 42))
+			.. Fixture.chunk("IDAT", bytes:sub(43, 62))
+			.. bytes:sub(67)
+		expect(buffer.tostring(decoded(split).pixels)):toBe(buffer.tostring(decoded(bytes).pixels))
+	end)
 	local function withData(change: (data: string) -> string): string
 		local bytes = Png.encodeRgba(1, 1, function(): Image.Rgba return { r = 12, g = 34, b = 56, a = 255 } end)
 		local found = string.find(bytes, "IDAT", 1, true)

@@ -54,9 +54,9 @@ end
 
 local function word(data: buffer, offset: number): number return bit32.byteswap(buffer.readu32(data, offset)) end
 
-local function chunks(bytes: string): ({ Chunk }?, string)
+local function chunks(bytes: string, file: buffer?): ({ Chunk }?, string)
 	if string.sub(bytes, 1, #SIGNATURE) ~= SIGNATURE then return nil, "the file does not carry a PNG signature" end
-	local data = buffer.fromstring(bytes)
+	local data = file or buffer.fromstring(bytes)
 	local size = #bytes
 	local found: { Chunk } = {}
 	local offset = #SIGNATURE

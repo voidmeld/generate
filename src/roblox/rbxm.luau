@@ -72,12 +72,16 @@ local function decompressLz4(src: buffer, outLen: number, first: number?, size: 
 		if offset == 0 or offset > w then error "rbxm: lz4 match offset out of range" end
 		r, matchLen = lz4Len(src, r + 2, bit32.band(tok, 15))
 		matchLen += 4
-		local from = w - offset
-		if offset >= matchLen then
-			buffer.copy(out, w, out, from, matchLen)
+		if offset == 1 then
+			buffer.fill(out, w, buffer.readu8(out, w - 1), matchLen)
 		else
-			for i = 0, matchLen - 1 do
-				buffer.writeu8(out, w + i, buffer.readu8(out, from + i))
+			local from = w - offset
+			local copied = math.min(offset, matchLen)
+			buffer.copy(out, w, out, from, copied)
+			while copied < matchLen do
+				local nextSize = math.min(copied, matchLen - copied)
+				buffer.copy(out, w + copied, out, w, nextSize)
+				copied += nextSize
 			end
 		end
 		w += matchLen
@@ -114,13 +118,12 @@ local function readInterleavedU32(s: Cursor, count: number): { number }
 end
 local function readIntegers(s: Cursor, count: number): { number }
 	local hi, lo = readInterleavedU32(s, count), readInterleavedU32(s, count)
-	local out: { number } = {}
 	for i, u in hi do
 		local l = lo[i]
 		local w = u * 2 ^ 31 + bit32.rshift(l, 1)
-		table.insert(out, if bit32.band(l, 1) == 1 then -w - 1 else w)
+		hi[i] = if bit32.band(l, 1) == 1 then -w - 1 else w
 	end
-	return out
+	return hi
 end
 local function readReferents(s: Cursor, count: number): { number }
 	local vals, acc = readInterleavedU32(s, count), 0
@@ -354,6 +357,7 @@ local function read(bytes: string): Document
 end
 
 local function readTree(parsed: { Chunk }): Tree
+	local sorted, last = true, -math.huge
 	local shared: { string }, refsByClass: { [number]: { number } } = {}, {}
 	local diags: { string }, byRef: { [number]: Instance }, order: { Instance } = {}, {}, {}
 	for _, c in parsed do
@@ -361,6 +365,8 @@ local function readTree(parsed: { Chunk }): Tree
 			local refs = readReferents(s, cls.instanceCount)
 			refsByClass[cls.classId] = refs
 			for _, ref in refs do
+				if ref <= last then sorted = false end
+				last = ref
 				byRef[ref] = { referent = ref, className = cls.className, name = "", parent = -1, content = {} }
 				table.insert(order, byRef[ref])
 			end
@@ -395,7 +401,7 @@ local function readTree(parsed: { Chunk }): Tree
 			if not ok then table.insert(diags, ("rbxm: %s (type %d) refused: %s"):format(prop, vt, tostring(err))) end
 		end
 	end
-	table.sort(order, function(a: Instance, b: Instance) return a.referent < b.referent end)
+	if not sorted then table.sort(order, function(a: Instance, b: Instance) return a.referent < b.referent end) end
 	table.sort(diags)
 	return { ok = #diags == 0, instances = order, diagnostics = diags }
 end

@@ -12,11 +12,27 @@ local function number(value: number): string
 end
 
 local function row(values: { number }): string
-	local parts: { string } = {}
+	local parts: { string } = table.create(#values, "")
+	local index = 0
+	local cache: { [number]: string } = {}
+	local size = 0
 	for _, value in values do
-		table.insert(parts, number(value))
+		index += 1
+		if value >= 0 and value <= 4294967295 and value % 1 == 0 then
+			parts[index] = if value == 0 then "0" else tostring(value)
+		else
+			local text = cache[value]
+			if not text then
+				text = number(value)
+				if size < 512 and value == value then
+					cache[value] = text
+					size += 1
+				end
+			end
+			parts[index] = text
+		end
 	end
-	return table.concat(parts, ", ")
+	return table.concat(parts, ", ", 1, index)
 end
 
 local function emit(primitives: { Glb.Geometry }): string
