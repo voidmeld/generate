@@ -3,6 +3,11 @@
 Generate follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## Unreleased
+
+- Added `Image.png.encodeImage(image)` and the optional `encodeImage` field of `Image.Codec`, which encode an RGBA image without sampling each pixel. The PNG bytes are the same, and codecs without the field keep working.
+- PNG checksums, decoding, encoding and image resizing are faster. Existing callers need no changes.
+
 ## 0.22.0
 
 - Reduced the source, tests, examples and tools by sharing validators, types, fixtures and check commands (`27,592 -> 23,251` lines) and lowered `tools/bloat.policy` ceilings. Existing callers need no changes.

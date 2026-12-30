@@ -12,6 +12,7 @@ local function finishChunk(file: buffer, at: number, kind: string, size: number)
 	buffer.writestring(file, at + 4, kind)
 	buffer.writeu32(file, at + 8 + size, bit32.byteswap(PngFile.crc32(file, at + 4, size + 4)))
 end
+
 local function zlibStored(raw: buffer, width: number, height: number): string
 	local size = buffer.len(raw)
 	local blocks = math.max(1, math.ceil(size / 65535))
@@ -38,23 +39,36 @@ local function zlibStored(raw: buffer, width: number, height: number): string
 end
 
 local function encodeRgba(width: number, height: number, pixel: (x: number, y: number) -> Codec.Rgba): string
-	local rowBytes = width * 4 + 1
-	local raw = buffer.create(height * rowBytes)
+	local raw = buffer.create(height * (width * 4 + 1))
+	local at = 0
 	for y = 0, height - 1 do
-		local base = y * rowBytes + 1
+		at += 1
 		for x = 0, width - 1 do
 			local color = pixel(x, y)
-			local at = base + x * 4
 			buffer.writeu8(raw, at, color.r)
 			buffer.writeu8(raw, at + 1, color.g)
 			buffer.writeu8(raw, at + 2, color.b)
 			buffer.writeu8(raw, at + 3, color.a)
+			at += 4
 		end
 	end
 	return zlibStored(raw, width, height)
 end
 
+local function encodeImage(image: Codec.Image): string
+	local width, height = image.width, image.height
+	local stride = width * 4
+	local raw = buffer.create(height * (stride + 1))
+	for y = 0, height - 1 do
+		buffer.copy(raw, y * (stride + 1) + 1, image.pixels, y * stride, stride)
+	end
+	return zlibStored(raw, width, height)
+end
+
 local MAX_BITS = 15
+local FAST_BITS = 9
+local FAST_SIZE = 512
+local EVEN_BYTES, ODD_BYTES = 0x00FF00FF, 0xFF00FF00
 local CODE_LENGTH_ORDER = { 16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15 }
 
 local function codeRanges(count: number, first: number, codesPerWidth: number): ({ number }, { number })
@@ -72,7 +86,7 @@ local LENGTH_BASE, LENGTH_EXTRA = codeRanges(29, 3, 4)
 LENGTH_BASE[29], LENGTH_EXTRA[29] = 258, 0
 local DISTANCE_BASE, DISTANCE_EXTRA = codeRanges(30, 1, 2)
 
-type Huffman = { counts: { number }, symbols: { number } }
+type Huffman = { counts: { number }, symbols: { number }, fast: { number } }
 
 local function huffman(lengths: { number }, first: number, count: number): Huffman
 	local counts = table.create(MAX_BITS, 0)
@@ -94,7 +108,26 @@ local function huffman(lengths: { number }, first: number, count: number): Huffm
 			offsets[length] += 1
 		end
 	end
-	return { counts = counts, symbols = symbols }
+	local fast = table.create(FAST_SIZE, 0)
+	local code, position = 0, 0
+	for length = 1, FAST_BITS do
+		local step = 2 ^ length
+		for _ = 1, counts[length] do
+			if code < step then
+				local reversed = 0
+				for bit = 0, length - 1 do
+					reversed += bit32.extract(code, bit) * 2 ^ (length - 1 - bit)
+				end
+				for at = reversed, FAST_SIZE - 1, step do
+					if fast[at + 1] == 0 then fast[at + 1] = symbols[position] * 16 + length end
+				end
+			end
+			code += 1
+			position += 1
+		end
+		code *= 2
+	end
+	return { counts = counts, symbols = symbols, fast = fast }
 end
 
 local fixedLengths: { number } = {}
@@ -137,6 +170,18 @@ local function inflate(input: buffer, start: number, size: number, expected: num
 	end
 
 	local function decodeSymbol(codes: Huffman): number
+		while bitCount < FAST_BITS and position < total do
+			bitBuffer += buffer.readu8(input, position) * 2 ^ bitCount
+			position += 1
+			bitCount += 8
+		end
+		local entry = codes.fast[bit32.band(bitBuffer, FAST_SIZE - 1) + 1]
+		local width = entry % 16
+		if width > 0 and width <= bitCount then
+			bitBuffer = bit32.rshift(bitBuffer, width)
+			bitCount -= width
+			return entry // 16
+		end
 		local code, first, index = 0, 0, 0
 		local counts, symbols = codes.counts, codes.symbols
 		for length = 1, MAX_BITS do
@@ -193,8 +238,13 @@ local function inflate(input: buffer, start: number, size: number, expected: num
 		return huffman(lengths, 0, literalCount), huffman(lengths, literalCount, distanceCount)
 	end
 
-	local function copyStored()
+	local function realign()
+		position -= bitCount // 8
 		bitBuffer, bitCount = 0, 0
+	end
+
+	local function copyStored()
+		realign()
 		if position + 4 > total then error("the deflate stream ended inside a stored block header", 0) end
 		local length = buffer.readu16(input, position)
 		position += 4
@@ -254,6 +304,7 @@ local function inflate(input: buffer, start: number, size: number, expected: num
 		until final == 1
 	end)
 	if not ok then return nil, tostring(failure) end
+	realign()
 	if written ~= expected then
 		return nil,
 			("the deflate stream produced %d bytes where the image header declares %d"):format(written, expected)
@@ -270,43 +321,61 @@ local function refuse(reason: string): Codec.Decoded return { ok = false, reason
 local function unfilter(raw: buffer, width: number, height: number, channels: number): Codec.Decoded
 	local stride = width * channels
 	local pixels = buffer.create(stride * height)
-	local prior, row = buffer.create(channels + stride), buffer.create(channels + stride)
+	local above = buffer.create(stride)
 	for y = 0, height - 1 do
-		local offset = y * (stride + 1)
-		local filter = buffer.readu8(raw, offset)
-		local shift = offset + 1 - channels
+		local base = y * stride
+		local filter, shift = buffer.readu8(raw, base + y), y + 1
+		local stop, lift = base + stride - 1, if y == 0 then 0 else stride
 		if filter == 0 then
-			buffer.copy(row, channels, raw, offset + 1, stride)
+			buffer.copy(pixels, base, raw, base + shift, stride)
 		elseif filter == 1 then
-			for at = channels, channels + stride - 1 do
-				buffer.writeu8(row, at, buffer.readu8(raw, shift + at) + buffer.readu8(row, at - channels))
+			for first = base, base + channels - 1 do
+				local left = 0
+				for at = first, stop, channels do
+					left += buffer.readu8(raw, at + shift)
+					buffer.writeu8(pixels, at, left)
+				end
 			end
 		elseif filter == 2 then
-			for at = channels, channels + stride - 1 do
-				buffer.writeu8(row, at, buffer.readu8(raw, shift + at) + buffer.readu8(prior, at))
+			local tail = base + stride - stride % 4
+			for at = base, tail - 1, 4 do
+				local delta, up = buffer.readu32(raw, at + shift), buffer.readu32(above, at - lift)
+				local even = bit32.band(bit32.band(delta, EVEN_BYTES) + bit32.band(up, EVEN_BYTES), EVEN_BYTES)
+				local odd = bit32.band(delta, ODD_BYTES) + bit32.band(up, ODD_BYTES)
+				buffer.writeu32(pixels, at, bit32.bor(even, bit32.band(odd, ODD_BYTES)))
+			end
+			for at = tail, stop do
+				buffer.writeu8(pixels, at, buffer.readu8(raw, at + shift) + buffer.readu8(above, at - lift))
 			end
 		elseif filter == 3 then
-			for at = channels, channels + stride - 1 do
-				local average = (buffer.readu8(row, at - channels) + buffer.readu8(prior, at)) // 2
-				buffer.writeu8(row, at, buffer.readu8(raw, shift + at) + average)
+			for first = base, base + channels - 1 do
+				local left = 0
+				for at = first, stop, channels do
+					local average = (left + buffer.readu8(above, at - lift)) // 2
+					left = (buffer.readu8(raw, at + shift) + average) % 256
+					buffer.writeu8(pixels, at, left)
+				end
 			end
 		elseif filter == 4 then
-			for at = channels, channels + stride - 1 do
-				local left, up = buffer.readu8(row, at - channels), buffer.readu8(prior, at)
-				local corner = buffer.readu8(prior, at - channels)
-				local toLeft, toUp = math.abs(up - corner), math.abs(left - corner)
-				local toCorner = math.abs(left + up - corner - corner)
-				local predicted = if toLeft <= toUp and toLeft <= toCorner
-					then left
-					elseif toUp <= toCorner then up
-					else corner
-				buffer.writeu8(row, at, buffer.readu8(raw, shift + at) + predicted)
+			for first = base, base + channels - 1 do
+				local left, corner = 0, 0
+				for at = first, stop, channels do
+					local up = buffer.readu8(above, at - lift)
+					local rise, run = up - corner, left - corner
+					local toLeft, toUp, toCorner = math.abs(rise), math.abs(run), math.abs(rise + run)
+					local predicted = if toLeft <= toUp and toLeft <= toCorner
+						then left
+						elseif toUp <= toCorner then up
+						else corner
+					left = (buffer.readu8(raw, at + shift) + predicted) % 256
+					corner = up
+					buffer.writeu8(pixels, at, left)
+				end
 			end
 		else
 			return refuse(("row %d carries filter type %d, which PNG does not define"):format(y, filter))
 		end
-		buffer.copy(pixels, y * stride, row, channels, stride)
-		prior, row = row, prior
+		above = pixels
 	end
 	return { ok = true, image = { width = width, height = height, channels = channels, pixels = pixels } }
 end
@@ -363,4 +432,4 @@ local function sample(image: Codec.Image, x: number, y: number, channel: number)
 	return buffer.readu8(image.pixels, (y * image.width + x) * image.channels + channel)
 end
 
-return { decode = decode, encodeRgba = encodeRgba, sample = sample }
+return { decode = decode, encodeRgba = encodeRgba, encodeImage = encodeImage, sample = sample }

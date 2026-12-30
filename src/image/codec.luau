@@ -9,6 +9,7 @@ export type Decoded = { ok: true, image: Image } | { ok: false, reason: string }
 export type Codec = {
 	decode: (bytes: string) -> Decoded,
 	encodeRgba: (width: number, height: number, sample: (x: number, y: number) -> Rgba) -> string,
+	read encodeImage: ((image: Image) -> string)?,
 }
 
 export type Digest = (bytes: string) -> string
@@ -79,6 +80,7 @@ local function rgba(image: Image): Image
 end
 
 local function encode(codec: Codec, image: Image): string
+	if codec.encodeImage and image.channels == 4 then return codec.encodeImage(image) end
 	return codec.encodeRgba(image.width, image.height, function(x: number, y: number): Rgba
 		local base = (y * image.width + x) * 4
 		return {

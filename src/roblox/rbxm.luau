@@ -105,13 +105,12 @@ end
 local function readInterleavedU32(s: Cursor, count: number): { number }
 	local out = table.create(count, 0)
 	local base, d = s.at, s.data
+	local second, third, fourth = base + count, base + 2 * count, base + 3 * count
 	for i = 0, count - 1 do
-		out[i + 1] = bit32.bor(
-			bit32.lshift(buffer.readu8(d, base + i), 24),
-			bit32.lshift(buffer.readu8(d, base + count + i), 16),
-			bit32.lshift(buffer.readu8(d, base + 2 * count + i), 8),
-			buffer.readu8(d, base + 3 * count + i)
-		)
+		out[i + 1] = buffer.readu8(d, base + i) * 0x1000000
+			+ buffer.readu8(d, second + i) * 0x10000
+			+ buffer.readu8(d, third + i) * 0x100
+			+ buffer.readu8(d, fourth + i)
 	end
 	s.at = base + 4 * count
 	return out
@@ -367,8 +366,9 @@ local function readTree(parsed: { Chunk }): Tree
 			for _, ref in refs do
 				if ref <= last then sorted = false end
 				last = ref
-				byRef[ref] = { referent = ref, className = cls.className, name = "", parent = -1, content = {} }
-				table.insert(order, byRef[ref])
+				local made = { referent = ref, className = cls.className, name = "", parent = -1, content = {} }
+				byRef[ref] = made
+				table.insert(order, made)
 			end
 		end)
 	end

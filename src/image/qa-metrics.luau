@@ -11,18 +11,25 @@ local SEAM_FRACTIONS = { 0.25, 1 / 3, 0.5, 2 / 3, 0.75 }
 
 local Layout = require "./qa-layout"
 export type Thresholds = Layout.Thresholds
-local axesOf, lumaAt = Layout.axesOf, Layout.lumaAt
+local axesOf = Layout.axesOf
 export type HueBand = { fromDegrees: number, toDegrees: number, maxFraction: number }
 
 type Axis = { lines: number, span: number, lineStep: number, step: number }
 local function ratio(value: number, reference: number): number return value / math.max(reference, 0.0001) end
 
+local function lumaAt(pixels: buffer, base: number): number
+	local r, g, b = buffer.readu8(pixels, base), buffer.readu8(pixels, base + 1), buffer.readu8(pixels, base + 2)
+	return (299 * r + 587 * g + 114 * b) / 1000
+end
+
 local function lumaGrid(image: Codec.Image): buffer
 	local channels, pixels = image.channels, image.pixels
-	local total = image.width * image.height
-	local grid = buffer.create(total * 8)
-	for index = 0, total - 1 do
-		buffer.writef64(grid, index * 8, lumaAt(pixels, index * channels))
+	local size = image.width * image.height * 8
+	local grid = buffer.create(size)
+	local base = 0
+	for at = 0, size - 8, 8 do
+		buffer.writef64(grid, at, lumaAt(pixels, base))
+		base += channels
 	end
 	return grid
 end
@@ -109,15 +116,16 @@ local function brightMaxima(image: Codec.Image, limits: Thresholds): { [string]:
 	local width, height = image.width, image.height
 	local grid = lumaGrid(image)
 	local threshold = limits.brightMaximaLuma
-	local neighbors = { -width - 1, -width, -width + 1, -1, 1, width - 1, width, width + 1 }
+	local stride = width * 8
+	local neighbors = { -stride - 8, -stride, -stride + 8, -8, 8, stride - 8, stride, stride + 8 }
 	local count = 0
 	for y = 1, height - 2 do
-		for at = y * width + 1, y * width + width - 2 do
-			local value = buffer.readf64(grid, at * 8)
+		for at = y * stride + 8, y * stride + stride - 16, 8 do
+			local value = buffer.readf64(grid, at)
 			if not (value > threshold) then continue end
 			local maximum, strict = true, false
 			for _, offset in neighbors do
-				local neighbor = buffer.readf64(grid, (at + offset) * 8)
+				local neighbor = buffer.readf64(grid, at + offset)
 				if neighbor > value then
 					maximum = false
 					break
@@ -277,23 +285,33 @@ local function highFrequencyScreen(image: Codec.Image): { [string]: number }
 	local channels, pixels = image.channels, image.pixels
 	local powers: { number } = {}
 	local peak = 0
+	local longest = math.max(image.width, image.height)
+	local waves: { { cosines: { number }, sines: { number } } } = {}
+	for _, period in SCREEN_PERIODS do
+		local cosines, sines = table.create(longest, 0), table.create(longest, 0)
+		local step = 2 * math.pi / period
+		for index = 1, longest do
+			local phase = step * (index - 1)
+			cosines[index], sines[index] = math.cos(phase), math.sin(phase)
+		end
+		table.insert(waves, { cosines = cosines, sines = sines })
+	end
 	local function scan(axis: Axis, line: number)
-		local span = axis.span
-		local function valueAt(index: number): number
-			local at = line * axis.lineStep + math.clamp(index, 0, span - 1) * axis.step
-			return lumaAt(pixels, at * channels)
-		end
+		local span, start = axis.span, line * axis.lineStep
 		local values = table.create(span, 0)
-		for index = 0, span - 1 do
-			values[index + 1] = valueAt(index) - (valueAt(index - 1) + valueAt(index + 1)) / 2
+		local before = lumaAt(pixels, start * channels)
+		local value = before
+		for index = 1, span do
+			local after = lumaAt(pixels, (start + math.min(index, span - 1) * axis.step) * channels)
+			values[index] = value - (before + after) / 2
+			before, value = value, after
 		end
-		for _, period in SCREEN_PERIODS do
+		for _, wave in waves do
+			local cosines, sines = wave.cosines, wave.sines
 			local real, imaginary = 0, 0
-			local step = 2 * math.pi / period
-			for index, value in values do
-				local phase = step * (index - 1)
-				real += value * math.cos(phase)
-				imaginary += value * math.sin(phase)
+			for index, sample in values do
+				real += sample * cosines[index]
+				imaginary += sample * sines[index]
 			end
 			local power = (real * real + imaginary * imaginary) / math.max(span, 1)
 			table.insert(powers, power)

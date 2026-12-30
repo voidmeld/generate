@@ -129,47 +129,53 @@ local function opacityCensus(image: Codec.Image, limits: Thresholds): Census
 	}
 end
 
-local function layout(image: Codec.Image, limits: Thresholds): { [string]: number }
-	local channels, pixels = image.channels, image.pixels
-	local transparentAlpha = limits.transparentAlpha
-	local function flatBands(axis: Axis): (number, number)
-		local lines, step = axis.lines, axis.step * channels
-		local flat: { boolean } = {}
-		for line = 0, lines - 1 do
-			local low, high = math.huge, -math.huge
-			local start = line * axis.lineStep * channels
-			for base = start, start + (axis.span - 1) * step, step do
-				if channels ~= 4 or buffer.readu8(pixels, base + 3) > transparentAlpha then
-					local value = lumaAt(pixels, base)
-					low = math.min(low, value)
-					high = math.max(high, value)
-				end
-			end
-			flat[line] = high - low <= limits.gutterLumaRange
-		end
-		local first, last = 0, lines - 1
-		while flat[first] do
-			first += 1
-		end
-		while flat[last] do
-			last -= 1
-		end
-		local panels, run = 1, 0
-		for line = first + 1, last do
-			if flat[line] then
-				run += 1
-			else
-				if run >= limits.minGutterBand then
-					panels += 1
-				end
-				run = 0
-			end
-		end
-		return panels, first + lines - 1 - last
+local function bands(flat: { boolean }, limits: Thresholds): (number, number)
+	local lines = #flat
+	local first, last = 1, lines
+	while flat[first] do
+		first += 1
 	end
-	local rows, columns = axesOf(image)
-	local rowPanels, rowBorder = flatBands(rows)
-	local columnPanels, columnBorder = flatBands(columns)
+	while flat[last] do
+		last -= 1
+	end
+	local panels, run = 1, 0
+	for line = first + 1, last do
+		if flat[line] then
+			run += 1
+		else
+			if run >= limits.minGutterBand then
+				panels += 1
+			end
+			run = 0
+		end
+	end
+	return panels, first - 1 + lines - last
+end
+
+local function layout(image: Codec.Image, limits: Thresholds): { [string]: number }
+	local width, height, channels, pixels = image.width, image.height, image.channels, image.pixels
+	local transparentAlpha, range = limits.transparentAlpha, limits.gutterLumaRange
+	local lows, highs = table.create(width, math.huge), table.create(width, -math.huge)
+	local flatRows, flatColumns = table.create(height, false), table.create(width, false)
+	local base = 0
+	for y = 1, height do
+		local low, high = math.huge, -math.huge
+		for x = 1, width do
+			if channels ~= 4 or buffer.readu8(pixels, base + 3) > transparentAlpha then
+				local value = lumaAt(pixels, base)
+				low = math.min(low, value)
+				high = math.max(high, value)
+				lows[x], highs[x] = math.min(lows[x], value), math.max(highs[x], value)
+			end
+			base += channels
+		end
+		flatRows[y] = high - low <= range
+	end
+	for x = 1, width do
+		flatColumns[x] = highs[x] - lows[x] <= range
+	end
+	local rowPanels, rowBorder = bands(flatRows, limits)
+	local columnPanels, columnBorder = bands(flatColumns, limits)
 	return {
 		rowPanels = rowPanels,
 		columnPanels = columnPanels,
@@ -237,4 +243,4 @@ local function register(image: Codec.Image, limits: Thresholds): { [string]: num
 	}
 end
 
-return { opacityCensus = opacityCensus, layout = layout, register = register, axesOf = axesOf, lumaAt = lumaAt }
+return { opacityCensus = opacityCensus, layout = layout, register = register, axesOf = axesOf }

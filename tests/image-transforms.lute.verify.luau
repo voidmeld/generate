@@ -38,8 +38,7 @@ describe("Image.deliver", function()
 	it("is a no-op at the declared size: identity filters, unchanged bytes", function()
 		local source = checkerboard(64)
 		local result = delivered(source, 64)
-		local identity = { filterWidth = "identity", filterHeight = "identity" }
-		expectShape(result, { resampled = false, parameters = identity })
+		expectShape(result, { resampled = false, parameters = { filterWidth = "identity", filterHeight = "identity" } })
 		expect(result.bytes == source):toBe(true)
 		expect(result.sha256.pre):toBe(result.sha256.post)
 	end)
@@ -62,9 +61,10 @@ describe("Image.deliver", function()
 	end)
 
 	it("resamples a non-integer ratio onto the declared size", function()
-		local result = delivered(checkerboard(300), 256)
-		expect(result.parameters.filterWidth):toBe "area"
-		expect(decoded(result.bytes).width):toBe(256)
+		local source = checkerboard(300)
+		expect(source:sub(34, -13) == Fixture.chunk("IDAT", source:sub(42, -21) .. "\8\5\1526")):toBe(true)
+		local result = delivered(source, 256)
+		expect({ result.parameters.filterWidth, decoded(result.bytes).width }):toEqual { "area", 256 }
 	end)
 
 	it("is byte-deterministic across repeated runs on the same input", function()

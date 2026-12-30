@@ -78,8 +78,8 @@ Builds a `DeliveryManifest` from an accepted `Receipt` whose fingerprint still m
 
 | Call / value | Contract |
 | --- | --- |
-| `Image.codec` | Pixel helpers: `Image.codec.copy`, `Image.codec.encode`, `Image.codec.fromHueSaturation`, `Image.codec.hueSaturation`, `Image.codec.luma`, `Image.codec.rgba`, `Image.codec.rounded`, `Image.codec.setLuma`. |
-| `Image.png` | 8-bit RGB/RGBA PNG codec: `Image.png.decode(bytes)`, `Image.png.encodeRgba(width, height, sample)`, `Image.png.sample(image, x, y, channel)`. |
+| `Image.codec` | Pixel helpers: `Image.codec.copy`, `Image.codec.encode`, `Image.codec.fromHueSaturation`, `Image.codec.hueSaturation`, `Image.codec.luma`, `Image.codec.rgba`, `Image.codec.rounded`, `Image.codec.setLuma`. `encode` calls the codec's optional `encodeImage(image)` for RGBA images, and otherwise samples through `encodeRgba`. |
+| `Image.png` | 8-bit RGB/RGBA PNG codec: `Image.png.decode(bytes)`, `Image.png.encodeRgba(width, height, sample)`, `Image.png.encodeImage(image)` for RGBA pixels, `Image.png.sample(image, x, y, channel)`. |
 | [`Image.deliver`](#image-delivery) | Deterministic resampler: `Image.deliver.run(config, bytes, declaredWidth, declaredHeight)`. |
 | [`Image.measure`](#image-measurement) | `Image.measure.MEDIA_TYPE` (`image/png`), `Image.measure.pngDimensions(bytes)`, `Image.measure.measure(config, bytes)`, `Image.measure.artifact(...)`, `Image.measure.runStage(...)`. |
 | [`Image.review`](#image-review-staging) | `Image.review.DEFAULT_CONFIG`, `Image.review.stage(config, request, artifacts)`, `Image.review.runStage(config, request, artifacts)`. |

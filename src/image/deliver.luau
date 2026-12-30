@@ -65,67 +65,162 @@ local function axisWeights(srcSize: number, dstSize: number): Weights
 	return { starts = starts, indices = indices, factors = factors, filter = filter }
 end
 
+local function filterRow(source: buffer, rowBase: number, across: Weights, out: { number }, outBase: number)
+	local starts, indices, factors = across.starts, across.indices, across.factors
+	local to, slot = outBase, 1
+	for column = 2, #starts do
+		local stop = starts[column]
+		local base, weight = rowBase + indices[slot] * 4, factors[slot]
+		local r, g = buffer.readu8(source, base) * weight, buffer.readu8(source, base + 1) * weight
+		local b, a = buffer.readu8(source, base + 2) * weight, buffer.readu8(source, base + 3) * weight
+		for pair = slot + 1, stop - 2, 2 do
+			local base1, weight1 = rowBase + indices[pair] * 4, factors[pair]
+			local base2, weight2 = rowBase + indices[pair + 1] * 4, factors[pair + 1]
+			r = r + buffer.readu8(source, base1) * weight1 + buffer.readu8(source, base2) * weight2
+			g = g + buffer.readu8(source, base1 + 1) * weight1 + buffer.readu8(source, base2 + 1) * weight2
+			b = b + buffer.readu8(source, base1 + 2) * weight1 + buffer.readu8(source, base2 + 2) * weight2
+			a = a + buffer.readu8(source, base1 + 3) * weight1 + buffer.readu8(source, base2 + 3) * weight2
+		end
+		if (stop - slot) % 2 == 0 then
+			base, weight = rowBase + indices[stop - 1] * 4, factors[stop - 1]
+			r += buffer.readu8(source, base) * weight
+			g += buffer.readu8(source, base + 1) * weight
+			b += buffer.readu8(source, base + 2) * weight
+			a += buffer.readu8(source, base + 3) * weight
+		end
+		out[to + 1], out[to + 2], out[to + 3], out[to + 4] = r, g, b, a
+		to += 4
+		slot = stop
+	end
+end
+
+local function storeRow(
+	pixels: buffer,
+	base: number,
+	filtered: { number },
+	span: number,
+	rows: { number },
+	factors: { number },
+	first: number,
+	stop: number,
+	sums: { number }
+)
+	local row1, weight1 = rows[first], factors[first]
+	if first == stop then
+		for at = 1, span do
+			buffer.writeu8(pixels, base + at, math.clamp(filtered[row1 + at] * weight1 + 0.5, 0, 255))
+		end
+		return
+	end
+	local row2, weight2 = rows[first + 1], factors[first + 1]
+	if stop == first + 1 then
+		for at = 1, span do
+			local value = filtered[row1 + at] * weight1 + filtered[row2 + at] * weight2
+			buffer.writeu8(pixels, base + at, math.clamp(value + 0.5, 0, 255))
+		end
+		return
+	end
+	for at = 1, span do
+		sums[at] = filtered[row1 + at] * weight1 + filtered[row2 + at] * weight2
+	end
+	local slot = first + 2
+	while slot + 1 < stop do
+		row1, weight1, row2, weight2 = rows[slot], factors[slot], rows[slot + 1], factors[slot + 1]
+		for at = 1, span do
+			sums[at] = sums[at] + filtered[row1 + at] * weight1 + filtered[row2 + at] * weight2
+		end
+		slot += 2
+	end
+	row1, weight1 = rows[slot], factors[slot]
+	if slot == stop then
+		for at = 1, span do
+			buffer.writeu8(pixels, base + at, math.clamp(sums[at] + filtered[row1 + at] * weight1 + 0.5, 0, 255))
+		end
+		return
+	end
+	row2, weight2 = rows[stop], factors[stop]
+	for at = 1, span do
+		local value = sums[at] + filtered[row1 + at] * weight1 + filtered[row2 + at] * weight2
+		buffer.writeu8(pixels, base + at, math.clamp(value + 0.5, 0, 255))
+	end
+end
+
+local EVEN_BYTES = 0x00FF00FF
+
+local function powerOfTwo(value: number): boolean
+	return value >= 1 and value % 1 == 0 and bit32.countrz(value) + bit32.countlz(value) == 31
+end
+
+local function averageBlocks(
+	image: Codec.Image,
+	pixels: buffer,
+	width: number,
+	height: number,
+	columns: number,
+	lines: number
+)
+	local source, stride = image.pixels, image.width * 4
+	if columns * lines == 1 then
+		buffer.copy(pixels, 0, source, 0, height * stride)
+		return
+	end
+	local shift = bit32.countrz(columns * lines)
+	local half = columns * lines // 2 * 0x00010001
+	local out = 0
+	for y = 0, height - 1 do
+		local top = y * lines * stride
+		for x = 0, width - 1 do
+			local left = top + x * columns * 4
+			local words, evens = 0, 0
+			for row = left, left + (lines - 1) * stride, stride do
+				for at = row, row + columns * 4 - 4, 4 do
+					local word = buffer.readu32(source, at)
+					words += word
+					evens += bit32.band(word, EVEN_BYTES)
+				end
+			end
+			local odds = bit32.rshift((words - evens) / 256 + half, shift)
+			evens = bit32.rshift(evens + half, shift)
+			local color = bit32.band(evens, EVEN_BYTES) + bit32.band(odds, EVEN_BYTES) * 256
+			buffer.writeu32(pixels, out, color)
+			out += 4
+		end
+	end
+end
+
 local function resize(image: Codec.Image, dstWidth: number, dstHeight: number): (Codec.Image, string, string)
 	local srcWidth, srcHeight = image.width, image.height
 	local across, down = axisWeights(srcWidth, dstWidth), axisWeights(srcHeight, dstHeight)
-	local columnStarts, columns, columnFactors = across.starts, across.indices, across.factors
 	local rowStarts, rows, rowFactors = down.starts, down.indices, down.factors
-	local source = image.pixels
+	local span = dstWidth * 4
+	local pixels = buffer.create(span * dstHeight)
+	local resized = { width = dstWidth, height = dstHeight, channels = 4, pixels = pixels }
+	local columns, lines = srcWidth / dstWidth, srcHeight / dstHeight
+	if powerOfTwo(columns) and powerOfTwo(lines) and columns * lines <= 256 then
+		averageBlocks(image, pixels, dstWidth, dstHeight, columns, lines)
+		return resized, across.filter, down.filter
+	end
 	local capacity = 1
 	for y = 1, dstHeight do
-		local first, stop = rowStarts[y], rowStarts[y + 1] - 1
-		if stop >= first then capacity = math.max(capacity, rows[stop] - rows[first] + 1) end
+		capacity = math.max(capacity, rows[rowStarts[y + 1] - 1] - rows[rowStarts[y]] + 1)
 	end
-	local horizontal = table.create(dstWidth * capacity * 4, 0)
+	local filtered = table.create(span * capacity, 0)
 	local loaded = table.create(capacity, -1)
-	local function filterRow(y: number): number
-		local slotIndex = y % capacity
-		local offset = slotIndex * dstWidth
-		if loaded[slotIndex + 1] == y then return offset end
-		loaded[slotIndex + 1] = y
-		local rowBase = y * srcWidth
-		for outX = 0, dstWidth - 1 do
-			local r, g, b, a = 0, 0, 0, 0
-			for slot = columnStarts[outX + 1], columnStarts[outX + 2] - 1 do
-				local base = (rowBase + columns[slot]) * 4
-				local weight = columnFactors[slot]
-				r += buffer.readu8(source, base) * weight
-				g += buffer.readu8(source, base + 1) * weight
-				b += buffer.readu8(source, base + 2) * weight
-				a += buffer.readu8(source, base + 3) * weight
-			end
-			local out = (offset + outX) * 4
-			horizontal[out + 1] = r
-			horizontal[out + 2] = g
-			horizontal[out + 3] = b
-			horizontal[out + 4] = a
-		end
-		return offset
-	end
-	local pixels = buffer.create(dstWidth * dstHeight * 4)
+	local sums = table.create(span, 0)
 	for outY = 0, dstHeight - 1 do
 		local first, stop = rowStarts[outY + 1], rowStarts[outY + 2] - 1
 		for slot = first, stop do
-			rows[slot] = filterRow(rows[slot])
-		end
-		for outX = 0, dstWidth - 1 do
-			local r, g, b, a = 0, 0, 0, 0
-			for slot = first, stop do
-				local base = (rows[slot] + outX) * 4
-				local weight = rowFactors[slot]
-				r += horizontal[base + 1] * weight
-				g += horizontal[base + 2] * weight
-				b += horizontal[base + 3] * weight
-				a += horizontal[base + 4] * weight
+			local y = rows[slot]
+			local line = y % capacity
+			if loaded[line + 1] ~= y then
+				loaded[line + 1] = y
+				filterRow(image.pixels, y * srcWidth * 4, across, filtered, line * span)
 			end
-			local out = (outY * dstWidth + outX) * 4
-			buffer.writeu8(pixels, out, math.clamp(math.floor(r + 0.5), 0, 255))
-			buffer.writeu8(pixels, out + 1, math.clamp(math.floor(g + 0.5), 0, 255))
-			buffer.writeu8(pixels, out + 2, math.clamp(math.floor(b + 0.5), 0, 255))
-			buffer.writeu8(pixels, out + 3, math.clamp(math.floor(a + 0.5), 0, 255))
+			rows[slot] = line * span
 		end
+		storeRow(pixels, outY * span - 1, filtered, span, rows, rowFactors, first, stop, sums)
 	end
-	return { width = dstWidth, height = dstHeight, channels = 4, pixels = pixels }, across.filter, down.filter
+	return resized, across.filter, down.filter
 end
 
 local function whole(value: unknown, minimum: number): boolean
