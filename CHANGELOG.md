@@ -2,6 +2,10 @@
 
 Generate follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor release may change a public contract.
 
+## 0.23.2
+
+- Updated development dependency to Verify 0.35.0.
+
 ## 0.23.1
 
 - Updated development dependency to Verify 0.34.0.
@@ -9,19 +13,15 @@ Generate follows [semantic versioning](https://semver.org). While the version is
 ## 0.23.0
 
 - **Migration for Studio mounts:** `src/roblox/delivery.luau` is now the Rojo folder module `src/roblox/delivery/`. Mount the folder `src/roblox/delivery` instead of the old file; its `init.luau` uses `@self/<module>` requires so it works under any mounted instance name and requires nothing outside itself. Lute callers keep `require("./delivery")` with the same functions and types.
-- Added `Image.png.encodeImage(image)` and the optional `encodeImage` field of `Image.Codec`, which encode an RGBA image without sampling each pixel. The PNG bytes are the same, and codecs without the field keep working.
-- PNG checksums, decoding, encoding, image resizing and the `tileability`, `layout` and `highFrequencyScreen` metrics are faster. Outputs are byte-identical and existing callers need no changes.
-- Split every oversized file, removed all bloat ratchets (no tree ceiling is higher than in 0.22.0), and updated development dependency to Verify 0.33.0.
+- Added `Image.png.encodeImage(image)` and the optional `encodeImage` field of `Image.Codec`, which encode an RGBA image without sampling each pixel (byte-identical PNG bytes; existing callers need no changes). PNG checksums, decoding, encoding, image resizing and the `tileability`, `layout` and `highFrequencyScreen` metrics are faster with identical outputs. Split every oversized file, removed all bloat ratchets (no tree ceiling is higher than in 0.22.0), and updated development dependency to Verify 0.33.0.
 
 ## 0.22.0
 
-- Reduced the source, tests, examples and tools by sharing validators, types, fixtures and check commands (`27,592 -> 23,251` lines) and lowered `tools/bloat.policy` ceilings. Existing callers need no changes.
-- Updated development dependency to Verify 0.32.0.
+- Reduced the source, tests, examples and tools by sharing validators, types, fixtures and check commands (`27,592 -> 23,251` lines), lowered `tools/bloat.policy` ceilings, and updated development dependency to Verify 0.32.0. Existing callers need no changes.
 
 ## 0.21.2
 
-- The repository gate now runs a `bloat` check, which limits file and directory sizes and refuses dated entries in timeless documents. Existing callers need no changes.
-- Updated development dependency to Verify 0.27.0.
+- The repository gate now runs a `bloat` check, which limits file and directory sizes and refuses dated entries in timeless documents; updated development dependency to Verify 0.27.0. Existing callers need no changes.
 
 ## 0.21.1
 
