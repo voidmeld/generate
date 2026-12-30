@@ -26,19 +26,20 @@ local BOUNDARY: { string } = {
 	"a report describes the moment of the read and authorizes no change",
 }
 
-local function problem(options: unknown): string?
+local Holds = { STATES = table.freeze { held = HELD, absent = ABSENT } }
+function Holds.problem(options: unknown): string?
 	if not Wire.hasFunctions(options, { "read" }) or Wire.text(Wire.field(options, "source")) == nil then
 		return "a permission check requires a reader and the name of its source"
 	end
 	return nil
 end
 
-local function universe(value: unknown): string? return Wire.safeId(value) end
+function Holds.universe(value: unknown): string? return Wire.safeId(value) end
 
-local function verify(options: Options, universeValue: Universe, assetIds: { string }): Report
-	local invalid = problem(options)
+function Holds.verify(options: Options, universeValue: Universe, assetIds: { string }): Report
+	local invalid = Holds.problem(options)
 	if invalid then error("Generate " .. invalid, 2) end
-	local universeId = universe(universeValue)
+	local universeId = Holds.universe(universeValue)
 	if universeId == nil then error("Generate permission check requires a positive numeric universe id", 2) end
 	if type(assetIds) ~= "table" or #assetIds == 0 then
 		error("Generate permission check requires a nonempty array of asset ids", 2)
@@ -90,9 +91,4 @@ local function verify(options: Options, universeValue: Universe, assetIds: { str
 	}
 end
 
-return table.freeze {
-	STATES = table.freeze { held = HELD, absent = ABSENT },
-	problem = problem,
-	universe = universe,
-	verify = verify,
-}
+return table.freeze(Holds)

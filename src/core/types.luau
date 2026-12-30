@@ -21,39 +21,27 @@ export type AssetKind =
 	| "font"
 	| "dataset"
 	| "other"
-
 export type StringMap = { [string]: string }
-
 export type Intent = { role: string, style: string?, description: string? }
-
 export type RubricIdentity = { id: string, fingerprint: string, version: string? }
-
 export type ReviewRequirement = "required" | "optional"
-
 export type ReviewContract = {
 	rubric: RubricIdentity,
 	views: { string },
 	blindness: ReviewRequirement,
 	independence: ReviewRequirement,
 }
-
 export type RightsFactName = "source" | "license" | "owner" | "consent"
-
 export type ProvenanceContract = { requireParentLineage: boolean, requiredRightsFacts: { RightsFactName } }
-
 export type ProvenanceContractDraft = { requireParentLineage: boolean?, requiredRightsFacts: { RightsFactName }? }
-
 export type Destination = { adapter: string, descriptor: { [string]: unknown } }
-
 export type DeliveryContract = {
 	semanticId: string,
 	target: string,
 	destination: Destination?,
 	hostVerification: boolean?,
 }
-
 type BriefSubject = { id: string, kind: AssetKind, intent: Intent, delivery: DeliveryContract }
-
 export type ReviewStyle = {
 	rubric: string,
 	rubricFingerprint: string,
@@ -61,7 +49,6 @@ export type ReviewStyle = {
 	blindness: ReviewRequirement?,
 	independence: ReviewRequirement?,
 }
-
 export type BriefDraft = BriefSubject & {
 	schemaVersion: number?,
 	constraints: unknown?,
@@ -69,7 +56,6 @@ export type BriefDraft = BriefSubject & {
 	provenance: ProvenanceContractDraft?,
 	metadata: Metadata?,
 }
-
 export type Brief = BriefSubject & {
 	schemaVersion: number,
 	constraints: { [string]: unknown },
@@ -77,10 +63,8 @@ export type Brief = BriefSubject & {
 	provenance: ProvenanceContract,
 	metadata: Metadata,
 }
-
 export type Operation = "generate" | "import" | "transform" | "verify" | "review" | "publish" | "custom"
 export type RollbackContract = "none" | "required"
-
 export type StageDraft = {
 	id: string,
 	operation: Operation,
@@ -92,7 +76,6 @@ export type StageDraft = {
 	deterministic: boolean?,
 	estimatedCostMicros: number?,
 }
-
 export type Stage = {
 	id: string,
 	operation: Operation,
@@ -104,7 +87,6 @@ export type Stage = {
 	deterministic: boolean,
 	estimatedCostMicros: number,
 }
-
 export type Plan = {
 	schemaVersion: number,
 	id: string,
@@ -113,7 +95,6 @@ export type Plan = {
 	fingerprint: string,
 	stages: { Stage },
 }
-
 type Content = {
 	digest: string,
 	digestAlgorithm: "sha256",
@@ -122,9 +103,7 @@ type Content = {
 	locator: string?,
 	metadata: StringMap,
 }
-
 export type Artifact = Content & { id: string, semanticId: string? }
-
 export type Invocation = {
 	tool: string,
 	toolVersion: string,
@@ -135,7 +114,6 @@ export type Invocation = {
 	deterministic: boolean,
 	costMicros: number?,
 }
-
 export type ProviderCallEconomics = {
 	provider: string,
 	kind: string,
@@ -143,11 +121,8 @@ export type ProviderCallEconomics = {
 	costMicros: number?,
 	creditUnits: number?,
 }
-
 export type ReviewerEconomics = { actor: string, model: string?, inputTokens: number?, outputTokens: number? }
-
 export type PublicationAttemptEconomics = { ordinal: number, disposition: string }
-
 export type StageEconomics = {
 	wallSeconds: number?,
 	attemptCount: number?,
@@ -155,24 +130,17 @@ export type StageEconomics = {
 	reviewers: { ReviewerEconomics }?,
 	publicationAttempts: { PublicationAttemptEconomics }?,
 }
-
 export type ArtifactRef = { id: string, digest: string, digestAlgorithm: "sha256" }
-
 export type EvidenceRef = ArtifactRef & { view: string, role: string }
-
 export type CandidateRevisionDraft = {
 	candidateId: string,
 	revision: number,
 	producer: string,
 	artifacts: { ArtifactRef },
 }
-
 export type CandidateRevision = CandidateRevisionDraft & { fingerprint: string }
-
 type PlanBinding = { briefId: string, briefFingerprint: string, planFingerprint: string }
-
 export type PacketBinding = PlanBinding & { stageId: string }
-
 type PacketSubject = {
 	id: string,
 	evidence: { EvidenceRef },
@@ -180,20 +148,16 @@ type PacketSubject = {
 	requestedViews: { string },
 	captureEnvironment: StringMap,
 }
-
 export type ReviewPacketDraft = PacketSubject & { candidate: CandidateRevisionDraft }
-
 export type ReviewPacket = PacketSubject & PacketBinding & {
 	schemaVersion: number,
 	candidate: CandidateRevision,
 	evidenceFingerprint: string,
 	fingerprint: string,
 }
-
 export type Certainty = "high" | "medium" | "low"
 export type Verdict = "approved" | "rejected" | "abstained"
 export type ReviewContextKind = "independent" | "shared"
-
 export type ReviewDecisionDraft = {
 	packetId: string,
 	packetFingerprint: string,
@@ -212,9 +176,7 @@ export type ReviewDecisionDraft = {
 	score: number?,
 	refusals: { string }?,
 }
-
 export type ReviewDecision = ReviewDecisionDraft & { schemaVersion: number, fingerprint: string }
-
 export type ExclusionReason =
 	"unknown-packet"
 	| "packet-drift"
@@ -225,13 +187,9 @@ export type ExclusionReason =
 	| "duplicate-actor"
 	| "blindness-required"
 	| "independence-required"
-
 export type ExcludedDecision = { packetId: string, actor: string, reason: ExclusionReason, detail: string }
-
 export type ReviewDisposition = "approved" | "rejected" | "unresolved" | "incomplete" | "stale"
-
 export type ReviewStaleness = { stale: boolean, reason: string? }
-
 export type ResolvedReview = {
 	schemaVersion: number,
 	id: string,
@@ -251,9 +209,7 @@ export type ResolvedReview = {
 	reasons: { string },
 	fingerprint: string,
 }
-
 export type RightsFact = { state: "known" | "unknown", value: string? }
-
 export type RightsFacts = {
 	state: "known" | "partial" | "unknown",
 	source: RightsFact,
@@ -262,7 +218,6 @@ export type RightsFacts = {
 	consent: RightsFact,
 	notes: { string },
 }
-
 export type RightsFactsDraft = {
 	source: RightsFact?,
 	license: RightsFact?,
@@ -270,7 +225,6 @@ export type RightsFactsDraft = {
 	consent: RightsFact?,
 	notes: { string }?,
 }
-
 export type ParentRef = {
 	artifactId: string?,
 	artifactDigest: string?,
@@ -279,13 +233,10 @@ export type ParentRef = {
 	jobId: string?,
 	briefFingerprint: string?,
 }
-
 export type DerivationOrigin = "original" | "derived" | "imported"
 export type CandidateDisposition = "active" | "rejected" | "parked" | "superseded" | "approved"
-
 type DerivationSubject =
 	{ artifactId: string, artifactDigest: string, origin: DerivationOrigin, invocation: Invocation? }
-
 export type DerivationDraft = DerivationSubject & {
 	parents: { ParentRef }?,
 	inputDigests: { string }?,
@@ -295,7 +246,6 @@ export type DerivationDraft = DerivationSubject & {
 	disposition: CandidateDisposition?,
 	rights: RightsFactsDraft?,
 }
-
 export type Derivation = DerivationSubject & {
 	schemaVersion: number,
 	parents: { ParentRef },
@@ -307,9 +257,7 @@ export type Derivation = DerivationSubject & {
 	rights: RightsFacts,
 	fingerprint: string,
 }
-
 export type Metadata = { [string]: unknown }
-
 export type StageOutput = {
 	artifacts: { Artifact }?,
 	invocations: { Invocation }?,
@@ -321,23 +269,18 @@ export type StageOutput = {
 	costMicros: number?,
 	economics: StageEconomics?,
 }
-
 export type StageOutcome =
 	{ status: "returned", output: StageOutput }
 	| { status: "faulted", detail: string, rollbackToken: string? }
 	| { status: "rejected", detail: string, rollbackToken: string? }
-
 export type RollbackOutcome = { status: "returned" } | { status: "faulted", detail: string }
-
 export type Authority = {
 	capabilities: { string },
 	destinations: { string },
 	mutationBudget: number,
 	costBudgetMicros: number?,
 }
-
 export type RunContext = { idempotencyKey: string }
-
 export type Host = {
 	name: string,
 	environment: StringMap,
@@ -352,14 +295,12 @@ export type Host = {
 	) -> StageOutcome,
 	compensate: ((stage: Stage, token: string, authority: Authority) -> RollbackOutcome)?,
 }
-
 type Produced = {
 	artifacts: { Artifact },
 	decisions: { ReviewDecision },
 	derivations: { Derivation },
 	costMicros: number,
 }
-
 export type StageRecord = Produced & {
 	id: string,
 	operation: Operation,
@@ -375,11 +316,8 @@ export type StageRecord = Produced & {
 	metadata: Metadata,
 	economics: StageEconomics?,
 }
-
 export type CompensationRecord = { stageId: string, status: "returned" | "faulted", detail: string? }
-
 export type ReceiptStatus = "accepted" | "produced" | "rejected" | "failed" | "unsupported" | "cancelled"
-
 export type Checkpoint = Produced & {
 	schemaVersion: number,
 	briefFingerprint: string,
@@ -388,7 +326,6 @@ export type Checkpoint = Produced & {
 	records: { StageRecord },
 	reviewPackets: { ReviewPacket },
 }
-
 type Run = {
 	id: string,
 	host: string,
@@ -397,7 +334,6 @@ type Run = {
 	durationMicros: number,
 	stages: { StageRecord },
 }
-
 export type Receipt = Run & Produced & PlanBinding & {
 	schemaVersion: number,
 	fingerprint: string,
@@ -410,14 +346,12 @@ export type Receipt = Run & Produced & PlanBinding & {
 	limitations: { string },
 	checkpoint: Checkpoint?,
 }
-
 export type ReceiptDraft = Run & {
 	brief: Brief,
 	plan: Plan,
 	compensations: { CompensationRecord }?,
 	limitations: { string }?,
 }
-
 export type DeliveryEntry = Content & {
 	semanticId: string,
 	artifactId: string,
@@ -426,7 +360,6 @@ export type DeliveryEntry = Content & {
 	candidateFingerprint: string,
 	derivationFingerprint: string?,
 }
-
 export type DeliveryManifest = {
 	schemaVersion: number,
 	id: string,

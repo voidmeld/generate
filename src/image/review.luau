@@ -22,7 +22,6 @@ export type Request = {
 	requestedViews: { string },
 	captureEnvironment: { [string]: string },
 }
-
 export type Outcome = { ok: true, draft: Generate.ReviewPacketDraft } | { ok: false, diagnostic: string }
 
 local function stage(config: Config, request: Request, artifacts: { Generate.Artifact }): Outcome

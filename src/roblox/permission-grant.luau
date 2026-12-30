@@ -10,7 +10,6 @@ export type Decode = Wire.Decode
 export type Encode = Wire.Encode
 export type Owner = AssetReadback.Owner
 export type Record = AssetReadback.Record
-
 export type AuthorityOptions = {
 	send: SendAuthorized,
 	decode: Decode,
@@ -19,7 +18,6 @@ export type AuthorityOptions = {
 	maxRolePages: number?,
 	allowedVisibilities: { string }?,
 }
-
 export type Credential = {
 	decision: string,
 	operation: string?,
@@ -28,11 +26,8 @@ export type Credential = {
 	authorizedUserId: number,
 	permissionOperations: { string },
 }
-
 export type AssignedRole = { path: string, id: string, name: string, rank: number }
-
 type Membership = { path: string, roles: { string } }
-
 export type AuthorityReceipt = {
 	contract: string,
 	authorizedUserId: number,
@@ -51,25 +46,9 @@ export type AuthorityReceipt = {
 	decision: string,
 	boundary: string,
 }
-
-export type Patch = {
-	attempted: boolean,
-	status: number?,
-	successAssetIds: { string },
-	complete: boolean,
-	diagnostic: string,
-	responseBody: string,
-}
-
-export type ReceiptPatch = {
-	attempted: boolean,
-	status: number?,
-	successAssetIds: { string },
-	complete: boolean?,
-	diagnostic: string?,
-	responseBody: string,
-}
-
+type Attempted = { attempted: boolean, status: number?, successAssetIds: { string }, responseBody: string }
+export type Patch = Attempted & { complete: boolean, diagnostic: string }
+export type ReceiptPatch = Attempted & { complete: boolean?, diagnostic: string? }
 export type ChunkOutcome = {
 	terminalPath: string?,
 	terminalSha256: string?,

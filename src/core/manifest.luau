@@ -5,6 +5,7 @@ local ReceiptModel = require "./receipt"
 local Provenance = require "./provenance"
 local Review = require "./review"
 local Types = require "./types"
+local Validation = require "./validation"
 
 local SCHEMA_VERSION = 1
 
@@ -30,29 +31,21 @@ local function create(receipt: Types.Receipt, artifactIds: { string }): Types.De
 		if artifact == nil then
 			error(("Generate manifest artifact %q is absent from receipt %q"):format(artifactId, receipt.id), 2)
 		end
-		if seenArtifacts[artifactId] then error(("Generate manifest repeats artifact %q"):format(artifactId), 2) end
+		Validation.once(seenArtifacts, artifactId, "Generate manifest repeats artifact", 3)
 		if artifact.semanticId == nil or artifact.semanticId == "" then
 			error(("Generate manifest artifact %q has no semantic delivery identity"):format(artifactId), 2)
 		end
-		if seenSemantic[artifact.semanticId] then
-			error(("Generate manifest repeats semantic identity %q"):format(artifact.semanticId), 2)
-		end
+		Validation.once(seenSemantic, artifact.semanticId, "Generate manifest repeats semantic identity", 3)
 
 		local review = Review.approval(receipt.reviews, artifact)
 		if review == nil then
-			error(
-				("Generate manifest artifact %q carries no resolved approval bound to its exact digest"):format(
-					artifactId
-				),
-				2
-			)
+			local message = "Generate manifest artifact %q carries no resolved approval bound to its exact digest"
+			error(message:format(artifactId), 2)
 		end
 		local derivation = derivationsById[artifact.id]
 		local faults =
 			Provenance.requirementFaults(derivation, receipt.provenanceContract, derivationsById, artifact.id)
 		if #faults > 0 then error(("Generate manifest refuses unknown required history: %s"):format(faults[1]), 2) end
-		seenArtifacts[artifactId] = true
-		seenSemantic[artifact.semanticId] = true
 		table.insert(entries, {
 			semanticId = artifact.semanticId,
 			artifactId = artifact.id,

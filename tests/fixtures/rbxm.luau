@@ -20,11 +20,9 @@ end
 
 local function interleaved(values: { number }): string
 	local bytes = buffer.create(#values * 4)
-	local at = 0
-	for shift = 24, 0, -8 do
-		for _, value in values do
-			buffer.writeu8(bytes, at, bit32.rshift(value, shift))
-			at += 1
+	for plane = 0, 3 do
+		for index, value in values do
+			buffer.writeu8(bytes, plane * #values + index - 1, bit32.rshift(value, 24 - plane * 8))
 		end
 	end
 	return buffer.tostring(bytes)

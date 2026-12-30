@@ -11,7 +11,6 @@ export type Reference = {
 	text: string,
 }
 export type Rules = { field: Named?, call: Named? }
-
 export type Syntax = "luau" | "data" | "plain" | "prose"
 export type Span = { first: number, last: number }
 export type Found = { at: number, pass: number, kind: ReferenceKind?, raw: string, text: string }
@@ -45,12 +44,12 @@ local ID_STEMS = { "asset", "mesh", "texture", "animation", "sound", "image", "m
 local NOTHING = Wire.wordSet "nil null none ~ true false"
 NOTHING[""] = true
 local HANGING = Wire.wordSet "or and if then else elseif"
+local Lex = { SYNTAX = SYNTAX, PROVENANCE = PROVENANCE, CDATA = CDATA }
+function Lex.extOf(path: string): string return (path:match "%.([%w]+)$" or ""):lower() end
+function Lex.syntaxOf(path: string): Syntax? return SYNTAX[Lex.extOf(path)] end
+function Lex.trim(v: string): string return v:match "^%s*(.-)%s*$" or "" end
 
-local function extOf(path: string): string return (path:match "%.([%w]+)$" or ""):lower() end
-local function syntaxOf(path: string): Syntax? return SYNTAX[extOf(path)] end
-local function trim(v: string): string return v:match "^%s*(.-)%s*$" or "" end
-
-local function classify(raw: string): (string?, boolean)
+function Lex.classify(raw: string): (string?, boolean)
 	local unpadded = (raw:gsub("_", "")):gsub("^0+", "")
 	if not raw:match "^[%d_]+$" or unpadded == "" then return nil, false end
 	local value = tonumber(unpadded)
@@ -58,14 +57,14 @@ local function classify(raw: string): (string?, boolean)
 	return ("%.0f"):format(value), false
 end
 
-local function assetCall(name: string): boolean
+function Lex.assetCall(name: string): boolean
 	for _, s in CALL_SUFFIXES do
 		if name:sub(-#s) == s then return true end
 	end
 	return false
 end
 
-local function contentField(name: string): boolean
+function Lex.contentField(name: string): boolean
 	local l = ((name:lower():gsub("[^%w]", "")):gsub("%d+$", "")):gsub("ids$", "id")
 	for _, stem in ID_STEMS do
 		local s = stem .. "id"
@@ -74,9 +73,9 @@ local function contentField(name: string): boolean
 	return false
 end
 
-local function property(name: string): boolean return name ~= PROVENANCE and contentField(name) end
+function Lex.property(name: string): boolean return name ~= PROVENANCE and Lex.contentField(name) end
 
-local function fieldNames(lower: string, any: boolean): () -> (number?, number?)
+function Lex.fieldNames(lower: string, any: boolean): () -> (number?, number?)
 	if any then return lower:gmatch "[%w_]()[\"']?%s*%]?%s*[%.%+]*()[=:]" end
 	local from, joined, split = 1, 0, 0
 	return function(): (number?, number?)
@@ -92,7 +91,7 @@ local function fieldNames(lower: string, any: boolean): () -> (number?, number?)
 	end
 end
 
-local function holdsAssetText(lower: string, rules: Rules?): boolean
+function Lex.holdsAssetText(lower: string, rules: Rules?): boolean
 	if rules ~= nil and (rules.field ~= nil or rules.call ~= nil) then return true end
 	for _, stem in ID_STEMS do
 		if lower:find(stem, 1, true) then return true end
@@ -122,7 +121,7 @@ local function longBracket(src: string, at: number): (number?, number, number)
 	return closing(src, at + 2 + #level, "]" .. level .. "]")
 end
 
-local function spans(src: string): ({ Span }, { Span })
+function Lex.spans(src: string): ({ Span }, { Span })
 	local comments: { Span }, literals: { Span }, size = {}, {}, #src
 	local code: (number, boolean) -> number
 	local function mark(target: { Span }, first: number, last: number): number
@@ -174,7 +173,7 @@ local function spans(src: string): ({ Span }, { Span })
 	return comments, literals
 end
 
-local function blank(src: string, ranges: { Span }): string
+function Lex.blank(src: string, ranges: { Span }): string
 	if #ranges == 0 then return src end
 	local out: { string }, from = {}, 1
 	for _, r in ranges do
@@ -186,7 +185,7 @@ local function blank(src: string, ranges: { Span }): string
 	return table.concat(out)
 end
 
-local function wordBefore(t: string, last: number, cls: string): number
+function Lex.wordBefore(t: string, last: number, cls: string): number
 	local first = last + 1
 	while first > 1 and t:sub(first - 1, first - 1):find(cls) ~= nil do
 		first -= 1
@@ -194,7 +193,7 @@ local function wordBefore(t: string, last: number, cls: string): number
 	return first
 end
 
-local function addresses(lower: string, syntax: Syntax, add: Add)
+function Lex.addresses(lower: string, syntax: Syntax, add: Add)
 	for pass, address in ADDRESSES do
 		local from = 1
 		while true do
@@ -236,9 +235,9 @@ local function addresses(lower: string, syntax: Syntax, add: Add)
 	end
 end
 
-local function uris(text: string): ({ string }, boolean)
+function Lex.uris(text: string): ({ string }, boolean)
 	local ids: { string }, bad = {}, false
-	addresses(text:lower(), "data", function(_, _, _, raw)
+	Lex.addresses(text:lower(), "data", function(_, _, _, raw)
 		if raw then
 			table.insert(ids, raw)
 		else
@@ -248,24 +247,24 @@ local function uris(text: string): ({ string }, boolean)
 	return ids, bad
 end
 
-local function weigh(val: string): (string?, boolean)
+function Lex.weigh(val: string): (string?, boolean)
 	if val:find "^%d+$" then return val, false end
 	local l = val:lower()
 	local thumb = l:match("^" .. THUMB_PREFIX .. ".-type=(%a+)")
 	if
-		NOTHING[trim(l)]
-		or (val:find "^[%a_]+$" and contentField(val))
+		NOTHING[Lex.trim(l)]
+		or (val:find "^[%a_]+$" and Lex.contentField(val))
 		or l:find "^rbxasset://"
 		or (thumb and thumb ~= "asset")
 	then
 		return nil, false
 	end
-	local ids, bad = uris(val)
+	local ids, bad = Lex.uris(val)
 	if #ids == 0 and not bad and not val:find "^asset:%S" then return nil, true end
 	return nil, ("," .. val .. ","):find "[,;|%s]%d+[,;|%s]" ~= nil
 end
 
-local function boundary(text: string, from: number, annotation: boolean): number?
+function Lex.boundary(text: string, from: number, annotation: boolean): number?
 	if annotation and not text:find("^%s*[%a_{%(\"'%[]", from) then return nil end
 	local pat, depth, cur = if annotation then "[%(%){}%[%]<>,;=\n\"'`]" else "[%(%){}%[%],;\n\"'`]", 0, from
 	while true do
@@ -301,7 +300,7 @@ local function boundary(text: string, from: number, annotation: boolean): number
 	end
 end
 
-local function expression(t: string, from: number): string return t:sub(from, boundary(t, from, false) or #t) end
+function Lex.expression(t: string, from: number): string return t:sub(from, Lex.boundary(t, from, false) or #t) end
 
 local function holdsOperand(text: string): boolean
 	for at, tok in text:gmatch "()%f[%w_%.](%d[%w_%.]*)" do
@@ -319,11 +318,11 @@ local function holdsOperand(text: string): boolean
 	return false
 end
 
-local function entries(whole: string, isField: Named, take: Take): boolean
+function Lex.entries(whole: string, isField: Named, take: Take): boolean
 	local unread = false
 	for addr in whole:gmatch "%a+://[^%s\"'`<>]*" do
 		if addr:find "%d" then
-			local _, ref = weigh((addr:gsub("[%]%)},;]+$", "")))
+			local _, ref = Lex.weigh((addr:gsub("[%]%)},;]+$", "")))
 			unread = unread or ref
 		end
 	end
@@ -350,11 +349,11 @@ end
 
 local function list(text: string, at: number, isField: Named, take: Take): boolean
 	local whole = text:match(if text:sub(at, at) == "{" then "^%b{}" else "^%b[]", at)
-	return whole == nil or entries(whole, isField, take)
+	return whole == nil or Lex.entries(whole, isField, take)
 end
 
 local function weighed(content: string, take: Take): boolean
-	local digits, unread = weigh(content)
+	local digits, unread = Lex.weigh(content)
 	if digits then take(digits) end
 	return unread
 end
@@ -363,32 +362,32 @@ local function bare(scalar: string, take: Take): boolean
 	return weighed(if scalar:find "^%d[%d_]*$" then (scalar:gsub("_", "")) else scalar, take)
 end
 
-local function uncommented(t: string, at: number): string
-	return trim(((t:match("^[^\r\n]*", at) or ""):gsub("%s*#.*$", "")))
+function Lex.uncommented(t: string, at: number): string
+	return Lex.trim(((t:match("^[^\r\n]*", at) or ""):gsub("%s*#.*$", "")))
 end
 
 local function plainValue(t: string, at: number, isField: Named, take: Take): boolean
-	local rest = uncommented(t, at)
+	local rest = Lex.uncommented(t, at)
 	if rest ~= "" then
 		local head, tail = rest:match "^([^,}%]]*)(.*)$"
-		return bare(trim(head or ""), take) or (tail or ""):find "^,%s*%d" ~= nil
+		return bare(Lex.trim(head or ""), take) or (tail or ""):find "^,%s*%d" ~= nil
 	end
 	local margin, unread, nl =
-		#(t:match("^[ \t%-]*", wordBefore(t, at - 1, "[^\n]")) or ""), false, t:find("\n", at, true)
+		#(t:match("^[ \t%-]*", Lex.wordBefore(t, at - 1, "[^\n]")) or ""), false, t:find("\n", at, true)
 	while nl ~= nil do
 		local indent = #(t:match("^[ \t]*", nl + 1) or "")
 		local first = nl + 1 + indent
-		local sc = uncommented(t, first)
+		local sc = Lex.uncommented(t, first)
 		nl = t:find("\n", first, true)
 		if sc == "" then continue end
 		local item = sc:find "^%-%s" ~= nil or sc == "-"
 		if indent < margin or (indent == margin and not item) then break end
 		if sc:find "^[%[{]" then return list(t, first, isField, take) or unread end
 		while item and sc:find "^%-%s" do
-			sc = trim(sc:sub(2))
+			sc = Lex.trim(sc:sub(2))
 		end
 		if (sc .. " "):find "^[\"']?[%w_][%w_%-%. ]*[\"']?%s*:%s" then
-			unread = entries(sc, isField, take) or unread
+			unread = Lex.entries(sc, isField, take) or unread
 		elseif sc ~= "-" then
 			local _, c = sc:match "^([\"'])(.*)%1$"
 			unread = bare(c or sc, take) or unread
@@ -397,7 +396,7 @@ local function plainValue(t: string, at: number, isField: Named, take: Take): bo
 	return unread
 end
 
-local function value(t: string, from: number, syn: Syntax, isField: Named, take: Take): boolean
+function Lex.value(t: string, from: number, syn: Syntax, isField: Named, take: Take): boolean
 	local at = from + #(t:match(if syn == "luau" or syn == "data" then "^%s*" else "^[ \t]*", from) or "")
 	if syn == "luau" then
 		local n = t:match("^[%(%s]*(){", at) or t:match("^[%w_%.]*[fF]reeze[%(%s]*(){", at)
@@ -424,42 +423,18 @@ local function value(t: string, from: number, syn: Syntax, isField: Named, take:
 	end
 	if first then
 		if syn == "luau" and t:find("^%s*%.%.", last + 1) then return true end
-		return weighed(t:sub(first, stop - 1), take) or (syn == "luau" and holdsOperand(expression(t, last + 1)))
+		return weighed(t:sub(first, stop - 1), take) or (syn == "luau" and holdsOperand(Lex.expression(t, last + 1)))
 	end
 	if open == "{" or (open == "[" and syn ~= "luau") then return list(t, at, isField, take) end
 	if syn == "plain" then return plainValue(t, at, isField, take) end
 	if syn == "data" then return bare(t:match("^[%w_%.%+%-]*", at) or "", take) end
 	if syn == "prose" then return bare(((t:match("^[%w_%.%+%-:/]*", at) or ""):gsub("[%.:]$", "")), take) end
 	local digits = t:match("^%d[%d_]*", at)
-	if digits == nil then return t:find("^[%-%.]%s*%d", at) ~= nil or holdsOperand(expression(t, at)) end
+	if digits == nil then return t:find("^[%-%.]%s*%d", at) ~= nil or holdsOperand(Lex.expression(t, at)) end
 	local fin = at + #digits
 	if t:find("^[%w_%.]", fin) or t:find("^%s*[%+%-%*/%%%^%.<>~]", fin) then return true end
 	take(digits)
-	return holdsOperand(expression(t, fin))
+	return holdsOperand(Lex.expression(t, fin))
 end
 
-return table.freeze {
-	SYNTAX = SYNTAX,
-	extOf = extOf,
-	syntaxOf = syntaxOf,
-	trim = trim,
-	classify = classify,
-	assetCall = assetCall,
-	contentField = contentField,
-	property = property,
-	fieldNames = fieldNames,
-	holdsAssetText = holdsAssetText,
-	spans = spans,
-	blank = blank,
-	wordBefore = wordBefore,
-	addresses = addresses,
-	uris = uris,
-	weigh = weigh,
-	boundary = boundary,
-	expression = expression,
-	entries = entries,
-	uncommented = uncommented,
-	value = value,
-	PROVENANCE = PROVENANCE,
-	CDATA = CDATA,
-}
+return table.freeze(Lex)

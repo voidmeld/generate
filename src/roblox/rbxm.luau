@@ -38,10 +38,11 @@ local CONTENT_PROPERTY_NAMES = Wire.wordSet(
 		.. " TexturePack TexturePackContent SoundId AnimationId Image Texture Graphic Face"
 )
 
+local Rbxm = { MAGIC = MAGIC, CONTENT_PROPERTY_NAMES = CONTENT_PROPERTY_NAMES }
 local function namesAsset(prop: string): boolean
 	return CONTENT_PROPERTY_NAMES[prop] == true or References.property(prop)
 end
-local function isBinary(bytes: string): boolean return bytes:sub(1, #MAGIC) == MAGIC end
+function Rbxm.isBinary(bytes: string): boolean return bytes:sub(1, #MAGIC) == MAGIC end
 
 local function lz4Len(src: buffer, at: number, len: number): (number, number)
 	if len ~= 15 then return at, len end
@@ -54,7 +55,7 @@ local function lz4Len(src: buffer, at: number, len: number): (number, number)
 	return at, len
 end
 
-local function decompressLz4(src: buffer, outLen: number, first: number?, size: number?): buffer
+function Rbxm.decompressLz4(src: buffer, outLen: number, first: number?, size: number?): buffer
 	local r, w = first or 0, 0
 	local out, limit = buffer.create(outLen), r + (size or buffer.len(src))
 	while w < outLen do
@@ -150,7 +151,7 @@ local function chunks(bytes: string): { Chunk }
 		elseif buffer.readstring(data, at, 4) == ZSTD_MAGIC then
 			error("rbxm: zstd-compressed chunk " .. name .. " is unsupported")
 		else
-			payload = decompressLz4(data, uncompLen, at, compLen)
+			payload = Rbxm.decompressLz4(data, uncompLen, at, compLen)
 		end
 		at += stored
 		table.insert(out, { name = name, payload = payload })
@@ -232,7 +233,7 @@ local function idsInUri(uri: string, prop: string): ({ number }, boolean)
 	return ids, malformed
 end
 
-local function read(bytes: string): Document
+function Rbxm.read(bytes: string): Document
 	local document: Document = {
 		ok = false,
 		classes = {},
@@ -249,7 +250,7 @@ local function read(bytes: string): Document
 		table.insert(diags, diag)
 		return document
 	end
-	if not isBinary(bytes) then return refused "rbxm: missing binary signature" end
+	if not Rbxm.isBinary(bytes) then return refused "rbxm: missing binary signature" end
 	local decoded, parsed = pcall(chunks, bytes)
 	if not decoded then return refused(tostring(parsed)) end
 	local shared: { string }, classes: { [number]: Class }, order = {}, {}, document.classes
@@ -406,15 +407,15 @@ local function readTree(parsed: { Chunk }): Tree
 	return { ok = #diags == 0, instances = order, diagnostics = diags }
 end
 
-local function instances(bytes: string): Tree
+function Rbxm.instances(bytes: string): Tree
 	local ok, result = pcall(function(): Tree
-		if not isBinary(bytes) then error("rbxm: missing binary signature", 0) end
+		if not Rbxm.isBinary(bytes) then error("rbxm: missing binary signature", 0) end
 		return readTree(chunks(bytes))
 	end)
 	return if ok then result else { ok = false, instances = {}, diagnostics = { tostring(result) } }
 end
 
-local function instancePath(tree: Tree, referent: number): string
+function Rbxm.instancePath(tree: Tree, referent: number): string
 	local byRef: { [number]: Instance }, names: { string } = {}, {}
 	for _, inst in tree.instances do
 		byRef[inst.referent] = inst
@@ -427,12 +428,4 @@ local function instancePath(tree: Tree, referent: number): string
 	return table.concat(names, ".")
 end
 
-return {
-	MAGIC = MAGIC,
-	CONTENT_PROPERTY_NAMES = CONTENT_PROPERTY_NAMES,
-	decompressLz4 = decompressLz4,
-	isBinary = isBinary,
-	read = read,
-	instances = instances,
-	instancePath = instancePath,
-}
+return Rbxm

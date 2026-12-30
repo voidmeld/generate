@@ -5,11 +5,8 @@ local Generate = require "../core"
 local PngFile = require "./png-file"
 
 export type Digest = Codec.Digest
-
 export type Bounds = { minShortSide: number, maxLongSide: number }
-
 export type Config = { digest: Digest, bounds: Bounds }
-
 export type Measurement = {
 	digest: string,
 	byteCount: number,
@@ -18,16 +15,13 @@ export type Measurement = {
 	shortSide: number,
 	longSide: number,
 }
-
 export type Evidence = { id: string, view: string, role: string, path: string }
-
 export type Outcome = { ok: true, measurement: Measurement } | { ok: false, diagnostic: string }
-
 export type Deps = { exists: (path: string) -> boolean, read: (path: string) -> string }
 
 local MEDIA_TYPE = "image/png"
-
-local function pngDimensions(bytes: string): (number?, number?, string)
+local Measure = { MEDIA_TYPE = MEDIA_TYPE }
+function Measure.pngDimensions(bytes: string): (number?, number?, string)
 	if #bytes < 24 or string.sub(bytes, 1, 8) ~= PngFile.SIGNATURE then
 		return nil, nil, "the saved file does not carry a PNG signature"
 	end
@@ -37,8 +31,8 @@ local function pngDimensions(bytes: string): (number?, number?, string)
 	return width, height, ""
 end
 
-local function measure(config: Config, bytes: string): Outcome
-	local width, height, malformed = pngDimensions(bytes)
+function Measure.measure(config: Config, bytes: string): Outcome
+	local width, height, malformed = Measure.pngDimensions(bytes)
 	if width == nil or height == nil then return { ok = false, diagnostic = malformed } end
 	local chunks, damaged = PngFile.chunks(bytes)
 	local drawn = false
@@ -68,7 +62,7 @@ local function measure(config: Config, bytes: string): Outcome
 	}
 end
 
-local function artifact(
+function Measure.artifact(
 	config: Config,
 	id: string,
 	locator: string,
@@ -94,7 +88,7 @@ local function artifact(
 	}
 end
 
-local function runStage(config: Config, deps: Deps, evidence: { Evidence }): Generate.StageOutcome
+function Measure.runStage(config: Config, deps: Deps, evidence: { Evidence }): Generate.StageOutcome
 	local function reject(detail: string): Generate.StageOutcome return { status = "rejected", detail = detail } end
 	if #evidence == 0 then return reject "the measurement stage was given no evidence surface to measure" end
 	local artifacts: { Generate.Artifact } = {}
@@ -102,17 +96,11 @@ local function runStage(config: Config, deps: Deps, evidence: { Evidence }): Gen
 		if not deps.exists(surface.path) then
 			return reject(`evidence {surface.id} names {surface.path}, which does not exist`)
 		end
-		local outcome = measure(config, deps.read(surface.path))
+		local outcome = Measure.measure(config, deps.read(surface.path))
 		if not outcome.ok then return reject(`evidence {surface.id}: {outcome.diagnostic}`) end
-		table.insert(artifacts, artifact(config, surface.id, surface.path, outcome.measurement))
+		table.insert(artifacts, Measure.artifact(config, surface.id, surface.path, outcome.measurement))
 	end
 	return { status = "returned", output = { artifacts = artifacts } }
 end
 
-return {
-	MEDIA_TYPE = MEDIA_TYPE,
-	pngDimensions = pngDimensions,
-	measure = measure,
-	artifact = artifact,
-	runStage = runStage,
-}
+return Measure

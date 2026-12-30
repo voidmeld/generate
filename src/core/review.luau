@@ -6,9 +6,7 @@ local Types = require "./types"
 local Validation = require "./validation"
 local fields = Validation.fields "review"
 local nonempty, omittable = fields.nonempty, fields.omittable
-
 local SCHEMA_VERSION = 1
-
 local CERTAINTY: { [string]: boolean } = { high = true, medium = true, low = true }
 local VERDICT: { [string]: boolean } = { approved = true, rejected = true, abstained = true }
 local CONTEXT: { [string]: boolean } = { independent = true, shared = true }
@@ -159,13 +157,8 @@ local function ineligibility(
 	end
 	local judged, bound = value.rubric, target.rubric
 	if judged.fingerprint ~= bound.fingerprint or judged.id ~= bound.id then
-		return "rubric-drift",
-			("reviewer judged rubric %q/%s, packet bound %q/%s"):format(
-				judged.id,
-				judged.fingerprint,
-				bound.id,
-				bound.fingerprint
-			)
+		local detail = "reviewer judged rubric %q/%s, packet bound %q/%s"
+		return "rubric-drift", detail:format(judged.id, judged.fingerprint, bound.id, bound.fingerprint)
 	end
 	if value.evidenceFingerprint ~= target.evidenceFingerprint then
 		return "evidence-drift", "reviewer judged evidence that is not the evidence bound by this packet"

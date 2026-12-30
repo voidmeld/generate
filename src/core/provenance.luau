@@ -6,20 +6,12 @@ local Types = require "./types"
 local Validation = require "./validation"
 local nonempty = Validation.fields("derivation").nonempty
 local isSha256 = Validation.isSha256
-
 local SCHEMA_VERSION = 1
-
 local FACT_NAMES: { Types.RightsFactName } = { "consent", "license", "owner", "source" }
 local PARENT_FIELDS = { "artifactId", "artifactDigest", "receiptId", "receiptFingerprint", "jobId", "briefFingerprint" }
-local ORIGINS: { [string]: boolean } = { original = true, derived = true, imported = true }
-local DISPOSITIONS: { [string]: boolean } = {
-	active = true,
-	rejected = true,
-	parked = true,
-	superseded = true,
-	approved = true,
-}
-
+local ORIGINS = Validation.words "original derived imported"
+local DISPOSITIONS = Validation.words "active rejected parked superseded approved"
+local Provenance = { FACT_NAMES = FACT_NAMES }
 local function fact(value: Types.RightsFact?, name: string): Types.RightsFact
 	if value == nil then return { state = "unknown" } end
 	if type(value) ~= "table" then error(("Generate rights fact %q must be a table"):format(name), 3) end
@@ -40,7 +32,7 @@ local function byName(facts: Types.RightsFacts): { [Types.RightsFactName]: Types
 	return { source = facts.source, license = facts.license, owner = facts.owner, consent = facts.consent }
 end
 
-local function rights(draft: Types.RightsFactsDraft?): Types.RightsFacts
+function Provenance.rights(draft: Types.RightsFactsDraft?): Types.RightsFacts
 	local source: Types.RightsFactsDraft = draft or {}
 	Secret.validate(source, "Generate rights facts")
 	local facts: Types.RightsFacts = {
@@ -96,7 +88,7 @@ local function digests(values: { string }?, label: string): { string }
 	return result
 end
 
-local function derivation(draft: Types.DerivationDraft): Types.Derivation
+function Provenance.derivation(draft: Types.DerivationDraft): Types.Derivation
 	if type(draft) ~= "table" then error("Generate.derivation expects a table", 2) end
 	local artifactId = nonempty(draft.artifactId, "artifactId")
 	if type(draft.artifactDigest) ~= "string" or not isSha256(draft.artifactDigest) then
@@ -138,11 +130,11 @@ local function derivation(draft: Types.DerivationDraft): Types.Derivation
 		environment = environment,
 		attempt = attempt,
 		disposition = disposition,
-		rights = rights(draft.rights),
+		rights = Provenance.rights(draft.rights),
 	}
 end
 
-local function requirementFaults(
+function Provenance.requirementFaults(
 	value: Types.Derivation?,
 	contract: Types.ProvenanceContract,
 	byArtifactId: { [string]: Types.Derivation },
@@ -202,7 +194,7 @@ local function required(row: { [string]: unknown }, key: string): string
 	return value
 end
 
-local function parseRightsRecord(
+function Provenance.parseRightsRecord(
 	value: unknown,
 	schema: string,
 	acceptOwner: ({ [string]: unknown }) -> boolean
@@ -243,10 +235,4 @@ local function parseRightsRecord(
 	}
 end
 
-return {
-	parseRightsRecord = parseRightsRecord,
-	FACT_NAMES = FACT_NAMES,
-	derivation = derivation,
-	rights = rights,
-	requirementFaults = requirementFaults,
-}
+return Provenance

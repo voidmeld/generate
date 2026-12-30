@@ -6,32 +6,24 @@ export type Digest = (bytes: string) -> string
 export type Format = "wav" | "mp3" | "ogg"
 export type Config = { digest: Digest }
 export type Loudness = { peak: number, rms: number, peakDbfs: number, rmsDbfs: number, fullScaleSamples: number }
-export type Measurement = {
+type Reading = {
 	format: Format,
+	sampleRate: number,
+	channels: number,
+	frames: number,
+	bitDepth: number?,
+	loudness: Loudness?,
+	skippedBytes: number,
+}
+export type Measurement = Reading & {
 	mediaType: string,
 	digest: string,
 	byteCount: number,
-	sampleRate: number,
-	channels: number,
-	frames: number,
 	durationSeconds: number,
-	bitDepth: number?,
-	loudness: Loudness?,
-	skippedBytes: number,
 	unmeasured: { string },
 }
 export type Result = { ok: true, measurement: Measurement } | { ok: false, reason: string }
-
-type Stream = {
-	format: Format,
-	sampleRate: number,
-	channels: number,
-	frames: number,
-	bitDepth: number?,
-	loudness: Loudness?,
-	skippedBytes: number,
-	lengthDeclared: boolean,
-}
+type Stream = Reading & { lengthDeclared: boolean }
 
 local MEDIA_TYPES: { [string]: string } = { wav = "audio/wav", mp3 = "audio/mpeg", ogg = "audio/ogg" }
 local SILENCE_DBFS = -120
@@ -41,6 +33,7 @@ local SHORT_SCALE = 1 / 32768
 local WAVE_EXTENSIBLE = 0xFFFE
 local STREAMED_LENGTH = 0x7FFFF000
 
+local Audio = { MEDIA_TYPES = table.freeze(table.clone(MEDIA_TYPES)), SILENCE_DBFS = SILENCE_DBFS }
 local function rounded(value: number): number return math.floor(value * 1000000 + 0.5) / 1000000 end
 
 local function decibels(amplitude: number): number
@@ -382,7 +375,7 @@ local function ogg(bytes: string): (Stream?, string)
 		""
 end
 
-local function measure(config: Config, bytes: string): Result
+function Audio.measure(config: Config, bytes: string): Result
 	if type(bytes) ~= "string" or #bytes < 12 then
 		return { ok = false, reason = "the file is too short to be WAV, MP3 or Ogg audio" }
 	end
@@ -415,7 +408,7 @@ local function measure(config: Config, bytes: string): Result
 	}
 end
 
-local function artifact(id: string, locator: string, measurement: Measurement, semanticId: string?): Generate.Artifact
+function Audio.artifact(id: string, locator: string, measurement: Measurement, semanticId: string?): Generate.Artifact
 	local metadata: { [string]: string } = {
 		format = measurement.format,
 		sampleRate = tostring(measurement.sampleRate),
@@ -442,9 +435,4 @@ local function artifact(id: string, locator: string, measurement: Measurement, s
 	}
 end
 
-return table.freeze {
-	MEDIA_TYPES = table.freeze(table.clone(MEDIA_TYPES)),
-	SILENCE_DBFS = SILENCE_DBFS,
-	measure = measure,
-	artifact = artifact,
-}
+return table.freeze(Audio)

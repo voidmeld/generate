@@ -1,6 +1,24 @@
 --!strict
 
-local function fields(record: string)
+local Validation = {}
+function Validation.words(list: string): { [string]: boolean }
+	local set: { [string]: boolean } = {}
+	for word in list:gmatch "%S+" do
+		set[word] = true
+	end
+	return set
+end
+
+function Validation.object(value: unknown): { [string]: unknown }?
+	if type(value) ~= "table" then return nil end
+	local out: { [string]: unknown } = {}
+	for key, item in value do
+		if type(key) == "string" then out[key] = item end
+	end
+	return out
+end
+
+function Validation.fields(record: string)
 	local prefix = "Generate " .. record .. " "
 
 	local function nonempty(value: unknown, label: string, level: number?): string
@@ -25,26 +43,25 @@ local function fields(record: string)
 	return { nonempty = nonempty, omittable = omittable, positiveInteger = positiveInteger }
 end
 
-local function isSha256(value: string): boolean return #value == 64 and string.match(value, "^[0-9a-f]+$") ~= nil end
+function Validation.isSha256(value: string): boolean return #value == 64 and string.match(value, "^[0-9a-f]+$") ~= nil end
 
-local function once(seen: { [string]: boolean }, value: string, repeated: string, level: number)
+function Validation.once(seen: { [string]: boolean }, value: string, repeated: string, level: number)
 	if seen[value] then error(("%s %q"):format(repeated, value), level) end
 	seen[value] = true
 end
 
-local function distinct(values: { string }, label: string, invalid: string, level: number): { string }
+function Validation.distinct(values: { string }, label: string, invalid: string, level: number): { string }
 	local seen: { [string]: boolean } = {}
 	local result: { string } = {}
 	for _, value in values do
 		if type(value) ~= "string" or value == "" then error(label .. invalid, level) end
-		if seen[value] then error(("%s contains duplicate %q"):format(label, value), 3) end
-		seen[value] = true
+		Validation.once(seen, value, label .. " contains duplicate", 4)
 		table.insert(result, value)
 	end
 	return result
 end
 
-local function named(value: unknown, invalid: string, level: number): { [string]: unknown }
+function Validation.named(value: unknown, invalid: string, level: number): { [string]: unknown }
 	assert(type(value) == "table")
 	local result: { [string]: unknown } = {}
 	for key, item in value do
@@ -54,7 +71,7 @@ local function named(value: unknown, invalid: string, level: number): { [string]
 	return result
 end
 
-local function onlyFields(value: unknown, allowed: { [string]: boolean }, label: string, level: number)
+function Validation.onlyFields(value: unknown, allowed: { [string]: boolean }, label: string, level: number)
 	assert(type(value) == "table")
 	for key in value do
 		if type(key) ~= "string" or not allowed[key] then
@@ -63,11 +80,4 @@ local function onlyFields(value: unknown, allowed: { [string]: boolean }, label:
 	end
 end
 
-return {
-	fields = fields,
-	isSha256 = isSha256,
-	once = once,
-	distinct = distinct,
-	named = named,
-	onlyFields = onlyFields,
-}
+return Validation

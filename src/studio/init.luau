@@ -45,6 +45,7 @@ local TOOLS: { [Types.AssetKind]: string } = {
 	["skinned-mesh"] = "generate_avatar",
 }
 
+local Studio = { MEDIA_TYPE = MEDIA_TYPE }
 local function number3(value: unknown): { number }?
 	if type(value) ~= "table" then return nil end
 	local items: { number } = {}
@@ -73,7 +74,7 @@ local function prompt(brief: Types.Brief): string
 	return table.concat(parts, ". ")
 end
 
-local function call(brief: Types.Brief): (Call?, string?)
+function Studio.call(brief: Types.Brief): (Call?, string?)
 	local tool = TOOLS[brief.kind]
 	if tool == nil then return nil, `Studio generation has no tool for {brief.kind}` end
 	local arguments: Arguments = { textPrompt = prompt(brief) }
@@ -204,8 +205,8 @@ local function animation(brief: Types.Brief, made: Call, facts: Facts, job: Job)
 	})
 end
 
-local function accept(brief: Types.Brief, made: Call, facts: Facts, job: Job): Result
-	local expected, problem = call(brief)
+function Studio.accept(brief: Types.Brief, made: Call, facts: Facts, job: Job): Result
+	local expected, problem = Studio.call(brief)
 	if not expected then return failure("call", problem or "the brief has no Studio call") end
 	if expected.tool ~= made.tool or Generate.canonical(expected.arguments) ~= Generate.canonical(made.arguments) then
 		return failure("call", "the call that ran is not the call the brief makes")
@@ -364,14 +365,8 @@ return http:JSONEncode({
 })
 ]==]
 
-local function readback(tag: string): string return string.format(BY_TAG, tag) .. READBACK end
+function Studio.readback(tag: string): string return string.format(BY_TAG, tag) .. READBACK end
 
-local function readbackAt(path: string): string return string.format(BY_PATH, path) .. READBACK end
+function Studio.readbackAt(path: string): string return string.format(BY_PATH, path) .. READBACK end
 
-return table.freeze {
-	MEDIA_TYPE = MEDIA_TYPE,
-	call = call,
-	accept = accept,
-	readback = readback,
-	readbackAt = readbackAt,
-}
+return table.freeze(Studio)

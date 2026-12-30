@@ -6,7 +6,6 @@ export type Store = {
 	read: (path: string) -> string?,
 	create: (path: string, bytes: string) -> (boolean, string),
 }
-
 export type Host = { fs: RecordFiles.FileSystem }
 
 local function memory(seed: { [string]: string }?): Store

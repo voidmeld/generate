@@ -4,37 +4,17 @@ export type ReferenceKind = Lex.ReferenceKind
 export type Reference = Lex.Reference
 export type Rules = Lex.Rules
 type Syntax = Lex.Syntax
-type Span = Lex.Span
-type Found = Lex.Found
 type Add = Lex.Add
-type Named = Lex.Named
-type Cell = Lex.Cell
-local SYNTAX = Lex.SYNTAX
-local extOf = Lex.extOf
-local syntaxOf = Lex.syntaxOf
-local trim = Lex.trim
-local classify = Lex.classify
-local assetCall = Lex.assetCall
-local contentField = Lex.contentField
-local property = Lex.property
-local fieldNames = Lex.fieldNames
-local holdsAssetText = Lex.holdsAssetText
-local spans = Lex.spans
-local blank = Lex.blank
-local wordBefore = Lex.wordBefore
-local addresses = Lex.addresses
-local uris = Lex.uris
-local weigh = Lex.weigh
-local boundary = Lex.boundary
-local expression = Lex.expression
-local entries = Lex.entries
-local uncommented = Lex.uncommented
-local value = Lex.value
-local PROVENANCE = Lex.PROVENANCE
-local CDATA = Lex.CDATA
+local holdsAssetText, contentField, uncommented, trim = Lex.holdsAssetText, Lex.contentField, Lex.uncommented, Lex.trim
+local fieldNames, wordBefore, expression, PROVENANCE = Lex.fieldNames, Lex.wordBefore, Lex.expression, Lex.PROVENANCE
+local assetCall, addresses, classify, boundary = Lex.assetCall, Lex.addresses, Lex.classify, Lex.boundary
+local entries, SYNTAX, extOf, spans, blank, weigh = Lex.entries, Lex.SYNTAX, Lex.extOf, Lex.spans, Lex.blank, Lex.weigh
+local value, CDATA, uris = Lex.value, Lex.CDATA, Lex.uris
 local ENTITIES: { [string]: string } = { quot = '"', apos = "'", lt = "<", gt = ">", amp = "&" }
 local MARKUP: { [string]: boolean } = { rbxmx = true, rbxlx = true }
 local DELIMITERS: { [string]: { string } } = { csv = { ",", ";", "\t", "|" }, tsv = { "\t", ",", ";", "|" } }
+local References =
+	{ classify = Lex.classify, property = Lex.property, weigh = Lex.weigh, syntaxOf = Lex.syntaxOf, uris = Lex.uris }
 local function fields(t: string, syn: Syntax, within: (number) -> boolean, rules: Rules?, add: Add, lower: string)
 	local custom = if rules then rules.field else nil
 	local isField = custom or contentField
@@ -123,7 +103,7 @@ local function fields(t: string, syn: Syntax, within: (number) -> boolean, rules
 	end
 end
 
-local function sections(t: string, isField: Named, add: Add)
+local function sections(t: string, isField: Lex.Named, add: Add)
 	local function hasName(path: string): boolean
 		for part in path:gmatch "[^%.]+" do
 			if isField(trim((part:gsub("[\"']", "")))) then return true end
@@ -146,8 +126,8 @@ local function sections(t: string, isField: Named, add: Add)
 	end
 end
 
-local function row(t: string, from: number, delim: string): ({ Cell }, number)
-	local bound, cells: { Cell }, size, at = "[" .. delim:gsub("%p", "%%%0") .. "\r\n]", {}, #t, from
+local function row(t: string, from: number, delim: string): ({ Lex.Cell }, number)
+	local bound, cells: { Lex.Cell }, size, at = "[" .. delim:gsub("%p", "%%%0") .. "\r\n]", {}, #t, from
 	while true do
 		local first, last: number? = at, nil
 		if t:sub(at, at) == '"' then
@@ -173,7 +153,7 @@ end
 local function columns(t: string, delims: { string }, rules: Rules?, add: Add)
 	local custom, size = if rules then rules.field else nil, #t
 	local at, delim, wanted: { [number]: string } = if t:sub(1, 3) == "\239\187\191" then 4 else 1, delims[1], {}
-	local function names(cell: Cell): boolean
+	local function names(cell: Lex.Cell): boolean
 		if custom ~= nil then return custom(cell.value) end
 		for _, o in delims do
 			if not cell.quoted and o ~= delim and cell.value:find(o, 1, true) then return false end
@@ -277,19 +257,19 @@ local function semantics(t: string, syn: Syntax, add: Add)
 	end
 end
 
-local function read(path: string, source: string, rules: Rules?): ({ Reference }, { string }, { string })
-	local refs: { Reference }, computed: { string }, diags: { string }, found: { Found } = {}, {}, {}, {}
+function References.read(path: string, source: string, rules: Rules?): ({ Reference }, { string }, { string })
+	local refs: { Reference }, computed: { string }, diags: { string }, found: { Lex.Found } = {}, {}, {}, {}
 	local ext, isField, lowered = extOf(path), (rules and rules.field) or contentField, source:lower()
 	if not holdsAssetText(lowered, rules) then return refs, computed, diags end
 	local function add(at: number, pass: number, kind: ReferenceKind?, raw: string?, text: string?)
 		table.insert(found, { at = at, pass = pass, kind = kind, raw = raw or "", text = text or "" })
 	end
 	local function gather(raw: string, syn: Syntax, place: ((number) -> number)?)
-		local text, lits: { Span }? = raw, nil
+		local text, lits: { Lex.Span }? = raw, nil
 		local emit: Add = if place
 			then function(at, pass, kind, digits, label) add(place(at), pass, kind, digits, label) end
 			else add
-		local function getLits(): { Span }
+		local function getLits(): { Lex.Span }
 			if lits then return lits end
 			local comments, held = spans(raw)
 			text, lits = blank(raw, comments), held
@@ -326,7 +306,7 @@ local function read(path: string, source: string, rules: Rules?): ({ Reference }
 	if DELIMITERS[ext] ~= nil then
 		columns(source, DELIMITERS[ext], rules, add)
 	elseif MARKUP[ext] then
-		local bodies: { Span }, cur = {}, 1
+		local bodies: { Lex.Span }, cur = {}, 1
 		while true do
 			local _, last, tag, name = source:find('<(%w+)%s+name="([^"]*)"%s*>', cur)
 			if not last or type(tag) ~= "string" or type(name) ~= "string" then break end
@@ -365,8 +345,8 @@ local function read(path: string, source: string, rules: Rules?): ({ Reference }
 	end
 	gather(text, syn)
 	if ext == "toml" then sections(text, isField, add) end
-	table.sort(found, function(a: Found, b: Found) return a.at < b.at end)
-	local line, from, groups: { { line: number, found: { Found } } } = 1, 1, {}
+	table.sort(found, function(a: Lex.Found, b: Lex.Found) return a.at < b.at end)
+	local line, from, groups: { { line: number, found: { Lex.Found } } } = 1, 1, {}
 	for _, e in found do
 		while true do
 			local nl = text:find("\n", from, true)
@@ -374,7 +354,7 @@ local function read(path: string, source: string, rules: Rules?): ({ Reference }
 			line, from = line + 1, nl + 1
 		end
 		if #groups == 0 or groups[#groups].line ~= line then
-			local started: { Found } = {}
+			local started: { Lex.Found } = {}
 			table.insert(groups, { line = line, found = started })
 		end
 		table.insert(groups[#groups].found, e)
@@ -383,7 +363,7 @@ local function read(path: string, source: string, rules: Rules?): ({ Reference }
 		local place, seen: { [string]: boolean }, assembled = ("%s:%d"):format(path, g.line), {}, false
 		table.sort(
 			g.found,
-			function(a: Found, b: Found) return if a.pass ~= b.pass then a.pass < b.pass else a.at < b.at end
+			function(a: Lex.Found, b: Lex.Found) return if a.pass ~= b.pass then a.pass < b.pass else a.at < b.at end
 		)
 		for _, e in g.found do
 			if e.kind == nil then
@@ -409,18 +389,10 @@ local function read(path: string, source: string, rules: Rules?): ({ Reference }
 	return refs, computed, diags
 end
 
-local function addressId(address: string): string?
+function References.addressId(address: string): string?
 	local found, bad = uris(address)
 	if #found == 1 and not bad then return (classify(found[1])) end
 	return if address:match "^%d+$" then (classify(address)) else nil
 end
 
-return table.freeze {
-	addressId = addressId,
-	classify = classify,
-	property = property,
-	weigh = weigh,
-	syntaxOf = syntaxOf,
-	uris = uris,
-	read = read,
-}
+return table.freeze(References)

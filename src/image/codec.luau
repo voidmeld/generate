@@ -1,26 +1,23 @@
 --!strict
 
 export type Rgba = { r: number, g: number, b: number, a: number }
-
 export type Image = { width: number, height: number, channels: number, pixels: buffer }
-
 export type Decoded = { ok: true, image: Image } | { ok: false, reason: string }
-
 export type Codec = {
 	decode: (bytes: string) -> Decoded,
 	encodeRgba: (width: number, height: number, sample: (x: number, y: number) -> Rgba) -> string,
 	read encodeImage: ((image: Image) -> string)?,
 }
-
 export type Digest = (bytes: string) -> string
 
-local function luma(r: number, g: number, b: number): number return (299 * r + 587 * g + 114 * b) / 1000 end
+local Codec = {}
+function Codec.luma(r: number, g: number, b: number): number return (299 * r + 587 * g + 114 * b) / 1000 end
 
-local function rounded(value: number): number return math.floor(value * 10000 + 0.5) / 10000 end
+function Codec.rounded(value: number): number return math.floor(value * 10000 + 0.5) / 10000 end
 
 local function byte(value: number): number return math.clamp(math.floor(value + 0.5), 0, 255) end
 
-local function hueSaturation(r: number, g: number, b: number): (number, number, number)
+function Codec.hueSaturation(r: number, g: number, b: number): (number, number, number)
 	local red, green, blue = r / 255, g / 255, b / 255
 	local maximum, minimum = math.max(red, green, blue), math.min(red, green, blue)
 	local lightness = (maximum + minimum) / 2
@@ -38,7 +35,7 @@ local function hueSaturation(r: number, g: number, b: number): (number, number, 
 	return hue, saturation, lightness
 end
 
-local function fromHueSaturation(hue: number, saturation: number, lightness: number): (number, number, number)
+function Codec.fromHueSaturation(hue: number, saturation: number, lightness: number): (number, number, number)
 	local chroma = (1 - math.abs(2 * lightness - 1)) * saturation
 	local segment = hue / 60
 	local second = chroma * (1 - math.abs((segment % 2) - 1))
@@ -60,14 +57,14 @@ local function fromHueSaturation(hue: number, saturation: number, lightness: num
 	return byte((red + offset) * 255), byte((green + offset) * 255), byte((blue + offset) * 255)
 end
 
-local function copy(image: Image): Image
+function Codec.copy(image: Image): Image
 	local pixels = buffer.create(image.width * image.height * 4)
 	buffer.copy(pixels, 0, image.pixels)
 	return { width = image.width, height = image.height, channels = 4, pixels = pixels }
 end
 
-local function rgba(image: Image): Image
-	if image.channels == 4 then return copy(image) end
+function Codec.rgba(image: Image): Image
+	if image.channels == 4 then return Codec.copy(image) end
 	if image.channels ~= 3 then
 		error("Generate image codec: an image lane transform requires RGB or RGBA pixels", 2)
 	end
@@ -79,7 +76,7 @@ local function rgba(image: Image): Image
 	return { width = image.width, height = image.height, channels = 4, pixels = pixels }
 end
 
-local function encode(codec: Codec, image: Image): string
+function Codec.encode(codec: Codec, image: Image): string
 	if codec.encodeImage and image.channels == 4 then return codec.encodeImage(image) end
 	return codec.encodeRgba(image.width, image.height, function(x: number, y: number): Rgba
 		local base = (y * image.width + x) * 4
@@ -92,21 +89,12 @@ local function encode(codec: Codec, image: Image): string
 	end)
 end
 
-local function setLuma(pixels: buffer, base: number, wanted: number)
+function Codec.setLuma(pixels: buffer, base: number, wanted: number)
 	local r, g, b = buffer.readu8(pixels, base), buffer.readu8(pixels, base + 1), buffer.readu8(pixels, base + 2)
-	local delta = wanted - luma(r, g, b)
+	local delta = wanted - Codec.luma(r, g, b)
 	buffer.writeu8(pixels, base, byte(r + delta))
 	buffer.writeu8(pixels, base + 1, byte(g + delta))
 	buffer.writeu8(pixels, base + 2, byte(b + delta))
 end
 
-return {
-	luma = luma,
-	rounded = rounded,
-	hueSaturation = hueSaturation,
-	fromHueSaturation = fromHueSaturation,
-	copy = copy,
-	rgba = rgba,
-	encode = encode,
-	setLuma = setLuma,
-}
+return Codec

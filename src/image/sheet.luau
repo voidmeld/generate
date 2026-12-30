@@ -4,7 +4,6 @@ local Codec = require "./codec"
 local Deliver = require "./deliver"
 
 export type Panel = { role: string, bytes: string? }
-
 export type Config = {
 	codec: Codec.Codec,
 	digest: Codec.Digest,
@@ -12,7 +11,6 @@ export type Config = {
 	gap: number?,
 	background: Codec.Rgba?,
 }
-
 export type Placement = {
 	role: string,
 	x: number,
@@ -24,9 +22,7 @@ export type Placement = {
 	sourceHeight: number?,
 	sha256: string?,
 }
-
 export type Success = { ok: true, bytes: string, sha256: string, width: number, height: number, panels: { Placement } }
-
 export type Result = Success | { ok: false, reason: string }
 
 local DEFAULT_GAP = 8

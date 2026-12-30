@@ -5,6 +5,7 @@ local Canonical = require "./canonical"
 local Provenance = require "./provenance"
 local Review = require "./review"
 local Types = require "./types"
+local Validation = require "./validation"
 
 local SCHEMA_VERSION = 1
 
@@ -16,41 +17,18 @@ local STAGE_STATUS: { [string]: Types.ReceiptStatus } = {
 	not_run = "failed",
 }
 
-local function receiptFingerprint(receipt: Types.Receipt): string
-	return Canonical.fingerprint {
-		schemaVersion = receipt.schemaVersion,
-		id = receipt.id,
-		briefId = receipt.briefId,
-		briefFingerprint = receipt.briefFingerprint,
-		planFingerprint = receipt.planFingerprint,
-		reviewContract = receipt.reviewContract,
-		provenanceContract = receipt.provenanceContract,
-		host = receipt.host,
-		environment = receipt.environment,
-		status = receipt.status,
-		startedMicros = receipt.startedMicros,
-		durationMicros = receipt.durationMicros,
-		stages = receipt.stages,
-		compensations = receipt.compensations,
-		artifacts = receipt.artifacts,
-		reviewPackets = receipt.reviewPackets,
-		decisions = receipt.decisions,
-		reviews = receipt.reviews,
-		derivations = receipt.derivations,
-		limitations = receipt.limitations,
-		costMicros = receipt.costMicros,
-		checkpoint = receipt.checkpoint,
-	}
-end
+local SEALED = Validation.words(
+	"schemaVersion id briefId briefFingerprint planFingerprint reviewContract provenanceContract host environment"
+		.. " status startedMicros durationMicros stages compensations artifacts reviewPackets decisions reviews"
+		.. " derivations limitations costMicros checkpoint"
+)
 
-local function deliverable(
-	artifact: Types.Artifact,
-	reviews: { Types.ResolvedReview },
-	contract: Types.ProvenanceContract,
-	derivations: { [string]: Types.Derivation }
-): boolean
-	return Review.approval(reviews, artifact) ~= nil
-		and #Provenance.requirementFaults(derivations[artifact.id], contract, derivations, artifact.id) == 0
+local function receiptFingerprint(receipt: Types.Receipt): string
+	local fields: { [string]: unknown } = {}
+	for name, value in Validation.object(receipt) or {} do
+		if SEALED[name] then fields[name] = value end
+	end
+	return Canonical.fingerprint(fields)
 end
 
 local function create(draft: Types.ReceiptDraft): Types.Receipt
@@ -74,22 +52,16 @@ local function create(draft: Types.ReceiptDraft): Types.Receipt
 		if record.id ~= plan.stages[index].id then
 			error(("Generate.receipt expects stage %q at position %d"):format(plan.stages[index].id, index), 2)
 		end
-		for _, artifact in record.artifacts do
-			table.insert(artifacts, artifact)
-		end
+		table.move(record.artifacts, 1, #record.artifacts, #artifacts + 1, artifacts)
 		local packet = record.reviewPacket
 		if packet ~= nil then
 			if packet.planFingerprint ~= plan.fingerprint or packet.stageId ~= record.id then
-				error(
-					("Generate.receipt stage %q carries a review packet bound to another plan stage"):format(record.id),
-					2
-				)
+				local message = "Generate.receipt stage %q carries a review packet bound to another plan stage"
+				error(message:format(record.id), 2)
 			end
 			table.insert(packets, packet)
 		end
-		for _, decision in record.decisions do
-			table.insert(decisions, decision)
-		end
+		table.move(record.decisions, 1, #record.decisions, #decisions + 1, decisions)
 		for _, derivation in record.derivations do
 			table.insert(derivations, derivation)
 			derivationsById[derivation.artifactId] = derivation
@@ -111,7 +83,9 @@ local function create(draft: Types.ReceiptDraft): Types.Receipt
 		local delivered, complete = false, true
 		for _, artifact in artifacts do
 			if artifact.semanticId ~= nil and artifact.semanticId ~= "" then
-				local passed = deliverable(artifact, reviews, brief.provenance, derivationsById)
+				local derivation = derivationsById[artifact.id]
+				local faults = Provenance.requirementFaults(derivation, brief.provenance, derivationsById, artifact.id)
+				local passed = Review.approval(reviews, artifact) ~= nil and #faults == 0
 				delivered = delivered or passed
 				complete = complete and passed
 			end

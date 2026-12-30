@@ -4,7 +4,6 @@ local Wire = require "./wire"
 local text = Wire.text
 
 export type Files = { read: (path: string) -> string, exists: (path: string) -> boolean }
-
 export type Reference = {
 	committed_source_path: string?,
 	source_sha256: string?,
@@ -24,7 +23,6 @@ export type Reference = {
 	disposition: string?,
 	[string]: unknown,
 }
-
 export type Model = {
 	reference_sha256: string?,
 	reference_image_asset_id: number?,
@@ -34,7 +32,6 @@ export type Model = {
 	durable_model_asset_id: number?,
 	[string]: unknown,
 }
-
 export type Fields = {
 	sourcePath: string?,
 	sourceDigest: string?,
@@ -52,7 +49,6 @@ export type Fields = {
 	modelUuid: string?,
 	modelAssetId: string?,
 }
-
 export type Config = {
 	referenceSection: string,
 	modelSection: string,
@@ -63,7 +59,6 @@ export type Config = {
 	receiptFields: { string }?,
 	fields: Fields?,
 }
-
 export type Input = {
 	config: Config,
 	files: Files,

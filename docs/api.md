@@ -12,7 +12,7 @@ local Studio = require "@generate/src/studio"
 local Roblox = require "@generate/src/roblox"
 ```
 
-Any module exported by a root is also supported at its own file path (e.g. `@generate/src/roblox/permission-journal`). `src/roblox/delivery.luau` has zero requires and loads in Studio. Other files under `src` are internal.
+Any module exported by a root is also supported at its own file path (e.g. `@generate/src/roblox/permission-journal`). `src/roblox/delivery` is a self-contained Rojo folder module: Lute loads it with `require("./delivery")`, and Studio loads it when a Rojo project mounts the folder as an instance named `delivery`. Its files require only each other. Other files under `src` are internal.
 
 All record constructors are pure; effects live in injected hosts and transports. Briefs normalize review and provenance contracts before fingerprinting. Plans bind an unchanged brief and order stages. Review packets bind one candidate revision, digests, views, capture environment, and rubric; scores cannot override rejection. Receipts preserve schema-v2 records and fingerprints; manifests require accepted receipts and exact approved bindings. Roblox delivery requires an explicit creator, private destination, exact review, and granted authority, keeping one attempt and readback per mutation.
 

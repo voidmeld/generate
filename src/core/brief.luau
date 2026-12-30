@@ -6,42 +6,15 @@ local Secret = require "./secret"
 local Types = require "./types"
 local Validation = require "./validation"
 local nonempty = Validation.fields("brief").nonempty
-
 local SCHEMA_VERSION = 1
 
-local KINDS: { [string]: boolean } = {
-	image = true,
-	video = true,
-	texture = true,
-	material = true,
-	["rigid-mesh"] = true,
-	["modular-mesh"] = true,
-	["skinned-mesh"] = true,
-	animation = true,
-	audio = true,
-	voice = true,
-	music = true,
-	["sound-effect"] = true,
-	text = true,
-	dialogue = true,
-	quest = true,
-	localization = true,
-	["structured-content"] = true,
-	font = true,
-	dataset = true,
-	other = true,
-}
+local KINDS = Validation.words(
+	"image video texture material rigid-mesh modular-mesh skinned-mesh animation audio voice music sound-effect"
+		.. " text dialogue quest localization structured-content font dataset other"
+)
 
-local RIGHTS_FACTS: { [string]: boolean } = { source = true, license = true, owner = true, consent = true }
-
-local REVIEW_FIELDS: { [string]: boolean } = {
-	rubric = true,
-	rubricFingerprint = true,
-	rubricVersion = true,
-	views = true,
-	blindness = true,
-	independence = true,
-}
+local RIGHTS_FACTS = Validation.words "source license owner consent"
+local REVIEW_FIELDS = Validation.words "rubric rubricFingerprint rubricVersion views blindness independence"
 
 local function create(draft: Types.BriefDraft): Types.Brief
 	if type(draft) ~= "table" then error("Generate.brief expects a table", 2) end

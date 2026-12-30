@@ -1,4 +1,6 @@
 --!strict
+local Validation = require "../core/validation"
+
 export type Response = { ok: boolean, status: number, body: string }
 export type AuthorizedRequest = {
 	method: "GET" | "POST" | "PATCH",
@@ -10,7 +12,7 @@ export type SendAuthorized = (request: AuthorizedRequest) -> Response
 export type Decode = (body: string) -> unknown
 export type Encode = (value: unknown) -> string
 
-local Wire = { MAX_SAFE_ID = 9007199254740992 }
+local Wire = { MAX_SAFE_ID = 9007199254740992, object = Validation.object, wordSet = Validation.words }
 function Wire.text(v: unknown): string? return if type(v) == "string" and v ~= "" then v else nil end
 function Wire.unwrap(v: unknown): unknown return if type(v) == "userdata" then nil else v end
 function Wire.positiveInt(v: unknown, max: number?): number?
@@ -52,14 +54,6 @@ function Wire.sameIds(left: unknown, right: { string }): boolean
 		count += 1
 	end
 	return count == #right
-end
-function Wire.object(v: unknown): { [string]: unknown }?
-	if type(v) ~= "table" then return nil end
-	local out: { [string]: unknown } = {}
-	for k, item in v do
-		if type(k) == "string" then out[k] = item end
-	end
-	return out
 end
 function Wire.strings(v: unknown): { string }?
 	if type(v) ~= "table" then return nil end
@@ -107,12 +101,5 @@ function Wire.hasFunctions(v: unknown, names: { string }): boolean
 		if type(Wire.field(v, name)) ~= "function" then return false end
 	end
 	return true
-end
-function Wire.wordSet(words: string): { [string]: boolean }
-	local out: { [string]: boolean } = {}
-	for word in words:gmatch "%S+" do
-		out[word] = true
-	end
-	return out
 end
 return Wire

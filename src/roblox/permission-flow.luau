@@ -18,11 +18,10 @@ local CONTRACT = "generate.roblox.permission-flow.v1"
 local COMPLETED = "COMPLETE"
 local UNATTEMPTED = "chunk unattempted"
 local MAX_ATTEMPTS = 20
-
 local field, strings, whole = Wire.field, Wire.strings, Wire.positiveInt
 local KEEP = "keep the asset set, chunk size and confirmed answers unchanged"
-
-local function run(config: Config, assetIds: { string }): Result
+local Flow = { plan = plan, CONTRACT = CONTRACT, COMPLETED = COMPLETED, grantSet = grantSet }
+function Flow.run(config: Config, assetIds: { string }): Result
 	local contract = if type(config) == "table" and config.contract then config.contract else CONTRACT
 	local result: Result = {
 		status = "refused",
@@ -467,21 +466,14 @@ local function run(config: Config, assetIds: { string }): Result
 	return prove()
 end
 
-local function runChannels(channels: { [string]: Channel }): { [string]: Result }
+function Flow.runChannels(channels: { [string]: Channel }): { [string]: Result }
 	local results: { [string]: Result } = {}
 	for _, item in plan(channels) do
-		local result = run(channels[item.name].config, item.assetIds)
+		local result = Flow.run(channels[item.name].config, item.assetIds)
 		results[item.name] = result
 		if result.status ~= "complete" then break end
 	end
 	return results
 end
 
-return table.freeze {
-	plan = plan,
-	runChannels = runChannels,
-	CONTRACT = CONTRACT,
-	COMPLETED = COMPLETED,
-	grantSet = grantSet,
-	run = run,
-}
+return table.freeze(Flow)

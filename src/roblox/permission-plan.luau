@@ -9,7 +9,6 @@ local Store = require "./permission-store"
 local Wire = require "./wire"
 
 export type Status = "complete" | "unproven" | "hold" | "refused"
-
 export type Config = {
 	universeId: Holds.Universe,
 	groupId: string,
@@ -31,9 +30,7 @@ export type Config = {
 	baseUrl: string?,
 	allowedVisibilities: { string }?,
 }
-
 export type Resolution = { attempt: number, index: number, path: string, sha256: string, grantedAssetIds: { string } }
-
 export type Result = {
 	status: Status,
 	reason: string,
@@ -66,12 +63,7 @@ local function invalid(config: Config): string?
 		if type(field(config, name)) ~= "function" then return name .. " is required" end
 	end
 	local store, scope = config.store, config.scope
-	if
-		type(store) ~= "table"
-		or type(store.list) ~= "function"
-		or type(store.read) ~= "function"
-		or type(store.create) ~= "function"
-	then
+	if not Wire.hasFunctions(store, { "list", "read", "create" }) then
 		return "a journal store with list, read and create is required"
 	end
 	if

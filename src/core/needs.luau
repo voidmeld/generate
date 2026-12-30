@@ -3,7 +3,6 @@
 local Types = require "./types"
 
 export type Need = { id: string, kind: string, field: string?, node: string?, size: { number }? }
-
 export type Style = {
 	version: string,
 	role: string,
@@ -12,9 +11,7 @@ export type Style = {
 	review: Types.ReviewStyle,
 	kinds: { [string]: Types.AssetKind },
 }
-
 type Held = { kind: Types.AssetKind, size: { number }?, usedBy: { string } }
-
 export type Coverage = { missing: { string }, unused: { string } }
 export type Result = { ok: true, briefs: { Types.BriefDraft } } | { ok: false, reason: string }
 

@@ -7,18 +7,8 @@ local Secret = require "../core/secret"
 local Types = require "../core/types"
 
 export type Input = { role: string, bytes: string }
-
-export type Request = {
-	provider: string,
-	model: string,
-	prompt: string,
-	width: number,
-	height: number,
-	seed: string?,
-	inputs: { Input }?,
-	parameters: { [string]: string }?,
-}
-
+type Subject = { provider: string, model: string, prompt: string, width: number, height: number, seed: string? }
+export type Request = Subject & { inputs: { Input }?, parameters: { [string]: string }? }
 export type Reply = {
 	bytes: string,
 	mediaType: string,
@@ -27,7 +17,6 @@ export type Reply = {
 	seed: string?,
 	costMicros: number?,
 }
-
 export type Config = {
 	generate: (request: Request) -> Reply,
 	digest: Codec.Digest,
@@ -35,7 +24,6 @@ export type Config = {
 	tool: string,
 	toolVersion: string,
 }
-
 export type Job = {
 	artifactId: string,
 	locator: string,
@@ -45,20 +33,8 @@ export type Job = {
 	rights: Types.RightsFactsDraft?,
 	attempt: number?,
 }
-
 export type InputRecord = { role: string, sha256: string, byteCount: number }
-
-export type Parameters = {
-	provider: string,
-	model: string,
-	prompt: string,
-	width: number,
-	height: number,
-	seed: string?,
-	inputs: { InputRecord },
-	parameters: { [string]: string },
-}
-
+export type Parameters = Subject & { inputs: { InputRecord }, parameters: { [string]: string } }
 export type Success = {
 	ok: true,
 	bytes: string,
@@ -67,11 +43,8 @@ export type Success = {
 	artifact: Generate.Artifact,
 	derivation: Generate.Derivation,
 }
-
 type Stage = "request" | "provider" | "reply" | "measure" | "record"
-
 export type Failure = { ok: false, stage: Stage, reason: string, bytes: string? }
-
 export type Result = Success | Failure
 
 local MEDIA_TYPE = Measure.MEDIA_TYPE

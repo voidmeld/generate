@@ -6,32 +6,18 @@ local Wire = require "./wire"
 local field = Wire.field
 
 export type Creator = { type: "group" | "user", id: string }
-
 export type Visibility = "private" | "restricted"
-
-export type DestinationDraft = {
+type Declared = {
 	creator: Creator,
 	assetType: string,
 	displayName: string?,
 	description: string?,
-	visibility: Visibility?,
 	credentialName: string,
 	assetId: string?,
 	grantUniverses: { number }?,
-	verifyDependencies: boolean?,
 }
-
-export type DestinationFields = {
-	creator: Creator,
-	assetType: string,
-	displayName: string?,
-	description: string?,
-	visibility: Visibility,
-	credentialName: string,
-	assetId: string?,
-	grantUniverses: { number }?,
-	verifyDependencies: boolean,
-}
+export type DestinationDraft = Declared & { visibility: Visibility?, verifyDependencies: boolean? }
+export type DestinationFields = Declared & { visibility: Visibility, verifyDependencies: boolean }
 
 local ADAPTER = "roblox"
 

@@ -3,10 +3,12 @@
 Generate follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
-## Unreleased
+## 0.23.0
 
+- **Migration for Studio mounts:** `src/roblox/delivery.luau` is now the Rojo folder module `src/roblox/delivery/`. Mount the folder `src/roblox/delivery`, not the old file, and name the mounted instance `delivery`, because its `init.luau` requires `./delivery/<module>`. The folder requires nothing outside itself. Lute callers keep `require("./delivery")` with the same functions and types.
 - Added `Image.png.encodeImage(image)` and the optional `encodeImage` field of `Image.Codec`, which encode an RGBA image without sampling each pixel. The PNG bytes are the same, and codecs without the field keep working.
-- PNG checksums, decoding, encoding and image resizing are faster. Existing callers need no changes.
+- PNG checksums, decoding, encoding, image resizing and the `tileability`, `layout` and `highFrequencyScreen` metrics are faster. Outputs are byte-identical and existing callers need no changes.
+- Split every oversized file and removed all bloat ratchets; no tree ceiling is higher than in 0.22.0.
 
 ## 0.22.0
 

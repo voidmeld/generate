@@ -10,7 +10,6 @@ export type Request = {
 	universeId: number,
 	requestedAssetIds: { string },
 }
-
 export type Result = {
 	granted: boolean,
 	status: number,
@@ -23,7 +22,7 @@ local ENDPOINT = "https://apis.roblox.com/asset-permissions-api/v1/assets/permis
 local BODY_LIMIT = 2000
 local MAX_ASSETS_PER_REQUEST = 50
 local HEADER_NAMES: { string } = { "Accept", "Content-Type", "x-api-key" }
-
+local PermissionRequest = { ENDPOINT = ENDPOINT, MAX_ASSETS_PER_REQUEST = MAX_ASSETS_PER_REQUEST }
 local function boundedBody(value: string): string
 	local sanitized = string.gsub(value, "[%c]", " ")
 	return if #sanitized <= BODY_LIMIT then sanitized else string.sub(sanitized, 1, BODY_LIMIT) .. "[truncated]"
@@ -50,7 +49,7 @@ local function orderedAssetIds(assetIds: unknown, level: number): { string }
 	return ordered
 end
 
-local function chunks(assetIds: unknown, size: number): { { string } }
+function PermissionRequest.chunks(assetIds: unknown, size: number): { { string } }
 	if type(size) ~= "number" or size < 1 or size ~= math.floor(size) or size > MAX_ASSETS_PER_REQUEST then
 		error("Generate universe-use grant chunks require a size within one request's asset bound", 2)
 	end
@@ -63,7 +62,7 @@ local function chunks(assetIds: unknown, size: number): { { string } }
 	return output
 end
 
-local function prepare(encode: Wire.Encode, universeId: number, assetIds: { string }): Request
+function PermissionRequest.prepare(encode: Wire.Encode, universeId: number, assetIds: { string }): Request
 	if Wire.positiveInt(universeId) == nil then
 		error("Generate universe-use grant requires a positive integral universe id", 2)
 	end
@@ -105,7 +104,7 @@ local function confirmedAssetIds(value: unknown): { string }?
 	return observed
 end
 
-local function attempt(send: Wire.SendAuthorized, decode: Wire.Decode, prepared: Request): Result
+function PermissionRequest.attempt(send: Wire.SendAuthorized, decode: Wire.Decode, prepared: Request): Result
 	local request: Wire.AuthorizedRequest = {
 		method = "PATCH",
 		url = prepared.endpoint,
@@ -153,10 +152,4 @@ local function attempt(send: Wire.SendAuthorized, decode: Wire.Decode, prepared:
 	return answer("", observed)
 end
 
-return {
-	ENDPOINT = ENDPOINT,
-	MAX_ASSETS_PER_REQUEST = MAX_ASSETS_PER_REQUEST,
-	chunks = chunks,
-	prepare = prepare,
-	attempt = attempt,
-}
+return PermissionRequest

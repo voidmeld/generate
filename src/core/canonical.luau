@@ -20,13 +20,11 @@ local function copy<T>(value: T): T
 		visiting[current] = nil
 		return result
 	end
-	local source: unknown = value
+	local source = clone(value)
 	if type(source) ~= "table" then return value end
-	if getmetatable(source) ~= nil then error("Generate canonical copies require plain tables", 3) end
 	local result = table.clone(value)
-	visiting[source] = true
 	for key, nested in source do
-		rawset(result, key, clone(nested))
+		rawset(result, key, nested)
 	end
 	return result
 end

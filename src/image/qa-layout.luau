@@ -32,8 +32,7 @@ export type Thresholds = {
 	warnLightingGradient: number,
 	warnLumaSpread: number,
 }
-
-type Axis = { lines: number, span: number, lineStep: number, step: number }
+export type Axis = { lines: number, span: number, lineStep: number, step: number }
 
 local function axesOf(image: Codec.Image): (Axis, Axis)
 	local width, height = image.width, image.height

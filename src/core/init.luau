@@ -71,7 +71,6 @@ export type Stage = Types.Stage
 export type StageDraft = Types.StageDraft
 export type StageOutcome = Types.StageOutcome
 export type StageRecord = Types.StageRecord
-
 export type Need = Needs.Need
 export type NeedStyle = Needs.Style
 export type NeedCoverage = Needs.Coverage

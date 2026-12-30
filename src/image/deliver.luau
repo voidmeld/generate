@@ -6,11 +6,8 @@ local Qa = require "./qa-metrics"
 local LANCZOS_WINDOW = 3
 
 export type Config = { codec: Codec.Codec, digest: Codec.Digest }
-
 export type Facts = { width: number, height: number, hfScreenPatternPeakRatio: number }
-
 export type Parameters = { filterWidth: string, filterHeight: string, declaredWidth: number, declaredHeight: number }
-
 export type Success = {
 	ok: true,
 	bytes: string,
@@ -20,7 +17,6 @@ export type Success = {
 	sha256: { pre: string, post: string },
 	parameters: Parameters,
 }
-
 export type Result = Success | { ok: false, reason: string }
 
 local function sinc(x: number): number
@@ -94,71 +90,14 @@ local function filterRow(source: buffer, rowBase: number, across: Weights, out: 
 	end
 end
 
-local function storeRow(
-	pixels: buffer,
-	base: number,
-	filtered: { number },
-	span: number,
-	rows: { number },
-	factors: { number },
-	first: number,
-	stop: number,
-	sums: { number }
-)
-	local row1, weight1 = rows[first], factors[first]
-	if first == stop then
-		for at = 1, span do
-			buffer.writeu8(pixels, base + at, math.clamp(filtered[row1 + at] * weight1 + 0.5, 0, 255))
-		end
-		return
-	end
-	local row2, weight2 = rows[first + 1], factors[first + 1]
-	if stop == first + 1 then
-		for at = 1, span do
-			local value = filtered[row1 + at] * weight1 + filtered[row2 + at] * weight2
-			buffer.writeu8(pixels, base + at, math.clamp(value + 0.5, 0, 255))
-		end
-		return
-	end
-	for at = 1, span do
-		sums[at] = filtered[row1 + at] * weight1 + filtered[row2 + at] * weight2
-	end
-	local slot = first + 2
-	while slot + 1 < stop do
-		row1, weight1, row2, weight2 = rows[slot], factors[slot], rows[slot + 1], factors[slot + 1]
-		for at = 1, span do
-			sums[at] = sums[at] + filtered[row1 + at] * weight1 + filtered[row2 + at] * weight2
-		end
-		slot += 2
-	end
-	row1, weight1 = rows[slot], factors[slot]
-	if slot == stop then
-		for at = 1, span do
-			buffer.writeu8(pixels, base + at, math.clamp(sums[at] + filtered[row1 + at] * weight1 + 0.5, 0, 255))
-		end
-		return
-	end
-	row2, weight2 = rows[stop], factors[stop]
-	for at = 1, span do
-		local value = sums[at] + filtered[row1 + at] * weight1 + filtered[row2 + at] * weight2
-		buffer.writeu8(pixels, base + at, math.clamp(value + 0.5, 0, 255))
-	end
-end
-
 local EVEN_BYTES = 0x00FF00FF
 
 local function powerOfTwo(value: number): boolean
 	return value >= 1 and value % 1 == 0 and bit32.countrz(value) + bit32.countlz(value) == 31
 end
 
-local function averageBlocks(
-	image: Codec.Image,
-	pixels: buffer,
-	width: number,
-	height: number,
-	columns: number,
-	lines: number
-)
+local function averageBlocks(image: Codec.Image, resized: Codec.Image, columns: number, lines: number)
+	local width, height, pixels = resized.width, resized.height, resized.pixels
 	local source, stride = image.pixels, image.width * 4
 	if columns * lines == 1 then
 		buffer.copy(pixels, 0, source, 0, height * stride)
@@ -191,13 +130,13 @@ end
 local function resize(image: Codec.Image, dstWidth: number, dstHeight: number): (Codec.Image, string, string)
 	local srcWidth, srcHeight = image.width, image.height
 	local across, down = axisWeights(srcWidth, dstWidth), axisWeights(srcHeight, dstHeight)
-	local rowStarts, rows, rowFactors = down.starts, down.indices, down.factors
+	local rowStarts, rows, factors = down.starts, down.indices, down.factors
 	local span = dstWidth * 4
 	local pixels = buffer.create(span * dstHeight)
 	local resized = { width = dstWidth, height = dstHeight, channels = 4, pixels = pixels }
 	local columns, lines = srcWidth / dstWidth, srcHeight / dstHeight
 	if powerOfTwo(columns) and powerOfTwo(lines) and columns * lines <= 256 then
-		averageBlocks(image, pixels, dstWidth, dstHeight, columns, lines)
+		averageBlocks(image, resized, columns, lines)
 		return resized, across.filter, down.filter
 	end
 	local capacity = 1
@@ -206,7 +145,7 @@ local function resize(image: Codec.Image, dstWidth: number, dstHeight: number): 
 	end
 	local filtered = table.create(span * capacity, 0)
 	local loaded = table.create(capacity, -1)
-	local sums = table.create(span, 0)
+	local sums, zeros = table.create(span, 0), table.create(span, 0)
 	for outY = 0, dstHeight - 1 do
 		local first, stop = rowStarts[outY + 1], rowStarts[outY + 2] - 1
 		for slot = first, stop do
@@ -218,7 +157,25 @@ local function resize(image: Codec.Image, dstWidth: number, dstHeight: number): 
 			end
 			rows[slot] = line * span
 		end
-		storeRow(pixels, outY * span - 1, filtered, span, rows, rowFactors, first, stop, sums)
+		local base, last, carried = outY * span - 1, first + (stop - first) // 2 * 2, zeros
+		for slot = first, last - 2, 2 do
+			local row1, weight1, row2, weight2 = rows[slot], factors[slot], rows[slot + 1], factors[slot + 1]
+			for at = 1, span do
+				sums[at] = carried[at] + filtered[row1 + at] * weight1 + filtered[row2 + at] * weight2
+			end
+			carried = sums
+		end
+		local row1, weight1, row2, weight2 = rows[last], factors[last], rows[stop], factors[stop]
+		if last == stop then
+			for at = 1, span do
+				buffer.writeu8(pixels, base + at, math.clamp(carried[at] + filtered[row1 + at] * weight1 + 0.5, 0, 255))
+			end
+		else
+			for at = 1, span do
+				local value = carried[at] + filtered[row1 + at] * weight1 + filtered[row2 + at] * weight2
+				buffer.writeu8(pixels, base + at, math.clamp(value + 0.5, 0, 255))
+			end
+		end
 	end
 	return resized, across.filter, down.filter
 end

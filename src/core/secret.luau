@@ -1,20 +1,9 @@
 --!strict
 
-local SENSITIVE: { [string]: boolean } = {
-	apikey = true,
-	accesstoken = true,
-	authtoken = true,
-	authorization = true,
-	clientsecret = true,
-	cookie = true,
-	credential = true,
-	credentials = true,
-	password = true,
-	privatekey = true,
-	refreshtoken = true,
-	secret = true,
-	token = true,
-}
+local SENSITIVE = require("./validation").words(
+	"apikey accesstoken authtoken authorization clientsecret cookie credential credentials password privatekey"
+		.. " refreshtoken secret token"
+)
 
 local function normalized(key: string): string return string.lower((string.gsub(key, "[^%w]", ""))) end
 

@@ -13,8 +13,8 @@ local Layout = require "./qa-layout"
 export type Thresholds = Layout.Thresholds
 local axesOf = Layout.axesOf
 export type HueBand = { fromDegrees: number, toDegrees: number, maxFraction: number }
-
-type Axis = { lines: number, span: number, lineStep: number, step: number }
+type Axis = Layout.Axis
+local Metrics = { opacityCensus = Layout.opacityCensus, layout = Layout.layout, register = Layout.register }
 local function ratio(value: number, reference: number): number return value / math.max(reference, 0.0001) end
 
 local function lumaAt(pixels: buffer, base: number): number
@@ -44,7 +44,7 @@ local function lineDelta(grid: buffer, sum: number, first: number, count: number
 	return sum
 end
 
-local function tileability(image: Codec.Image): { [string]: number }
+function Metrics.tileability(image: Codec.Image): { [string]: number }
 	local width, height, channels, pixels = image.width, image.height, image.channels, image.pixels
 	local prior = table.create(width, 0)
 	local interiorX, interiorY, seamX, seamY = 0, 0, 0, 0
@@ -112,7 +112,7 @@ local function rgbToHueSaturation(r: number, g: number, b: number): (number, num
 	return hue, delta / math.max(high, 0.0001)
 end
 
-local function brightMaxima(image: Codec.Image, limits: Thresholds): { [string]: number }
+function Metrics.brightMaxima(image: Codec.Image, limits: Thresholds): { [string]: number }
 	local width, height = image.width, image.height
 	local grid = lumaGrid(image)
 	local threshold = limits.brightMaximaLuma
@@ -146,7 +146,7 @@ local function inHueBand(hue: number, band: HueBand): boolean
 	return if band.fromDegrees <= band.toDegrees then above and below else above or below
 end
 
-local function chroma(image: Codec.Image, limits: Thresholds, band: HueBand?): { [string]: number }
+function Metrics.chroma(image: Codec.Image, limits: Thresholds, band: HueBand?): { [string]: number }
 	local width, height, channels = image.width, image.height, image.channels
 	local pixels, transparentAlpha = image.pixels, limits.transparentAlpha
 	local inside, counted, hueX, hueY, saturation = 0, 0, 0, 0, 0
@@ -179,7 +179,7 @@ local function chroma(image: Codec.Image, limits: Thresholds, band: HueBand?): {
 	return facts
 end
 
-local function edgeBlur(image: Codec.Image): { [string]: number }
+function Metrics.edgeBlur(image: Codec.Image): { [string]: number }
 	local width, height = image.width, image.height
 	local band = math.min(EDGE_BAND, math.max(1, math.min(width, height) // 4))
 	local outerSum, outerCount, interiorSum, interiorCount = 0, 0, 0, 0
@@ -220,7 +220,7 @@ local function edgeBlur(image: Codec.Image): { [string]: number }
 	}
 end
 
-local function edgeCopies(image: Codec.Image): { [string]: number }
+function Metrics.edgeCopies(image: Codec.Image): { [string]: number }
 	local channels, pixels = image.channels, image.pixels
 	local band = math.min(EDGE_MATCH_BAND, math.max(1, math.min(image.width, image.height) // 2))
 	local function repeats(axis: Axis, mirrored: boolean): number
@@ -246,7 +246,7 @@ local function edgeCopies(image: Codec.Image): { [string]: number }
 	}
 end
 
-local function edgeMirror(image: Codec.Image): { [string]: number }
+function Metrics.edgeMirror(image: Codec.Image): { [string]: number }
 	local channels, pixels = image.channels, image.pixels
 	local band = math.min(EDGE_MIRROR_BAND, math.max(1, math.min(image.width, image.height) // 2))
 	local function correlation(axis: Axis, mirrored: boolean): number
@@ -281,7 +281,7 @@ local function edgeMirror(image: Codec.Image): { [string]: number }
 	}
 end
 
-local function highFrequencyScreen(image: Codec.Image): { [string]: number }
+function Metrics.highFrequencyScreen(image: Codec.Image): { [string]: number }
 	local channels, pixels = image.channels, image.pixels
 	local powers: { number } = {}
 	local peak = 0
@@ -334,7 +334,7 @@ end
 
 type Seams = { peak: number, peakAt: number, median: number, fractional: number, fractionalAt: number }
 
-local function interiorSeams(image: Codec.Image): { [string]: number }
+function Metrics.interiorSeams(image: Codec.Image): { [string]: number }
 	local grid = lumaGrid(image)
 	local function seams(axis: Axis): Seams
 		local lines, span = axis.lines, axis.span
@@ -376,16 +376,4 @@ local function interiorSeams(image: Codec.Image): { [string]: number }
 	}
 end
 
-return {
-	tileability = tileability,
-	interiorSeams = interiorSeams,
-	opacityCensus = Layout.opacityCensus,
-	layout = Layout.layout,
-	register = Layout.register,
-	brightMaxima = brightMaxima,
-	chroma = chroma,
-	edgeBlur = edgeBlur,
-	edgeCopies = edgeCopies,
-	edgeMirror = edgeMirror,
-	highFrequencyScreen = highFrequencyScreen,
-}
+return Metrics

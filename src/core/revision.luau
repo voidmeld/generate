@@ -6,11 +6,9 @@ local Validation = require "./validation"
 local fields = Validation.fields "revision"
 local nonempty, omittable, positiveInteger = fields.nonempty, fields.omittable, fields.positiveInteger
 local isSha256 = Validation.isSha256
-
 local SCHEMA_VERSION = 1
 
 export type RevisionOutcome = "open" | "approved" | "rejected" | "unresolved" | "stale"
-
 export type RevisionEntryDraft = {
 	revision: number,
 	producer: string,
@@ -18,9 +16,7 @@ export type RevisionEntryDraft = {
 	packetId: string?,
 	candidateFingerprint: string?,
 }
-
 export type RevisionEntry = RevisionEntryDraft
-
 export type RevisionLedger = {
 	schemaVersion: number,
 	candidateId: string,
@@ -30,11 +26,9 @@ export type RevisionLedger = {
 	nextRevision: number?,
 	fingerprint: string,
 }
-
 export type RollDraft = { producer: string, artifacts: { Types.ArtifactRef }, supersede: boolean? }
 
-local OUTCOMES: { [string]: boolean } =
-	{ open = true, approved = true, rejected = true, unresolved = true, stale = true }
+local OUTCOMES = Validation.words "open approved rejected unresolved stale"
 
 local REVIEW_OUTCOMES: { [string]: RevisionOutcome } = {
 	approved = "approved",
@@ -66,12 +60,8 @@ end
 local function entry(draft: RevisionEntryDraft, ordinal: number): RevisionEntry
 	if type(draft) ~= "table" then error(("Generate revision entry %d must be a table"):format(ordinal), 3) end
 	if not OUTCOMES[draft.outcome] then
-		error(
-			("Generate revision entry %d outcome must be open, approved, rejected, unresolved, or stale"):format(
-				ordinal
-			),
-			3
-		)
+		local message = "Generate revision entry %d outcome must be open, approved, rejected, unresolved, or stale"
+		error(message:format(ordinal), 3)
 	end
 	return {
 		revision = positiveInteger(draft.revision, ("entry %d revision"):format(ordinal), 4),
@@ -96,14 +86,9 @@ local function ledger(candidateId: string, drafts: { RevisionEntryDraft }): Revi
 	for index, draft in drafts do
 		local value = entry(draft, index)
 		if value.revision ~= expected then
-			error(
-				("Generate revision ledger expects revision %d at position %d, not %d; revisions start at 1 and rise by one"):format(
-					expected,
-					index,
-					value.revision
-				),
-				2
-			)
+			local message = "Generate revision ledger expects revision %d at position %d, not %d; "
+				.. "revisions start at 1 and rise by one"
+			error(message:format(expected, index, value.revision), 2)
 		end
 		expected += 1
 		table.insert(entries, value)
@@ -111,12 +96,9 @@ local function ledger(candidateId: string, drafts: { RevisionEntryDraft }): Revi
 	if #entries == 0 then error("Generate revision ledger must carry at least the first revision", 2) end
 	for index = 1, #entries - 1 do
 		if entries[index].outcome == "open" then
-			error(
-				("Generate revision ledger leaves revision %d open behind a later revision; only the head may be open"):format(
-					entries[index].revision
-				),
-				2
-			)
+			local message = "Generate revision ledger leaves revision %d open behind a later revision; "
+				.. "only the head may be open"
+			error(message:format(entries[index].revision), 2)
 		end
 	end
 	local head = entries[#entries]
@@ -139,22 +121,14 @@ local function roll(current: RevisionLedger, draft: RollDraft): Types.CandidateR
 	end
 	local revision = current.nextRevision
 	if revision == nil then
-		error(
-			("Generate revision ledger %s leaves revision %d open; a candidate rolls only after its review resolves"):format(
-				current.candidateId,
-				current.head.revision
-			),
-			2
-		)
+		local message = "Generate revision ledger %s leaves revision %d open; "
+			.. "a candidate rolls only after its review resolves"
+		error(message:format(current.candidateId, current.head.revision), 2)
 	end
 	if current.settled and draft.supersede ~= true then
-		error(
-			("Generate revision ledger %s settled at approved revision %d; rolling past an approval must declare supersede"):format(
-				current.candidateId,
-				current.head.revision
-			),
-			2
-		)
+		local message = "Generate revision ledger %s settled at approved revision %d; "
+			.. "rolling past an approval must declare supersede"
+		error(message:format(current.candidateId, current.head.revision), 2)
 	end
 	local artifacts: { Types.ArtifactRef } = {}
 	local seen: { [string]: boolean } = {}
@@ -163,18 +137,12 @@ local function roll(current: RevisionLedger, draft: RollDraft): Types.CandidateR
 			error(("Generate revision artifact %d must be an artifact reference"):format(index), 2)
 		end
 		local artifactId = nonempty(reference.id, ("artifact %d id"):format(index), 3)
-		if
-			reference.digestAlgorithm ~= "sha256"
-			or type(reference.digest) ~= "string"
-			or not isSha256(reference.digest)
-		then
+		local digest = reference.digest
+		if reference.digestAlgorithm ~= "sha256" or type(digest) ~= "string" or not isSha256(digest) then
 			error(("Generate revision artifact %d requires a lowercase SHA-256 digest"):format(index), 2)
 		end
 		Validation.once(seen, artifactId, "Generate revision artifacts repeat", 3)
-		table.insert(
-			artifacts,
-			{ id = artifactId, digest = reference.digest, digestAlgorithm = reference.digestAlgorithm }
-		)
+		table.insert(artifacts, { id = artifactId, digest = digest, digestAlgorithm = reference.digestAlgorithm })
 	end
 	if #artifacts == 0 then error("Generate revision roll must bind at least one candidate artifact digest", 2) end
 	return {

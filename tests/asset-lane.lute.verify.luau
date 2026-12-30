@@ -39,17 +39,11 @@ describe("Roblox.assetReadback", function()
 	local function ownedBy(groupId: string): Fields return { creator = { groupId = groupId } } end
 
 	local function model(assetId: string, change: Fields?): Fields
-		local record: Fields = {
-			assetId = assetId,
-			assetType = "Model",
-			state = "Active",
-			moderationResult = { moderationState = "Approved" },
-			creationContext = ownedBy "4242",
-		}
+		local declared: Fields = { assetType = "Model", creationContext = ownedBy "4242" }
 		for key, value in change or {} do
-			record[key] = value
+			declared[key] = value
 		end
-		return record
+		return Cloud.assetRecord(assetId, declared)
 	end
 
 	local CREATOR = { CreatorType = "Group", CreatorTargetId = 4242 }

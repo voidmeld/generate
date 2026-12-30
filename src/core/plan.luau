@@ -6,8 +6,8 @@ local Secret = require "./secret"
 local Types = require "./types"
 local Validation = require "./validation"
 local nonempty = Validation.fields("plan").nonempty
-
 local SCHEMA_VERSION = 1
+local INVALID = " requires non-empty strings"
 
 local function compile(brief: Types.Brief, drafts: { Types.StageDraft }): Types.Plan
 	if #drafts == 0 then error("Generate plan requires at least one stage", 2) end
@@ -16,12 +16,8 @@ local function compile(brief: Types.Brief, drafts: { Types.StageDraft }): Types.
 	for _, draft in drafts do
 		nonempty(draft.id, "stage id")
 		if seen[draft.id] then error(("Generate plan stage id %q is duplicated"):format(draft.id), 2) end
-		local dependencies = Validation.distinct(
-			if draft.dependsOn == nil then {} else draft.dependsOn,
-			("Generate plan stage %s dependencies"):format(draft.id),
-			" requires non-empty strings",
-			3
-		)
+		local label = ("Generate plan stage %s dependencies"):format(draft.id)
+		local dependencies = Validation.distinct(draft.dependsOn or {}, label, INVALID, 3)
 		for _, dependency in dependencies do
 			if not seen[dependency] then
 				error(("Generate plan stage %q depends on unknown or later stage %q"):format(draft.id, dependency), 2)
@@ -42,13 +38,7 @@ local function compile(brief: Types.Brief, drafts: { Types.StageDraft }): Types.
 		end
 		local parameters = draft.parameters or {}
 		Secret.validate(parameters, ("Generate plan stage %s parameters"):format(draft.id))
-		local requirements = Validation.distinct(
-			if draft.requires == nil then {} else draft.requires,
-			"Generate stage requirements",
-			" requires non-empty strings",
-			3
-		)
-
+		local requirements = Validation.distinct(draft.requires or {}, "Generate stage requirements", INVALID, 3)
 		table.sort(requirements)
 		seen[draft.id] = true
 		local stage: Types.Stage = {

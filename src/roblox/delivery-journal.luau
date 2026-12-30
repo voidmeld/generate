@@ -63,24 +63,10 @@ local function restore(value: unknown): (Delivery.Record?, string)
 	if startedAt ~= nil and type(startedAt) ~= "number" then return nil, "startedAt" end
 	if byteCount ~= nil and type(byteCount) ~= "number" then return nil, "byteCount" end
 	if retries ~= nil and (type(retries) ~= "number" or not Wire.positiveInt(retries)) then return nil, "retries" end
-	local r: Delivery.Record = {
-		attempt = attempt,
-		source = t.source,
-		sha256 = t.sha256,
-		assetType = t.assetType,
-		displayName = t.displayName,
-		description = t.description,
-		privacy = t.privacy,
-		kind = t.kind,
-		operation = t.operation,
-		assetId = t.assetId,
-		version = t.version,
-		moderation = t.moderation,
-		reason = t.reason,
-		startedAt = startedAt,
-		byteCount = byteCount,
-		retries = retries,
-	}
+	local r: Delivery.Record = { attempt = attempt, startedAt = startedAt, byteCount = byteCount, retries = retries }
+	r.source, r.sha256, r.assetType, r.displayName = t.source, t.sha256, t.assetType, t.displayName
+	r.description, r.privacy, r.kind, r.operation = t.description, t.privacy, t.kind, t.operation
+	r.assetId, r.version, r.moderation, r.reason = t.assetId, t.version, t.moderation, t.reason
 	local verdict = unwrap(obj.verdict)
 	if verdict == "approved" or verdict == "hold" or verdict == "stop" then
 		r.verdict = verdict
@@ -115,18 +101,12 @@ local function restore(value: unknown): (Delivery.Record?, string)
 	if prov ~= nil then
 		local l, aid = Wire.textMap(prov), field(prov, "artifactId")
 		if l == nil or type(aid) ~= "string" then return nil, "provenance" end
-		r.provenance = {
-			artifactId = aid,
-			semanticId = l.semanticId,
-			sha256 = l.sha256,
-			receiptId = l.receiptId,
-			receiptFingerprint = l.receiptFingerprint,
-			manifestId = l.manifestId,
-			manifestFingerprint = l.manifestFingerprint,
-			reviewId = l.reviewId,
-			reviewFingerprint = l.reviewFingerprint,
-			derivationFingerprint = l.derivationFingerprint,
-		}
+		local p: Delivery.Provenance = { artifactId = aid, semanticId = l.semanticId, sha256 = l.sha256 }
+		p.receiptId, p.receiptFingerprint = l.receiptId, l.receiptFingerprint
+		p.manifestId, p.manifestFingerprint = l.manifestId, l.manifestFingerprint
+		p.reviewId, p.reviewFingerprint = l.reviewId, l.reviewFingerprint
+		p.derivationFingerprint = l.derivationFingerprint
+		r.provenance = p
 	end
 	local dups = unwrap(obj.duplicates)
 	if dups ~= nil then

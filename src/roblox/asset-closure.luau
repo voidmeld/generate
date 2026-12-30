@@ -26,22 +26,11 @@ export type CheckOptions = {
 	universeId: Holds.Universe?,
 	scan: ScanOptions?,
 }
-export type Report = {
-	contract: string,
-	assetIds: { string },
-	scan: Scan,
-	coverage: Needs.Coverage,
-	unverifiable: { string },
-	census: AssetReadback.Census?,
-	permissions: Holds.Report?,
-	open: { string },
-	closed: boolean,
-}
 
 local CONTRACT = "generate.roblox.asset-closure.v1"
+local Closure = { CONTRACT = CONTRACT, references = References.read }
 local function numericOrder(left: string, right: string): boolean
-	if #left ~= #right then return #left < #right end
-	return left < right
+	return if #left ~= #right then #left < #right else left < right
 end
 
 local function collector(ids: { string }): (id: string?) -> ()
@@ -53,7 +42,7 @@ local function collector(ids: { string }): (id: string?) -> ()
 	end
 end
 
-local function scan(files: { [string]: string }, options: ScanOptions?): Scan
+function Closure.scan(files: { [string]: string }, options: ScanOptions?): Scan
 	if type(files) ~= "table" then error("Generate asset closure requires a map of path to file bytes", 2) end
 	local paths: { string } = {}
 	for path in files do
@@ -139,6 +128,12 @@ export type Selection = {
 	coverage: Needs.Coverage,
 	unverifiable: { string },
 }
+export type Report = Selection & {
+	contract: string,
+	census: AssetReadback.Census?,
+	permissions: Holds.Report?,
+	closed: boolean,
+}
 
 local function resolve(scanned: Scan, resolved: { [string]: string }): Selection
 	local needs: { Needs.Need } = {}
@@ -169,7 +164,7 @@ local function resolve(scanned: Scan, resolved: { [string]: string }): Selection
 	return { scan = scanned, assetIds = ids, open = open, coverage = coverage, unverifiable = unverifiable }
 end
 
-local function scenario(files: { [string]: string }, options: Scenario): Selection
+function Closure.scenario(files: { [string]: string }, options: Scenario): Selection
 	local pending = table.clone(options.entries)
 	local selected: { [string]: string } = {}
 	local missing: { string } = {}
@@ -182,18 +177,16 @@ local function scenario(files: { [string]: string }, options: Scenario): Selecti
 			continue
 		end
 		selected[path] = files[path]
-		for _, dependency in options.dependencies[path] or {} do
-			table.insert(pending, dependency)
-		end
+		Wire.appendPrefixed(pending, "", options.dependencies[path] or {})
 	end
-	local scanned = scan(selected, options.scan)
+	local scanned = Closure.scan(selected, options.scan)
 	Wire.appendPrefixed(scanned.diagnostics, "missing scenario input: ", missing)
 	Wire.appendPrefixed(scanned.diagnostics, "unscanned scenario input: ", scanned.skipped)
 	table.sort(scanned.diagnostics)
 	return resolve(scanned, options.resolved or {})
 end
 
-local function check(options: CheckOptions, scanned: Scan): Report
+function Closure.check(options: CheckOptions, scanned: Scan): Report
 	if type(options) ~= "table" or type(options.readback) ~= "table" then
 		error("Generate asset closure requires readback options", 2)
 	end
@@ -243,11 +236,11 @@ local function check(options: CheckOptions, scanned: Scan): Report
 	}
 end
 
-local function run(snapshot: { files: { [string]: string } }, options: CheckOptions): Report
+function Closure.run(snapshot: { files: { [string]: string } }, options: CheckOptions): Report
 	if type(snapshot) ~= "table" or type(snapshot.files) ~= "table" then
 		error("Generate asset closure requires a snapshot with files", 2)
 	end
-	local scanned = scan(snapshot.files, options.scan)
+	local scanned = Closure.scan(snapshot.files, options.scan)
 	local unread = Wire.field(snapshot, "diagnostics")
 	if type(unread) == "table" then
 		for _, diagnostic in unread do
@@ -255,14 +248,7 @@ local function run(snapshot: { files: { [string]: string } }, options: CheckOpti
 		end
 	end
 	table.sort(scanned.diagnostics)
-	return check(options, scanned)
+	return Closure.check(options, scanned)
 end
 
-return table.freeze {
-	CONTRACT = CONTRACT,
-	references = References.read,
-	scan = scan,
-	scenario = scenario,
-	check = check,
-	run = run,
-}
+return table.freeze(Closure)

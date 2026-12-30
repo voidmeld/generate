@@ -7,7 +7,6 @@ export type Decode = Wire.Decode
 local field = Wire.field
 
 export type Owner = { creatorType: "Group" | "User", creatorId: string }
-
 export type Options = {
 	send: SendAuthorized,
 	decode: Decode,
@@ -21,7 +20,6 @@ export type Options = {
 	maxRetries: number?,
 	minIntervalSeconds: number?,
 }
-
 export type Record = {
 	assetId: string,
 	path: string,
@@ -39,7 +37,6 @@ export type Record = {
 	diagnostic: string,
 	source: string,
 }
-
 export type Census = {
 	contract: string,
 	rootAssetId: string,
@@ -69,7 +66,6 @@ local DEFAULT_RETRIES = 5
 local DEFAULT_MIN_INTERVAL_SECONDS = 0.55
 local RETRY_BASE_SECONDS = 1
 local MAX_RESET_SECONDS = 60
-
 local APPROVED_STATES: { [string]: boolean } = { Active = true, Approved = true }
 
 local ASSET_TYPE_NAMES: { [number]: string } = {
@@ -93,6 +89,11 @@ local BOUNDARY: { string } = {
 local paceValues: { [Options]: number } = {}
 local paceState = setmetatable(paceValues, { __mode = "k" })
 
+local Readback = {
+	SOURCES = { record = RECORD_SOURCE, details = DETAILS_SOURCE },
+	UNOBSERVABLE = { privacy = PRIVACY_UNOBSERVABLE, moderation = DETAILS_UNOBSERVABLE, state = DETAILS_UNOBSERVABLE },
+	APPROVED_STATES = APPROVED_STATES,
+}
 local function requireOptions(options: Options)
 	if type(options) ~= "table" or type(options.send) ~= "function" or type(options.decode) ~= "function" then
 		error("Generate asset readback requires an authorized transport and a JSON decoder", 3)
@@ -209,7 +210,7 @@ local function pace(options: Options, sleep: (seconds: number) -> ())
 	paceState[options] = now
 end
 
-local function readback(options: Options, assetId: string): Record
+function Readback.readback(options: Options, assetId: string): Record
 	requireOptions(options)
 	local id = normalizedId(assetId)
 	if id == "" then return unknownRecord(tostring(assetId), 0, "the asset id is not a positive integer") end
@@ -234,9 +235,9 @@ local function readback(options: Options, assetId: string): Record
 	end
 end
 
-local function census(options: Options, rootAssetId: string, dependencyAssetIds: { string }): Census
+function Readback.census(options: Options, rootAssetId: string, dependencyAssetIds: { string }): Census
 	requireOptions(options)
-	local root = readback(options, rootAssetId)
+	local root = Readback.readback(options, rootAssetId)
 	local result: Census = {
 		contract = CONTRACT,
 		rootAssetId = root.assetId,
@@ -281,7 +282,7 @@ local function census(options: Options, rootAssetId: string, dependencyAssetIds:
 			table.insert(result.unresolved, tostring(dependencyId) .. ": the asset id is not a positive integer")
 		elseif not seen[id] then
 			seen[id] = true
-			local record = readback(options, id)
+			local record = Readback.readback(options, id)
 			table.insert(result.dependencies, record)
 			account(record)
 		end
@@ -292,10 +293,4 @@ local function census(options: Options, rootAssetId: string, dependencyAssetIds:
 	return result
 end
 
-return {
-	SOURCES = { record = RECORD_SOURCE, details = DETAILS_SOURCE },
-	UNOBSERVABLE = { privacy = PRIVACY_UNOBSERVABLE, moderation = DETAILS_UNOBSERVABLE, state = DETAILS_UNOBSERVABLE },
-	APPROVED_STATES = APPROVED_STATES,
-	readback = readback,
-	census = census,
-}
+return Readback
