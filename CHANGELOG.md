@@ -1,7 +1,10 @@
 # Changelog
 
-Generate follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
-release may change a public contract.
+Generate follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor release may change a public contract.
+
+## 0.23.1
+
+- Updated development dependency to Verify 0.34.0.
 
 ## 0.23.0
 
@@ -219,8 +222,5 @@ Migration notes:
 
 ## 0.1.0
 
-- First versioned release. Generate is a `lute pkg` package: `pkg.luau` declares it, and
-  consumers install it with `lute pkg install --vendor`.
-- Verify is a development dependency pinned in `pkg.luau`; the custom dependency lock and sync
-  script are gone.
-- Requires Lute `1.0.1-nightly.20261120` or newer.
+- First versioned release. Generate is a `lute pkg` package (`pkg.luau`, installed with `lute pkg install --vendor`) requiring Lute `1.0.1-nightly.20261120` or newer.
+- Verify is a development dependency pinned in `pkg.luau`; the custom dependency lock and sync script are gone.
