@@ -62,9 +62,9 @@ describe("file upload", function()
 	it("loads the standalone delivery source with no package dependencies", function()
 		local root = "src/roblox/delivery/"
 		for _, entry in fs.listDirectory(root) do
-			local prefix = if entry.name == "init.luau" then "delivery/" else ""
+			local pattern = if entry.name == "init.luau" then '^require "@self/(%w+)"$' else '^require "%./(%w+)"$'
 			for call in fs.readFileToString(root .. entry.name):gmatch "%f[%w_]require%f[^%w_][^\n]*" do
-				local sibling = call:match('^require "%./' .. prefix .. '(%w+)"$') or "a package or parent path"
+				local sibling = call:match(pattern) or "a package or parent path"
 				expect({ call, fs.exists(root .. sibling .. ".luau") }):toEqual { call, true }
 			end
 		end

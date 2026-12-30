@@ -1,10 +1,10 @@
 --!strict
 
-local Records = require "./delivery/records"
-local Http = require "./delivery/http"
-local Journal = require "./delivery/journal"
-local Native = require "./delivery/native"
-local Types = require "./delivery/types"
+local Records = require "@self/records"
+local Http = require "@self/http"
+local Journal = require "@self/journal"
+local Native = require "@self/native"
+local Types = require "@self/types"
 
 export type Creator = Types.Creator
 export type Review = Types.Review
