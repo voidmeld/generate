@@ -7,3 +7,5 @@ build/
 *.rbxmx
 
 /.lpm/
+
+!/.claude/settings.json
